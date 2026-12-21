@@ -912,6 +912,7 @@ pub fn create_from_template(
         )?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: now_s.clone(),

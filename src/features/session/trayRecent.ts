@@ -1,6 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { ipc } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
+import { flushAllEditors } from "../editor/flushRegistry";
 import { renderTrayIcon } from "./trayIcon";
 
 /** Keeps the tray menu's recent pages current and opens the one picked there. Desktop only. */
@@ -29,5 +31,25 @@ export function installTrayRecent(): () => void {
   let cancelled = false;
   void listen<string>("open-page", ({ payload }) => void useWorkspace.getState().openPage(payload))
     .then((unlisten) => { if (cancelled) unlisten(); else stop = unlisten; });
-  return () => { cancelled = true; stop?.(); unsubscribe(); window.clearTimeout(timer); };
+  let stopFlush: (() => void) | undefined;
+  void listen<number>("suivelle-flush-before-tray", async ({ payload: gen }) => {
+    try {
+      await flushAllEditors();
+    } finally {
+      await invoke("shell_tray_park_ready", { gen }).catch(() => undefined);
+    }
+  }).then((unlisten) => { if (cancelled) unlisten(); else stopFlush = unlisten; });
+  const takePending = () =>
+    void invoke<string | null>("tray_take_pending_page")
+      .then((id) => { if (id) void useWorkspace.getState().openPage(id); }, () => undefined);
+  const unsubReady = useWorkspace.subscribe((s, prev) => { if (s.ready && !prev.ready) takePending(); });
+  if (useWorkspace.getState().ready) takePending();
+  return () => {
+    cancelled = true;
+    stop?.();
+    stopFlush?.();
+    unsubReady();
+    unsubscribe();
+    window.clearTimeout(timer);
+  };
 }

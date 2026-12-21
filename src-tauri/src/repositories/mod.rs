@@ -108,9 +108,9 @@ pub mod workspace {
 // ---------- page ----------
 
 const PAGE_COLS: &str =
-    "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, deleted_at, revision, created_at, updated_at, kind";
+    "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind";
 /// Read projection: the stored columns plus the derived live child count.
-const PAGE_SELECT: &str = "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, deleted_at, revision, created_at, updated_at, kind,
+const PAGE_SELECT: &str = "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind,
     (SELECT COUNT(*) FROM page c WHERE c.parent_page_id = page.id AND c.deleted_at IS NULL AND c.kind <> 'record')";
 
 fn page_row(r: &Row) -> rusqlite::Result<Page> {
@@ -124,12 +124,13 @@ fn page_row(r: &Row) -> rusqlite::Result<Page> {
         position: r.get(6)?,
         favorite: r.get(7)?,
         archived: r.get(8)?,
-        deleted_at: r.get(9)?,
-        revision: r.get(10)?,
-        created_at: r.get(11)?,
-        updated_at: r.get(12)?,
-        kind: r.get(13)?,
-        child_count: r.get(14)?,
+        locked: r.get(9)?,
+        deleted_at: r.get(10)?,
+        revision: r.get(11)?,
+        created_at: r.get(12)?,
+        updated_at: r.get(13)?,
+        kind: r.get(14)?,
+        child_count: r.get(15)?,
     })
 }
 
@@ -138,7 +139,7 @@ pub mod page {
 
     pub fn insert(conn: &Connection, p: &Page) -> AppResult<()> {
         conn.execute(
-            &format!("INSERT INTO page ({PAGE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"),
+            &format!("INSERT INTO page ({PAGE_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"),
             params![
                 p.id,
                 p.workspace_id,
@@ -149,6 +150,7 @@ pub mod page {
                 p.position,
                 p.favorite,
                 p.archived,
+                p.locked,
                 p.deleted_at,
                 p.revision,
                 p.created_at,
@@ -185,10 +187,10 @@ pub mod page {
 
     pub fn update(conn: &Connection, p: &Page) -> AppResult<()> {
         conn.execute(
-            "UPDATE page SET title = ?2, icon = ?3, cover = ?4, position = ?5, favorite = ?6, archived = ?7,
-                    revision = revision + 1, updated_at = ?8
+            "UPDATE page SET title = ?2, icon = ?3, cover = ?4, position = ?5, favorite = ?6, archived = ?7, locked = ?8,
+                    revision = revision + 1, updated_at = ?9
              WHERE id = ?1",
-            params![p.id, p.title, p.icon, p.cover, p.position, p.favorite, p.archived, p.updated_at],
+            params![p.id, p.title, p.icon, p.cover, p.position, p.favorite, p.archived, p.locked, p.updated_at],
         )?;
         Ok(())
     }

@@ -231,7 +231,7 @@ it("saves, toggles, checks health, and removes the optional Jev API key in Agent
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<AgentsSettings active={true} />));
-  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.startsWith("Memory"))!.click());
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.startsWith("Extensions & Usage"))!.click());
 
   const input = host.querySelector<HTMLInputElement>('input[aria-label="Jev API key"]')!;
   expect(input).toBeTruthy();
@@ -296,7 +296,7 @@ it("displays token and Jev usage analytics across connected agents and clears hi
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<AgentsSettings active={true} />));
-  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.startsWith("Usage"))!.click());
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.startsWith("Extensions & Usage"))!.click());
 
   expect(host.textContent).toContain("Token usage");
   expect(host.textContent).toContain("15k (12k out · 2.1k in)");

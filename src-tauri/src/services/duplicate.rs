@@ -103,6 +103,7 @@ fn copy_one(
         position: repo::page::next_position(tx, dest, parent)?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: stamp.clone(),

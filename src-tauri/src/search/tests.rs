@@ -230,6 +230,7 @@ fn index_follows_renames_edits_and_deletes() {
             position: None,
             favorite: None,
             archived: None,
+            locked: None,
         },
     )
     .unwrap();

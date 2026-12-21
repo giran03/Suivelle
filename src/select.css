@@ -35,15 +35,16 @@ select:not([multiple]):not([size]):disabled { opacity: 0.5; cursor: default; }
   select:not([multiple]):not([size]):open::picker(select) {
     animation: dropdown-in var(--dropdown-open-dur) var(--ease-smooth-out);
   }
-  select:not([multiple]):not([size]) option { display: flex; align-items: center; gap: 8px; min-block-size: calc(var(--ctl-h, 32px) - 2px); padding: 0 max(8px, calc(10px * var(--density, 1))); border-radius: var(--r-sm); font-size: .875rem; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-  select:not([multiple]):not([size]) option + option { margin-block-start: 1px; }
+  select:not([multiple]):not([size]) option { display: flex; align-items: center; gap: 8px; min-block-size: calc(var(--ctl-h, 32px) - 2px); padding: max(5px, calc(6px * var(--density, 1))) max(8px, calc(10px * var(--density, 1))); border-radius: var(--r-sm); font-size: .875rem; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color var(--t-fast, 120ms) ease-out, color var(--t-fast, 120ms) ease-out; }
+  select:not([multiple]):not([size]) option + option { margin-block-start: 3px; }
   select:not([multiple]):not([size]) option:checked { font-weight: 600; background: var(--accent-soft); color: var(--accent-ui); }
-  select:not([multiple]):not([size]) option:not(:disabled):hover { background: var(--surface-hover); }
+  select:not([multiple]):not([size]) option:not(:disabled):not(:checked):hover { background: var(--surface-active); color: var(--text-primary); }
+  select:not([multiple]):not([size]) option:not(:disabled):checked:hover { background: color-mix(in srgb, var(--accent-ui) 20%, var(--accent-soft)); }
   select:not([multiple]):not([size]) option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   select:not([multiple]):not([size]) option:disabled { color: var(--text-muted); }
   select:not([multiple]):not([size]) option::checkmark { font-family: var(--font-icons); content: var(--glyph-check); order: 1; margin-inline-start: auto; color: var(--accent-ui); }
   select:not([multiple]):not([size]) optgroup { padding-block: 4px; }
   select:not([multiple]):not([size]) optgroup > legend { padding: 6px 12px; color: var(--text-secondary); font-size: .75rem; }
-  :root[data-motion="reduced"] select::picker(select), :root[data-motion="reduced"] select::picker-icon { transition: none; filter: none; }
-  @media (prefers-reduced-motion: reduce) { select::picker(select), select::picker-icon { transition: none !important; filter: none !important; } }
+  :root[data-motion="reduced"] select::picker(select), :root[data-motion="reduced"] select::picker-icon, :root[data-motion="reduced"] select option { transition: none; filter: none; }
+  @media (prefers-reduced-motion: reduce) { select::picker(select), select::picker-icon, select option { transition: none !important; filter: none !important; } }
 }

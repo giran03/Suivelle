@@ -655,3 +655,253 @@ pub async fn subagents_import(
     })
     .await
 }
+
+// ---------------------------------------------------------------------------------------------
+// Kanban card review & agent feedback
+// ---------------------------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn card_review_get(
+    app: tauri::AppHandle,
+    page_id: String,
+) -> AppResult<agents::card_review::CardReviewBundle> {
+    blocking("card_review_get", move || {
+        run(&app, "card_review_get", |c| {
+            agents::card_review::get_bundle(c, &page_id)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn card_thread_add(
+    app: tauri::AppHandle,
+    page_id: String,
+    kind: String,
+    body: String,
+    options: Option<Vec<String>>,
+    attachment_hashes: Option<Vec<String>>,
+    parent_id: Option<String>,
+) -> AppResult<agents::card_review::CardThreadItem> {
+    blocking("card_thread_add", move || {
+        writable(&app)?;
+        let item = run(&app, "card_thread_add", |c| {
+            agents::card_review::add_item(
+                c,
+                &page_id,
+                "user",
+                None,
+                "You",
+                &kind,
+                &body,
+                options.as_deref(),
+                &attachment_hashes.unwrap_or_default(),
+                parent_id.as_deref(),
+            )
+        })?;
+        changed(&app, std::slice::from_ref(&item.page_id), "Review");
+        Ok(item)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn card_thread_resolve(
+    app: tauri::AppHandle,
+    item_id: String,
+    status: String,
+    answer: Option<String>,
+) -> AppResult<agents::card_review::CardThreadItem> {
+    blocking("card_thread_resolve", move || {
+        writable(&app)?;
+        let item = run(&app, "card_thread_resolve", |c| {
+            agents::card_review::resolve_item(c, &item_id, &status, answer.as_deref())
+        })?;
+        changed(&app, std::slice::from_ref(&item.page_id), "Review");
+        Ok(item)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn card_review_decide(
+    app: tauri::AppHandle,
+    page_id: String,
+    status: String,
+    note: Option<String>,
+) -> AppResult<agents::card_review::CardReviewState> {
+    blocking("card_review_decide", move || {
+        writable(&app)?;
+        let state = run(&app, "card_review_decide", |c| {
+            agents::card_review::submit_decision(c, &page_id, &status, note.as_deref())
+        })?;
+        changed(&app, std::slice::from_ref(&state.page_id), "Review");
+        Ok(state)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn card_thread_promote_memory(
+    app: tauri::AppHandle,
+    page_id: String,
+    item_id: String,
+    kind: String,
+) -> AppResult<String> {
+    blocking("card_thread_promote_memory", move || {
+        writable(&app)?;
+        let id = run(&app, "card_thread_promote_memory", |c| {
+            agents::card_review::promote_to_memory(c, &page_id, &item_id, &kind)
+        })?;
+        changed(&app, std::slice::from_ref(&page_id), "Memory");
+        Ok(id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_asset_roots_get(app: tauri::AppHandle) -> AppResult<Vec<String>> {
+    blocking("agent_asset_roots_get", move || {
+        run(&app, "agent_asset_roots_get", |c| {
+            Ok(agents::card_review::approved_roots(c))
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_asset_roots_set(
+    app: tauri::AppHandle,
+    roots: Vec<String>,
+) -> AppResult<Vec<String>> {
+    blocking("agent_asset_roots_set", move || {
+        writable(&app)?;
+        run(&app, "agent_asset_roots_set", |c| {
+            agents::card_review::set_approved_roots(c, &roots)
+        })
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSessionGrantInput {
+    pub target_kind: String,
+    pub target_id: String,
+    #[serde(default)]
+    pub include_embedded_pages: bool,
+    #[serde(default)]
+    pub access: Option<agents::session_grants::GrantAccess>,
+    #[serde(default)]
+    pub ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub idle_secs: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateSessionGrantResult {
+    pub grant: agents::session_grants::SessionGrantView,
+    pub link: String,
+}
+
+#[tauri::command]
+pub async fn agent_session_create(
+    app: tauri::AppHandle,
+    input: CreateSessionGrantInput,
+) -> AppResult<CreateSessionGrantResult> {
+    blocking("agent_session_create", move || {
+        let (target, label) = run(&app, "agent_session_create", |c| {
+            match input.target_kind.as_str() {
+                "board" => {
+                    let b = crate::databases::canvas::board(c, &input.target_id)?;
+                    Ok((
+                        agents::session_grants::GrantTarget::CanvasBoard {
+                            board_id: b.id,
+                            workspace_id: b.workspace_id,
+                            include_embedded_pages: input.include_embedded_pages,
+                        },
+                        b.name,
+                    ))
+                }
+                "view" => {
+                    let (ws_id, title) =
+                        agents::canvas_review::resolve_scope(c, "view", &input.target_id)?;
+                    Ok((
+                        agents::session_grants::GrantTarget::CanvasView {
+                            view_id: input.target_id.clone(),
+                            workspace_id: ws_id,
+                        },
+                        title,
+                    ))
+                }
+                "page" => {
+                    let p = crate::repositories::page::get(c, &input.target_id)?
+                        .filter(|p| p.deleted_at.is_none())
+                        .ok_or_else(|| AppError::NotFound("page".into()))?;
+                    Ok((
+                        agents::session_grants::GrantTarget::Page {
+                            page_id: p.id,
+                            workspace_id: p.workspace_id,
+                        },
+                        if p.title.is_empty() {
+                            "Untitled".into()
+                        } else {
+                            p.title
+                        },
+                    ))
+                }
+                _ => Err(AppError::Validation(
+                    "targetKind must be 'board', 'view', or 'page'".into(),
+                )),
+            }
+        })?;
+        let access = input
+            .access
+            .unwrap_or(agents::session_grants::GrantAccess::CollaborateDirect);
+        let (grant, link) = agents::session_grants::create_grant(
+            target,
+            access,
+            label,
+            input.ttl_secs,
+            input.idle_secs,
+        );
+        let _ = app.emit("agent-session-changed", serde_json::json!({}));
+        Ok(CreateSessionGrantResult { grant, link })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_session_list(
+    target_id: Option<String>,
+) -> AppResult<Vec<agents::session_grants::SessionGrantView>> {
+    blocking("agent_session_list", move || {
+        Ok(agents::session_grants::list_active(target_id.as_deref()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_session_revoke(app: tauri::AppHandle, grant_id: String) -> AppResult<bool> {
+    blocking("agent_session_revoke", move || {
+        let removed = agents::session_grants::revoke(&grant_id);
+        if removed {
+            let _ = app.emit("agent-session-changed", serde_json::json!({}));
+        }
+        Ok(removed)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_session_revoke_all(app: tauri::AppHandle) -> AppResult<usize> {
+    blocking("agent_session_revoke_all", move || {
+        let removed = agents::session_grants::revoke_all();
+        if removed > 0 {
+            let _ = app.emit("agent-session-changed", serde_json::json!({}));
+        }
+        Ok(removed)
+    })
+    .await
+}

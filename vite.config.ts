@@ -17,5 +17,5 @@ export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   clearScreen: false,
   server: { port: 1430, strictPort: true },
-  test: { environment: "node" },
+  test: { environment: "node", exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/.plans/**"] },
 });

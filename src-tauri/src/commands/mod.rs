@@ -120,6 +120,19 @@ command!(
     Workspace
 );
 command!(page_create, services::page::create, PageCreate, Page);
+command!(page_create_canvas, services::page::create_canvas, PageCreate, Page);
+
+#[tauri::command]
+pub async fn page_set_kind(app: tauri::AppHandle, id: String, kind: String) -> AppResult<Page> {
+    blocking("page_set_kind", move || {
+        let db = app.state::<Db>();
+        let t = std::time::Instant::now();
+        let res = lock(&db).and_then(|mut c| services::page::set_kind(&mut c, &id, &kind));
+        logged("page_set_kind", t, res)
+    })
+    .await
+}
+
 command!(page_move, services::page::move_page, PageMove, Page);
 command!(block_create, services::block::create, BlockCreate, Block);
 command!(
@@ -280,22 +293,54 @@ pub async fn attachment_import(
     .await
 }
 
-/// Asks where to save and writes a copy of a stored attachment. Returns false if cancelled.
+/// Asks where to save and writes a copy of a stored attachment (by `id` or content `hash`). Returns false if cancelled.
 #[tauri::command]
-pub async fn attachment_save_as(app: tauri::AppHandle, id: String) -> AppResult<bool> {
+pub async fn attachment_save_as(
+    app: tauri::AppHandle,
+    id: Option<String>,
+    hash: Option<String>,
+    file_name: Option<String>,
+) -> AppResult<bool> {
     worker::dialog("attachment_save_as", move || {
         let db = app.state::<Db>();
         let store = app.state::<AttachmentStore>();
         use tauri_plugin_dialog::DialogExt;
-        validate_id(&id, "attachment")?;
-        let att = {
+        let (blob_hash, default_name) = if let Some(ref att_id) = id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            validate_id(att_id, "attachment")?;
             let conn = lock(&db)?;
-            files::get(&conn, &id)?.ok_or_else(|| AppError::NotFound("attachment".into()))?
+            let att = files::get(&conn, att_id)?
+                .ok_or_else(|| AppError::NotFound("attachment".into()))?;
+            (att.hash, att.original_name)
+        } else if let Some(h) = hash.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if !files::is_hash(h) {
+                return Err(AppError::Validation("invalid attachment hash".into()));
+            }
+            let db_name: Option<String> = {
+                let conn = lock(&db)?;
+                conn.query_row(
+                    "SELECT original_name FROM attachment WHERE hash = ?1 LIMIT 1",
+                    [h],
+                    |r| r.get(0),
+                )
+                .ok()
+            };
+            let fallback = file_name
+                .as_deref()
+                .map(files::manage::clean_name)
+                .filter(|s| !s.is_empty() && s != "pasted-file")
+                .unwrap_or_else(|| "download".into());
+            (h.to_string(), db_name.unwrap_or(fallback))
+        } else {
+            return Err(AppError::Validation("attachment id or hash is required".into()));
         };
+        let src = files::blob_path(&store.root, &blob_hash);
+        if !src.is_file() {
+            return Err(AppError::NotFound("attachment".into()));
+        }
         let Some(dest) = app
             .dialog()
             .file()
-            .set_file_name(&att.original_name)
+            .set_file_name(&default_name)
             .blocking_save_file()
         else {
             return Ok(false);
@@ -303,7 +348,7 @@ pub async fn attachment_save_as(app: tauri::AppHandle, id: String) -> AppResult<
         let dest = dest
             .into_path()
             .map_err(|e| AppError::Internal(e.to_string()))?;
-        std::fs::copy(files::blob_path(&store.root, &att.hash), dest)?;
+        std::fs::copy(src, dest)?;
         Ok(true)
     })
     .await
@@ -551,6 +596,19 @@ pub async fn canvas_board_load(
 }
 
 #[tauri::command]
+pub async fn canvas_board_item_count(
+    app: tauri::AppHandle,
+    id: String,
+) -> AppResult<u32> {
+    blocking("canvas_board_item_count", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        databases::canvas::count_board_items(&conn, &id)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn canvas_board_apply(
     app: tauri::AppHandle,
     id: String,
@@ -561,6 +619,181 @@ pub async fn canvas_board_apply(
         let t = std::time::Instant::now();
         let res = lock(&db).and_then(|mut c| databases::canvas::apply_board(&mut c, &id, &ops));
         logged("canvas_board_apply", t, res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_board_settings_set(
+    app: tauri::AppHandle,
+    id: String,
+    settings_json: String,
+) -> AppResult<databases::canvas::CanvasBoard> {
+    blocking("canvas_board_settings_set", move || {
+        let db = app.state::<Db>();
+        let t = std::time::Instant::now();
+        let res = lock(&db)
+            .and_then(|c| databases::canvas::update_board_settings(&c, &id, &settings_json));
+        logged("canvas_board_settings_set", t, res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_archived_list(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+) -> AppResult<Vec<databases::canvas::CanvasItem>> {
+    blocking("canvas_archived_list", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        let scope = match scope_kind.as_str() {
+            "board" => databases::canvas::Scope::Board(&scope_id),
+            "view" => databases::canvas::Scope::View(&scope_id),
+            _ => return Err(AppError::Validation("invalid canvas scope".into())),
+        };
+        databases::canvas::list_archived(&conn, scope)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_item_restore(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+    item_id: String,
+) -> AppResult<()> {
+    blocking("canvas_item_restore", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        let scope = match scope_kind.as_str() {
+            "board" => databases::canvas::Scope::Board(&scope_id),
+            "view" => databases::canvas::Scope::View(&scope_id),
+            _ => return Err(AppError::Validation("invalid canvas scope".into())),
+        };
+        databases::canvas::restore_item(&conn, scope, &item_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_review_get(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+) -> AppResult<crate::agents::canvas_review::CanvasReviewBundle> {
+    blocking("canvas_review_get", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::agents::canvas_review::get_bundle(&conn, &scope_kind, &scope_id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn canvas_thread_add(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+    item_id: Option<String>,
+    parent_id: Option<String>,
+    anchor_x: Option<f64>,
+    anchor_y: Option<f64>,
+    kind: String,
+    body: String,
+    options: Option<Vec<String>>,
+    attachment_hashes: Vec<String>,
+) -> AppResult<crate::agents::canvas_review::CanvasThreadItem> {
+    blocking("canvas_thread_add", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::agents::canvas_review::add_thread_item(
+            &conn,
+            &scope_kind,
+            &scope_id,
+            item_id.as_deref(),
+            parent_id.as_deref(),
+            anchor_x,
+            anchor_y,
+            "user",
+            None,
+            "User",
+            &kind,
+            &body,
+            options.as_deref(),
+            &attachment_hashes,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_thread_resolve(
+    app: tauri::AppHandle,
+    thread_id: String,
+    status: String,
+    answer: Option<String>,
+) -> AppResult<crate::agents::canvas_review::CanvasThreadItem> {
+    blocking("canvas_thread_resolve", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::agents::canvas_review::resolve_thread_item(
+            &conn,
+            &thread_id,
+            &status,
+            answer.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_question_answer(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+    item_id: String,
+    answer: String,
+    status: String,
+) -> AppResult<()> {
+    blocking("canvas_question_answer", move || {
+        let db = app.state::<Db>();
+        let mut conn = lock(&db)?;
+        crate::agents::canvas_review::answer_question_item(
+            &mut conn,
+            &scope_kind,
+            &scope_id,
+            &item_id,
+            &answer,
+            &status,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_review_decide(
+    app: tauri::AppHandle,
+    scope_kind: String,
+    scope_id: String,
+    item_id: String,
+    status: String,
+    note: Option<String>,
+) -> AppResult<crate::agents::canvas_review::CanvasReviewState> {
+    blocking("canvas_review_decide", move || {
+        let db = app.state::<Db>();
+        let mut conn = lock(&db)?;
+        crate::agents::canvas_review::submit_decision(
+            &mut conn,
+            &scope_kind,
+            &scope_id,
+            &item_id,
+            &status,
+            note.as_deref(),
+        )
     })
     .await
 }
@@ -834,6 +1067,21 @@ pub async fn form_submit(
             Ok(fresh(&c, row))
         });
         logged("form_submit", t, res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn board_set_order(
+    app: tauri::AppHandle,
+    view_id: String,
+    entries: Vec<databases::BoardOrderEntry>,
+) -> AppResult<()> {
+    blocking("board_set_order", move || {
+        let db = app.state::<Db>();
+        let t = std::time::Instant::now();
+        let res = lock(&db).and_then(|mut c| dbs::set_board_order(&mut c, &view_id, &entries));
+        logged("board_set_order", t, res)
     })
     .await
 }

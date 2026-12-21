@@ -80,12 +80,84 @@ Skip this section for questions that don't need project context. Run it before t
 - **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
 - **Isolation:** scope every query and write to [Project].\n\
 - **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
-- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.";
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.\n\n\
+## 3. Session links & interactive canvases\n\n\
+- **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. Keep that grant open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end the session or the grant expires.\n\
+- **Proactive interactive canvases:** when a task benefits from visual layout, galleries/moodboards, diagrams, comparing options/images, multiple structured answers, or iterative review, call `canvas_collab(action=\"guide\")` (or pass `topic=\"layout\"|\"style\"|\"gallery\"|\"files\"|\"draw\"|\"edges\"|\"scenarios\"|\"collab\"`) before building a non-trivial board, create/populate in batched calls, share its `suivelle://page/<id>` link, and call `canvas_collab(action=\"wait\")`.\n\
+- **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.";
 
 /// Earlier built-in protocols, newest first, so Vault health can tell an "Agent protocol" page
 /// nobody edited from one written by hand. Add the outgoing text here whenever `PROTOCOL`
 /// changes.
 pub const PAST_PROTOCOLS: &[&str] = &[
+    // 0.2.1 (pre-canvas-guide-v2)
+    "# Suivelle MCP Protocol\n\n\
+## 1. Session start (in a code repository only)\n\n\
+Skip this section for questions that don't need project context. Run it before the first task that does.\n\n\
+1. **Resolve [Project]:** package manifest name (package.json, Cargo.toml, pyproject.toml, …) → git remote repo name → folder name.\n\
+2. **Hub found** (whoami lists \"[Project] project\" under Project pages): context_pack(project=\"[Project]\", query=\"<task topic>\", budget_tokens=2000) before reading repo files. It holds the hub, its subpages and the matching memories in scope [Project]; call memory_recall(scope=\"[Project]\") only for a fact the pack did not cover. Pass known_hash from an earlier pack to skip an unchanged hub. (Knowing [Project] before the first call, whoami(project=\"[Project]\", topic=\"<task topic>\") does both at once.)\n\
+3. **Hub not found:** if proposal_status shows a pending proposal creating it, say it awaits review and continue. Otherwise ask the user once whether to set up [Project]; if yes, follow /suivelle_setup (command(name=\"setup\")).\n\n\
+## 2. During the session\n\n\
+- **Record:** new lasting facts or decisions via memory_write(scope=\"[Project]\").\n\
+- **Correct:** to change a memory, write a new one with supersedes; never duplicate.\n\
+- **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
+- **Isolation:** scope every query and write to [Project].\n\
+- **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.\n\n\
+## 3. Session links & interactive canvases\n\n\
+- **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. Keep that grant open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end the session or the grant expires.\n\
+- **Proactive interactive canvases:** when a task benefits from visual layout, diagrams, comparing options/images, multiple structured answers, or iterative review, create a board with `canvas_collab(action=\"create_board\", …)`, share its `suivelle://page/<id>` link, and call `canvas_collab(action=\"wait\")`. Call `canvas_collab(action=\"guide\")` once for compact `draw`/`connect`/`batch_update` syntax.\n\
+- **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.",
+    // 0.2.1 (pre-session-keepalive)
+    "# Suivelle MCP Protocol\n\n\
+## 1. Session start (in a code repository only)\n\n\
+Skip this section for questions that don't need project context. Run it before the first task that does.\n\n\
+1. **Resolve [Project]:** package manifest name (package.json, Cargo.toml, pyproject.toml, …) → git remote repo name → folder name.\n\
+2. **Hub found** (whoami lists \"[Project] project\" under Project pages): context_pack(project=\"[Project]\", query=\"<task topic>\", budget_tokens=2000) before reading repo files. It holds the hub, its subpages and the matching memories in scope [Project]; call memory_recall(scope=\"[Project]\") only for a fact the pack did not cover. Pass known_hash from an earlier pack to skip an unchanged hub. (Knowing [Project] before the first call, whoami(project=\"[Project]\", topic=\"<task topic>\") does both at once.)\n\
+3. **Hub not found:** if proposal_status shows a pending proposal creating it, say it awaits review and continue. Otherwise ask the user once whether to set up [Project]; if yes, follow /suivelle_setup (command(name=\"setup\")).\n\n\
+## 2. During the session\n\n\
+- **Record:** new lasting facts or decisions via memory_write(scope=\"[Project]\").\n\
+- **Correct:** to change a memory, write a new one with supersedes; never duplicate.\n\
+- **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
+- **Isolation:** scope every query and write to [Project].\n\
+- **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.\n\n\
+## 3. Session links & interactive canvases\n\n\
+- **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. That grant is strictly scoped to this chat session only (even if it comes from another workspace); call `session_close` when finished.\n\
+- **Proactive interactive canvases:** when a task benefits from visual layout, diagrams, comparing options/images, multiple structured answers, or iterative review, create a board with `canvas_collab(action=\"create_board\", …)`, share its `suivelle://page/<id>` link, and call `canvas_collab(action=\"wait\")`. Call `canvas_collab(action=\"guide\")` once for compact `draw`/`connect`/`batch_update` syntax.\n\
+- **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.",
+    // 0.2.1 (pre-canvas-guide)
+    "# Suivelle MCP Protocol\n\n\
+## 1. Session start (in a code repository only)\n\n\
+Skip this section for questions that don't need project context. Run it before the first task that does.\n\n\
+1. **Resolve [Project]:** package manifest name (package.json, Cargo.toml, pyproject.toml, …) → git remote repo name → folder name.\n\
+2. **Hub found** (whoami lists \"[Project] project\" under Project pages): context_pack(project=\"[Project]\", query=\"<task topic>\", budget_tokens=2000) before reading repo files. It holds the hub, its subpages and the matching memories in scope [Project]; call memory_recall(scope=\"[Project]\") only for a fact the pack did not cover. Pass known_hash from an earlier pack to skip an unchanged hub. (Knowing [Project] before the first call, whoami(project=\"[Project]\", topic=\"<task topic>\") does both at once.)\n\
+3. **Hub not found:** if proposal_status shows a pending proposal creating it, say it awaits review and continue. Otherwise ask the user once whether to set up [Project]; if yes, follow /suivelle_setup (command(name=\"setup\")).\n\n\
+## 2. During the session\n\n\
+- **Record:** new lasting facts or decisions via memory_write(scope=\"[Project]\").\n\
+- **Correct:** to change a memory, write a new one with supersedes; never duplicate.\n\
+- **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
+- **Isolation:** scope every query and write to [Project].\n\
+- **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.\n\n\
+## 3. Session links & interactive canvases\n\n\
+- **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. Keep that grant open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end the session or the grant expires.\n\
+- **Proactive interactive canvases:** when a task benefits from visual layout, architecture diagrams, comparing options/images, gathering multiple structured answers, or iterative review, create an interactive canvas board with `canvas_collab(action=\"create_board\", …)` (using frames, notes, attached assets, and structured question cards), share its `suivelle://page/<id>` link with the user, and call `canvas_collab(action=\"wait\")` to receive their answers and sketches.\n\
+- **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.",
+    // 0.2.0
+    "# Suivelle MCP Protocol\n\n\
+## 1. Session start (in a code repository only)\n\n\
+Skip this section for questions that don't need project context. Run it before the first task that does.\n\n\
+1. **Resolve [Project]:** package manifest name (package.json, Cargo.toml, pyproject.toml, …) → git remote repo name → folder name.\n\
+2. **Hub found** (whoami lists \"[Project] project\" under Project pages): context_pack(project=\"[Project]\", query=\"<task topic>\", budget_tokens=2000) before reading repo files. It holds the hub, its subpages and the matching memories in scope [Project]; call memory_recall(scope=\"[Project]\") only for a fact the pack did not cover. Pass known_hash from an earlier pack to skip an unchanged hub. (Knowing [Project] before the first call, whoami(project=\"[Project]\", topic=\"<task topic>\") does both at once.)\n\
+3. **Hub not found:** if proposal_status shows a pending proposal creating it, say it awaits review and continue. Otherwise ask the user once whether to set up [Project]; if yes, follow /suivelle_setup (command(name=\"setup\")).\n\n\
+## 2. During the session\n\n\
+- **Record:** new lasting facts or decisions via memory_write(scope=\"[Project]\").\n\
+- **Correct:** to change a memory, write a new one with supersedes; never duplicate.\n\
+- **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
+- **Isolation:** scope every query and write to [Project].\n\
+- **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.",
     // 0.1.6
     "# Suivelle MCP Protocol\n\n\
 This page is included in whoami; there is no need to page_read it.\n\n\
@@ -168,9 +240,12 @@ pub fn text(
     if name == "protocol" {
         return Ok(PROTOCOL.to_string());
     }
+    if name == "canvas" {
+        return Ok(super::canvas_draw::canvas_guide(arguments));
+    }
     let cmd = find(name).ok_or_else(|| {
         AppError::Validation(format!(
-            "Unknown command '{name}'. Use init, setup, sync, wrap-up or protocol."
+            "Unknown command '{name}'. Use init, setup, sync, wrap-up, protocol or canvas."
         ))
     })?;
     let body = match page_titled(conn, agent, &format!("{OVERRIDE_PREFIX} {name}"))? {

@@ -201,6 +201,25 @@ pub struct ViewConfig {
     /// Table: properties whose text wraps instead of being cut off (best with tall rows).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wrap_columns: Vec<String>,
+    /// Board: "none", "cover", or "cover_excerpt"; absent means "cover".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_cover: Option<String>,
+    /// Board: per-column WIP limits keyed by group key.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub wip_limits: std::collections::HashMap<String, u32>,
+    /// Board: collapsed column group keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub collapsed_columns: Vec<String>,
+    /// Board: explicit display order of column group keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub column_order: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardOrderEntry {
+    pub record_id: String,
+    pub position: f64,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -584,7 +603,8 @@ pub struct RecordRange {
     pub to: Option<String>,
 }
 
-/// What a gallery card shows for a record: its first image, else the start of its text.
+/// What a gallery or board card shows for a record: its first image, text excerpt, attachment count,
+/// agent provenance, and (in Phase 2+) review/question badges.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordPreview {
@@ -592,6 +612,13 @@ pub struct RecordPreview {
     pub image_hash: Option<String>,
     pub image_name: Option<String>,
     pub text: Option<String>,
+    pub attachment_count: u32,
+    pub has_sketch: bool,
+    pub created_by: Option<String>,
+    pub open_questions: u32,
+    pub note_count: u32,
+    pub review_status: Option<String>,
+    pub agent_waiting: bool,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,6 +1,14 @@
 use super::*;
 
 pub fn create(conn: &mut Connection, input: PageCreate) -> AppResult<Page> {
+    create_with_kind(conn, input, "page")
+}
+
+pub fn create_canvas(conn: &mut Connection, input: PageCreate) -> AppResult<Page> {
+    create_with_kind(conn, input, "canvas")
+}
+
+fn create_with_kind(conn: &mut Connection, input: PageCreate, kind: &str) -> AppResult<Page> {
     validate_id(&input.workspace_id, "workspace")?;
     if let Some(p) = &input.parent_page_id {
         validate_id(p, "parent page")?;
@@ -15,9 +23,9 @@ pub fn create(conn: &mut Connection, input: PageCreate) -> AppResult<Page> {
     if let Some(pid) = &input.parent_page_id {
         match repo::page::get(&tx, pid)? {
             Some(p) if p.workspace_id == input.workspace_id && p.deleted_at.is_none() => {
-                if p.kind != "page" {
+                if p.kind != "page" && p.kind != "canvas" {
                     return Err(AppError::Validation(
-                        "databases and records cannot contain pages".into(),
+                        "databases, dashboards and records cannot contain pages".into(),
                     ));
                 }
             }
@@ -39,17 +47,52 @@ pub fn create(conn: &mut Connection, input: PageCreate) -> AppResult<Page> {
         )?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: now.clone(),
         updated_at: now,
         child_count: 0,
-        kind: "page".into(),
+        kind: kind.into(),
     };
     repo::page::insert(&tx, &page)?;
     search::index::upsert_page(&tx, &page)?;
     tx.commit()?;
     Ok(page)
+}
+
+/// Switches a regular page between document mode (`"page"`) and whiteboard mode (`"canvas"`).
+/// Existing blocks and canvas items are preserved in storage so conversion is reversible.
+pub fn set_kind(conn: &mut Connection, id: &str, kind: &str) -> AppResult<Page> {
+    validate_id(id, "page")?;
+    if kind != "page" && kind != "canvas" {
+        return Err(AppError::Validation(
+            "only page and canvas kinds can be switched".into(),
+        ));
+    }
+    let tx = conn.transaction()?;
+    let page = repo::page::get(&tx, id)?
+        .filter(|p| p.deleted_at.is_none())
+        .ok_or_else(|| AppError::NotFound("page".into()))?;
+    if page.kind != "page" && page.kind != "canvas" {
+        return Err(AppError::Validation(
+            "databases, dashboards and records cannot change kind".into(),
+        ));
+    }
+    if page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before changing its kind.".into(),
+        ));
+    }
+    if page.kind != kind {
+        tx.execute(
+            "UPDATE page SET kind = ?2, updated_at = ?3 WHERE id = ?1",
+            rusqlite::params![id, kind, now()],
+        )?;
+    }
+    let updated = repo::page::get(&tx, id)?.ok_or_else(|| AppError::NotFound("page".into()))?;
+    tx.commit()?;
+    Ok(updated)
 }
 
 pub fn update(conn: &mut Connection, input: PageUpdate) -> AppResult<Page> {
@@ -82,6 +125,9 @@ pub fn update(conn: &mut Connection, input: PageUpdate) -> AppResult<Page> {
     if let Some(a) = input.archived {
         page.archived = a;
     }
+    if let Some(l) = input.locked {
+        page.locked = l;
+    }
     page.updated_at = now();
     repo::page::update(&tx, &page)?;
     search::index::upsert_page(&tx, &page)?;
@@ -107,9 +153,9 @@ pub fn move_page(conn: &mut Connection, input: PageMove) -> AppResult<Page> {
     if let Some(pid) = parent {
         match repo::page::get(&tx, pid)? {
             Some(p) if p.workspace_id == page.workspace_id && p.deleted_at.is_none() => {
-                if p.kind != "page" {
+                if p.kind != "page" && p.kind != "canvas" {
                     return Err(AppError::Validation(
-                        "databases and records cannot contain pages".into(),
+                        "databases, dashboards and records cannot contain pages".into(),
                     ));
                 }
             }
@@ -209,6 +255,14 @@ pub fn delete_permanent(conn: &mut Connection, id: &str) -> AppResult<()> {
     }
     for pid in repo::page::subtree_ids(&tx, id)? {
         search::index::remove_page(&tx, &pid)?;
+        tx.execute(
+            "DELETE FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&pid],
+        )?;
+        tx.execute(
+            "DELETE FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&pid],
+        )?;
     }
     repo::page::hard_delete(&tx, id)?;
     tx.commit()?;
@@ -220,6 +274,14 @@ pub fn empty_trash(conn: &mut Connection, workspace_id: &str) -> AppResult<()> {
     let tx = conn.transaction()?;
     for pid in repo::page::trashed_ids(&tx, workspace_id)? {
         search::index::remove_page(&tx, &pid)?;
+        tx.execute(
+            "DELETE FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&pid],
+        )?;
+        tx.execute(
+            "DELETE FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&pid],
+        )?;
     }
     repo::page::hard_delete_trashed(&tx, workspace_id)?;
     tx.commit()?;
@@ -230,6 +292,13 @@ pub fn empty_trash(conn: &mut Connection, workspace_id: &str) -> AppResult<()> {
 pub fn delete(conn: &mut Connection, id: &str) -> AppResult<()> {
     validate_id(id, "page")?;
     let tx = conn.transaction()?;
+    if let Some(page) = repo::page::get(&tx, id)? {
+        if page.locked {
+            return Err(AppError::Validation(
+                "This page is locked. Unlock it before deleting it.".into(),
+            ));
+        }
+    }
     if repo::page::soft_delete_tree(&tx, id, &now())? == 0 {
         return Err(AppError::NotFound("page".into()));
     }

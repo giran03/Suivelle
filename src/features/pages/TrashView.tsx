@@ -1,28 +1,51 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ContextMenu } from "../../components/ContextMenu";
 import type { Page } from "../../types";
-import { Icon } from "../../components/Icon";
+import { Icon, type IconName } from "../../components/Icon";
 import { useWorkspace } from "../../stores/workspace";
 
 const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
 
 /** Destructive buttons ask twice, inline, instead of opening a modal. */
-function Confirm({ label, confirmLabel, onConfirm, danger = true, request = 0 }: { label: string; confirmLabel: string; onConfirm: () => void; danger?: boolean; request?: number }) {
+function Confirm({
+  label,
+  confirmLabel,
+  onConfirm,
+  danger = true,
+  icon,
+  iconOnly = false,
+  request = 0,
+}: {
+  label: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  danger?: boolean;
+  icon?: IconName;
+  iconOnly?: boolean;
+  request?: number;
+}) {
   const [asking, setAsking] = useState(false);
   useEffect(() => { if (request) setAsking(true); }, [request]);
   return asking ? (
     <span className="confirm" role="group" aria-label={confirmLabel}>
-      <button className={`btn${danger ? " danger" : ""}`} autoFocus onClick={onConfirm}>
+      <button type="button" className={`btn${danger ? " danger" : ""}`} autoFocus onClick={onConfirm}>
         {confirmLabel}
       </button>
-      <button className="btn" onClick={() => setAsking(false)}>
+      <button type="button" className="btn" onClick={() => setAsking(false)}>
         Cancel
       </button>
     </span>
   ) : (
-    <button className="btn" onClick={() => setAsking(true)}>
-      {label}
+    <button
+      type="button"
+      className={`btn${iconOnly ? " icon" : ""}${danger ? " danger" : ""}`}
+      title={iconOnly ? label : undefined}
+      aria-label={iconOnly ? label : undefined}
+      onClick={() => setAsking(true)}
+    >
+      {icon && <Icon name={icon} />}
+      {!iconOnly && label}
     </button>
   );
 }
@@ -33,12 +56,25 @@ export function TrashView() {
   const trash = useWorkspace((s) => s.trash);
   const { restorePage, deletePermanently, emptyTrash } = useWorkspace.getState();
 
+  const menuItems = useMemo(
+    () =>
+      menu
+        ? [
+            { label: "Restore", onSelect: () => void restorePage(menu.page.id) },
+            {
+              label: "Delete forever…",
+              danger: true,
+              separated: true,
+              onSelect: () => setRequest((r) => ({ id: menu.page.id, seq: (r?.seq ?? 0) + 1 })),
+            },
+          ]
+        : [],
+    [menu, restorePage],
+  );
+
   return (
     <div className="trash">
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={[
-        { label: "Restore", onSelect: () => void restorePage(menu.page.id) },
-        { label: "Delete forever…", danger: true, separated: true, onSelect: () => setRequest((r) => ({ id: menu.page.id, seq: (r?.seq ?? 0) + 1 })) },
-      ]} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
       <div className="trash-head">
         <h1>Trash</h1>
         {trash.length > 0 && (
@@ -54,11 +90,23 @@ export function TrashView() {
               <Icon name="page" />
               <span className="trash-title">{p.title || "Untitled"}</span>
               <span className="trash-when">Deleted {when(p.deletedAt)}</span>
-              <button className="btn" onClick={() => void restorePage(p.id)}>
+              <button
+                type="button"
+                className="btn icon"
+                title="Restore"
+                aria-label={`Restore ${p.title || "Untitled"}`}
+                onClick={() => void restorePage(p.id)}
+              >
                 <Icon name="restore" />
-                Restore
               </button>
-              <Confirm request={request?.id === p.id ? request.seq : 0} label="Delete forever" confirmLabel="Confirm delete" onConfirm={() => void deletePermanently(p.id)} />
+              <Confirm
+                request={request?.id === p.id ? request.seq : 0}
+                label="Delete forever"
+                confirmLabel="Confirm delete"
+                icon="trash"
+                iconOnly
+                onConfirm={() => void deletePermanently(p.id)}
+              />
             </li>
           ))}
         </ul>

@@ -189,6 +189,7 @@ fn page_update_bumps_revision() {
             position: None,
             favorite: Some(true),
             archived: None,
+            locked: None,
         },
     )
     .unwrap();
@@ -197,6 +198,48 @@ fn page_update_bumps_revision() {
     let stored = repo::page::get(&conn, &p.id).unwrap().unwrap();
     assert_eq!(stored.revision, 2);
     assert_eq!(stored.title, "New");
+}
+
+#[test]
+fn page_lock_round_trips_and_defaults_to_false() {
+    let (mut conn, ws) = setup();
+    let p = new_page(&mut conn, &ws, None, "Lockable");
+    assert!(!p.locked);
+    assert!(!repo::page::get(&conn, &p.id).unwrap().unwrap().locked);
+
+    let locked = page::update(
+        &mut conn,
+        PageUpdate {
+            id: p.id.clone(),
+            title: None,
+            icon: None,
+            cover: None,
+            position: None,
+            favorite: None,
+            archived: None,
+            locked: Some(true),
+        },
+    )
+    .unwrap();
+    assert!(locked.locked);
+    assert!(repo::page::get(&conn, &p.id).unwrap().unwrap().locked);
+
+    let unlocked = page::update(
+        &mut conn,
+        PageUpdate {
+            id: p.id.clone(),
+            title: None,
+            icon: None,
+            cover: None,
+            position: None,
+            favorite: None,
+            archived: None,
+            locked: Some(false),
+        },
+    )
+    .unwrap();
+    assert!(!unlocked.locked);
+    assert!(!repo::page::get(&conn, &p.id).unwrap().unwrap().locked);
 }
 
 #[test]
@@ -607,6 +650,7 @@ fn favorites_exclude_trashed_pages() {
                 position: None,
                 favorite: Some(true),
                 archived: None,
+                locked: None,
             },
         )
         .unwrap();
@@ -989,4 +1033,120 @@ fn error_serializes_as_typed_object() {
     let v = serde_json::to_value(AppError::Validation("bad".into())).unwrap();
     assert_eq!(v["code"], "validation");
     assert_eq!(v["message"], "bad");
+}
+
+#[test]
+fn locked_page_blocks_set_kind_and_delete_until_unlocked() {
+    let (mut conn, ws) = setup();
+    let p = new_page(&mut conn, &ws, None, "Locked Note");
+    page::update(
+        &mut conn,
+        PageUpdate {
+            id: p.id.clone(),
+            title: None,
+            icon: None,
+            cover: None,
+            position: None,
+            favorite: None,
+            archived: None,
+            locked: Some(true),
+        },
+    )
+    .unwrap();
+
+    assert!(page::set_kind(&mut conn, &p.id, "canvas").is_err());
+    assert!(page::delete(&mut conn, &p.id).is_err());
+
+    // page::update can still unlock it.
+    let unlocked = page::update(
+        &mut conn,
+        PageUpdate {
+            id: p.id.clone(),
+            title: None,
+            icon: None,
+            cover: None,
+            position: None,
+            favorite: None,
+            archived: None,
+            locked: Some(false),
+        },
+    )
+    .unwrap();
+    assert!(!unlocked.locked);
+    page::set_kind(&mut conn, &p.id, "canvas").unwrap();
+    page::delete(&mut conn, &p.id).unwrap();
+}
+
+#[test]
+fn delete_permanent_and_empty_trash_clean_canvas_orphans() {
+    let (mut conn, ws) = setup();
+    let b1 = page::create_canvas(
+        &mut conn,
+        PageCreate {
+            workspace_id: ws.id.clone(),
+            parent_page_id: None,
+            title: Some("Board Trash 1".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    let b2 = page::create_canvas(
+        &mut conn,
+        PageCreate {
+            workspace_id: ws.id.clone(),
+            parent_page_id: None,
+            title: Some("Board Trash 2".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    for bid in [&b1.id, &b2.id] {
+        conn.execute(
+            "INSERT INTO canvas_thread_item (id, scope_kind, scope_id, kind, author_kind, body, created_at, updated_at)
+             VALUES (?1, 'board', ?2, 'comment', 'user', 'hi', 't', 't')",
+            rusqlite::params![new_id(), bid],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO canvas_review_state (scope_kind, scope_id, item_id, status, updated_at)
+             VALUES ('board', ?1, '', 'requested', 't')",
+            [bid],
+        )
+        .unwrap();
+        page::delete(&mut conn, bid).unwrap();
+    }
+
+    page::delete_permanent(&mut conn, &b1.id).unwrap();
+    let c1: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&b1.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let s1: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&b1.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((c1, s1), (0, 0));
+
+    page::empty_trash(&mut conn, &ws.id).unwrap();
+    let c2: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&b2.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let s2: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&b2.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((c2, s2), (0, 0));
 }

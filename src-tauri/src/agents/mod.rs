@@ -7,6 +7,9 @@
 //! app's own interface.
 
 pub mod analytics;
+pub mod canvas_draw;
+pub mod canvas_review;
+pub mod card_review;
 pub mod changeset;
 pub mod clients;
 pub mod commands;
@@ -20,6 +23,7 @@ pub mod mirror;
 pub mod ops;
 pub mod resume;
 pub mod server;
+pub mod session_grants;
 pub mod spec;
 pub mod tasks;
 pub mod tools;
@@ -188,7 +192,7 @@ pub fn default_mode(conn: &Connection) -> String {
 
 fn default_instructions(role: &str) -> String {
     format!(
-        "# Role\n\n{}\n\n# How to work\n\n- Read the pages you need before changing them.\n- Record lasting facts and decisions with memory_write.\n- Explain each proposed change in its rationale.\n",
+        "# Role\n\n{}\n\n# How to work\n\n- Read the pages you need before changing them.\n- Record lasting facts and decisions with memory_write.\n- Explain each proposed change in its rationale.\n- For `suivelle://session/…` links, call `session_open` first and keep it open across turns; only call `session_close` when asked or on expiry.\n- For visual layouts, galleries, diagrams, or structured Q&A, call `canvas_collab(action=\"guide\")` once, create a board with `create_board`, share `suivelle://page/<id>`, and call `wait`.\n",
         if role.trim().is_empty() { "Describe what this agent is for." } else { role.trim() }
     )
 }

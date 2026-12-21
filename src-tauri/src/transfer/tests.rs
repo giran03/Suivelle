@@ -2256,6 +2256,7 @@ fn canvas_layouts_survive_an_archive_round_trip_with_new_record_ids() {
         h: 100.0,
         z: 1,
         color: None,
+        ..Default::default()
     };
     let card = item("record", Some(&rec), 0.0);
     let note = item("note", None, 300.0);
@@ -2271,6 +2272,7 @@ fn canvas_layouts_survive_an_archive_round_trip_with_new_record_ids() {
                     from_item: card.id,
                     to_item: note.id,
                     label: "see".into(),
+                    ..Default::default()
                 },
             },
         ],
@@ -2339,6 +2341,7 @@ fn canvas_boards_survive_an_archive_round_trip_with_new_page_ids() {
         h: 100.0,
         z: 1,
         color: None,
+        ..Default::default()
     };
     canvas::apply_board(
         &mut conn,

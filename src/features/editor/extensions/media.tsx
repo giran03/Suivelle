@@ -417,7 +417,7 @@ function MediaView(props: NodeViewProps) {
     <NodeViewWrapper
       className={`media media-${kind}${selected ? " is-selected" : ""}`}
       contentEditable={false}
-      title={kind !== "file" && !a.showName ? name : undefined}
+      data-media-tip={kind !== "file" && !a.showName ? name : undefined}
     >
       {body}
       {kind === "image" && viewing && (

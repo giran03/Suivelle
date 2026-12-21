@@ -65,6 +65,32 @@ describe("preferences", () => {
     expect(densityOf("nonsense")).toBe(1);
   });
 
+  it("disables canvas double-click sticky notes by default and toggles cleanly", () => {
+    const prev = usePreferences.getState().canvasDoubleClickNote;
+    try {
+      expect(prev).toBe(false);
+      usePreferences.getState().setCanvasDoubleClickNote(true);
+      expect(usePreferences.getState().canvasDoubleClickNote).toBe(true);
+      usePreferences.getState().reset();
+      expect(usePreferences.getState().canvasDoubleClickNote).toBe(false);
+    } finally {
+      usePreferences.getState().setCanvasDoubleClickNote(prev);
+    }
+  });
+
+  it("disables canvas zoom-out placeholders by default and toggles cleanly", () => {
+    const prev = usePreferences.getState().canvasZoomPlaceholders;
+    try {
+      expect(prev).toBe(false);
+      usePreferences.getState().setCanvasZoomPlaceholders(true);
+      expect(usePreferences.getState().canvasZoomPlaceholders).toBe(true);
+      usePreferences.getState().reset();
+      expect(usePreferences.getState().canvasZoomPlaceholders).toBe(false);
+    } finally {
+      usePreferences.getState().setCanvasZoomPlaceholders(prev);
+    }
+  });
+
   describe("accent colours stay readable", () => {
     const parse = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lin = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);

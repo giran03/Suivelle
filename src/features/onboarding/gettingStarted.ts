@@ -10,12 +10,12 @@ import { docToBlocks } from "../editor/convert";
 /** The first page of a brand-new installation: a short checklist that teaches by doing. */
 export const GETTING_STARTED = [
   { text: "Welcome to Suivelle. Everything here stays on this computer and works offline.", todo: false },
-  { text: "Press Ctrl+P to find any page or run any command.", todo: true },
+  { text: "Press Ctrl+K to find any page or run any command.", todo: true },
   { text: "Type / on an empty line to add headings, lists, tables, images and more.", todo: true },
   { text: "Write @ to mention another page, or #tag to group notes by topic.", todo: true },
   { text: "Press Ctrl+Alt+D to open today's note in your journal.", todo: true },
-  { text: "Make a database with Ctrl+P, then New database, to track tasks or projects.", todo: true },
-  { text: "From Ctrl+P, choose Remind me about this page to get a reminder later.", todo: true },
+  { text: "Make a database with Ctrl+K, then New database, to track tasks or projects.", todo: true },
+  { text: "From Ctrl+K, choose Remind me about this page to get a reminder later.", todo: true },
   { text: "Open Settings, then Data and backups, to keep a second copy of your backups on another drive.", todo: true },
   { text: "Delete this page whenever you like; you can always undo from the trash.", todo: false },
 ];
@@ -112,12 +112,12 @@ export async function seedGettingStarted(workspaceId: string): Promise<Page> {
     {
       type: "taskList",
       content: [
-        taskItem([textRun("Press "), codeRun("Ctrl+P"), textRun(" to jump to any page or run any command.")]),
+        taskItem([textRun("Press "), codeRun("Ctrl+K"), textRun(" to jump to any page or run any command.")]),
         taskItem([textRun("Type "), codeRun("/"), textRun(" on an empty line to add headings, callouts, toggles, tables, equations, and images.")]),
         taskItem([textRun("Write "), codeRun("@"), textRun(" to mention another page, or "), codeRun("#tag"), textRun(" to group notes by topic.")]),
         taskItem([textRun("Press "), codeRun("Ctrl+Alt+D"), textRun(" to open today's note in your journal.")]),
-        taskItem([textRun("Create a database with "), codeRun("Ctrl+P"), textRun(" → "), textRun("New database", true), textRun(" to track tasks, habits, or projects.")]),
-        taskItem([textRun("From "), codeRun("Ctrl+P"), textRun(", choose "), textRun("Remind me about this page", true), textRun(" to set a reminder.")]),
+        taskItem([textRun("Create a database with "), codeRun("Ctrl+K"), textRun(" → "), textRun("New database", true), textRun(" to track tasks, habits, or projects.")]),
+        taskItem([textRun("From "), codeRun("Ctrl+K"), textRun(", choose "), textRun("Remind me about this page", true), textRun(" to set a reminder.")]),
         taskItem([textRun("Open "), textRun("Settings → Data and backups", true), textRun(" to keep automatic safety copies on another drive.")]),
       ],
     },
@@ -162,7 +162,7 @@ export async function seedGettingStarted(workspaceId: string): Promise<Page> {
             {
               type: "bulletList",
               content: [
-                bulletItem([codeRun("Ctrl+P"), textRun(" — Command palette & quick search")]),
+                bulletItem([codeRun("Ctrl+K"), textRun(" — Command palette & quick search")]),
                 bulletItem([codeRun("Ctrl+\\"), textRun(" — Collapse or expand the sidebar")]),
                 bulletItem([codeRun("Ctrl+Alt+D"), textRun(" — Open today's daily note")]),
                 bulletItem([codeRun("Middle-click drag"), textRun(" — Smoothly pan and scroll pages, boards, and dropdowns")]),

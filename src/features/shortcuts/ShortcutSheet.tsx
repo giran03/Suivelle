@@ -2,23 +2,11 @@ import { ACTIONS, effective, format, type Scope } from "./bindings";
 import { useShortcuts } from "./store";
 import { useSettingsDialog } from "../settings/store";
 import { useEffect, useRef } from "react";
-import { create } from "zustand";
 import { Icon } from "../../components/Icon";
 import { syncDialog } from "../../lib/dialog";
+import { useShortcutSheet } from "./sheetStore";
 
-interface SheetState {
-  open: boolean;
-  show: () => void;
-  hide: () => void;
-  toggle: () => void;
-}
-
-export const useShortcutSheet = create<SheetState>((set) => ({
-  open: false,
-  show: () => set({ open: true }),
-  hide: () => set({ open: false }),
-  toggle: () => set((s) => ({ open: !s.open })),
-}));
+export { useShortcutSheet } from "./sheetStore";
 
 const GROUPS: { title: string; rows: [string, string[]][] }[] = [
   {

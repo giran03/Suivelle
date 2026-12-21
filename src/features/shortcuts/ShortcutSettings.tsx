@@ -1,7 +1,9 @@
 import { Icon, type IconName } from "../../components/Icon";
 import { ShortcutKeys } from "../../components/ShortcutKeys";
-import { useShortcutSheet } from "./ShortcutSheet";
+import { useShortcutSheet } from "./sheetStore";
 import { useSettingsDialog } from "../settings/store";
+import { ConfirmButton } from "../settings/SettingsSection";
+import { radioKeys } from "../settings/radioKeys";
 import { useEffect, useRef, useState } from "react";
 import { ACTIONS, bindingError, conflicts, effective, format, fromEvent, key, resolvedModifiers, signature, type Binding, type Modifier, type Scope } from "./bindings";
 import { useShortcuts } from "./store";
@@ -76,19 +78,25 @@ export function ShortcutSettings({ active = true }: { active?: boolean }) {
   return <div className="shortcut-settings">
     <p className="set-hint">Bindings apply across workspaces on this device. Text entry, focus navigation and cancellation keep their normal behavior.</p>
     <div className="shortcut-filters">
-      <input type="search" aria-label="Search shortcuts" placeholder="Search actions or bindings…" value={query} onChange={e => setQuery(e.target.value)} />
+      <input type="search" aria-label="Filter shortcuts" placeholder="Filter actions or bindings…" value={query} onChange={e => setQuery(e.target.value)} />
+      <select className="shortcut-scope-select" aria-label="Filter by context" value={scope} onChange={e => setScope(e.target.value as Scope | "all")}>
+        <option value="all">All contexts</option>
+        {SCOPES.map(s => <option key={s} value={s}>{NAMES[s]}</option>)}
+      </select>
       <div className="shortcut-bar-actions">
         <button type="button" className="btn small" disabled={busy || !!edit} onClick={() => useSettingsDialog.getState().requestClose(() => useShortcutSheet.getState().show())}>View reference</button>
-        <button type="button" className="btn small" disabled={busy || !!edit || !customCount} title={customCount ? `${customCount} changed` : "You haven't changed any shortcuts"} onClick={() => perform(() => useShortcuts.getState().reset())}>Restore all defaults</button>
+        <ConfirmButton
+          label="Restore all defaults"
+          confirmLabel="Restore defaults"
+          className="btn small ghost"
+          disabled={busy || !!edit || !customCount}
+          title={customCount ? `${customCount} changed` : "You haven't changed any shortcuts"}
+          onConfirm={() => void perform(() => useShortcuts.getState().reset())}
+        />
       </div>
     </div>
-    <div className="shortcut-cats" role="tablist" aria-label="Shortcut contexts">
-      {(["all", ...SCOPES] as const).map(s => <button type="button" key={s} role="tab" aria-selected={scope === s} className={`shortcut-cat-chip${scope === s ? " active" : ""}`} onClick={() => setScope(s)}>
-        {s !== "all" && <Icon name={SCOPE_ICONS[s]} size={14} />}<span>{s === "all" ? "All" : NAMES[s]}</span>
-      </button>)}
-    </div>
-    <div className="shortcut-cats shortcut-subfilter" role="radiogroup" aria-label="Shortcut filter">
-      {FILTERS.map(([id, label]) => <button type="button" key={id} role="radio" aria-checked={filter === id} className={`shortcut-cat-chip${filter === id ? " active" : ""}`} onClick={() => setFilter(id)}>{label}</button>)}
+    <div className="shortcut-cats shortcut-subfilter" role="radiogroup" aria-label="Shortcut filter" onKeyDown={radioKeys}>
+      {FILTERS.map(([id, label]) => <button type="button" key={id} role="radio" tabIndex={filter === id ? 0 : -1} aria-checked={filter === id} className={`shortcut-cat-chip${filter === id ? " active" : ""}`} onClick={() => setFilter(id)}>{label}</button>)}
     </div>
     {error && <p className="field-error" role="alert">{error}</p>}
     {edit && <section className="shortcut-recorder" aria-label="Edit binding">

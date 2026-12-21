@@ -51,7 +51,7 @@ it("persists overrides, preserves default restoration conflicts and survives sto
   expect(useShortcuts.getState().overrides).toEqual({});
 });
 
-it("consumes background page keys and pointer inputs while preserving palette typing and Ctrl+P", () => {
+it("consumes background page keys and pointer inputs while preserving palette typing and Ctrl+K", () => {
   const dialog = document.createElement("dialog"); dialog.className = "palette"; dialog.open = true;
   const input = document.createElement("input"); dialog.append(input);
   const editor = document.createElement("textarea"); document.body.append(editor, dialog);
@@ -64,7 +64,7 @@ it("consumes background page keys and pointer inputs while preserving palette ty
   const click = new MouseEvent(down, { bubbles: true, cancelable: true }); editor.dispatchEvent(click);
   expect(click.defaultPrevented).toBe(true); expect(pageInput).not.toHaveBeenCalled();
   expect(keyboard(input, "a").defaultPrevented).toBe(false); expect(typing).toHaveBeenCalledTimes(1);
-  expect(keyboard(input, "p", { ctrlKey: true }).defaultPrevented).toBe(true); expect(search).toHaveBeenCalledTimes(1);
+  expect(keyboard(input, "k", { ctrlKey: true }).defaultPrevented).toBe(true); expect(search).toHaveBeenCalledTimes(1);
   dialog.open = false;
   expect(keyboard(editor, "a").defaultPrevented).toBe(false); expect(pageInput).toHaveBeenCalledTimes(1);
 });
@@ -80,4 +80,31 @@ it("keeps page clipboard shortcuts inside hierarchy scopes and preserves editor 
   expect(copy).toHaveBeenCalledTimes(1); expect(paste).toHaveBeenCalledTimes(1);
   expect(keyboard(editor, "c", { ctrlKey: true }).defaultPrevented).toBe(false);
   expect(keyboard(editor, "v", { ctrlKey: true }).defaultPrevented).toBe(false);
+});
+
+it("lets outside pointer presses reach self-dismissing popovers and the board behind them", () => {
+  const popover = document.createElement("div");
+  popover.className = "agx-share-popover";
+  popover.setAttribute("role", "dialog");
+  popover.setAttribute("data-popover", "");
+  const board = document.createElement("div");
+  document.body.append(board, popover);
+  const onOutside = vi.fn();
+  const onBoard = vi.fn();
+  window.addEventListener("pointerdown", onOutside, true);
+  window.addEventListener("mousedown", onOutside, true);
+  board.addEventListener("pointerdown", onBoard);
+  board.addEventListener("mousedown", onBoard);
+  cleanups.push(() => {
+    window.removeEventListener("pointerdown", onOutside, true);
+    window.removeEventListener("mousedown", onOutside, true);
+  });
+  cleanups.push(installInputRouter({}, () => true));
+  const down = "PointerEvent" in window ? "pointerdown" : "mousedown";
+  const middle = new MouseEvent(down, { button: 1, bubbles: true, cancelable: true });
+  board.dispatchEvent(middle);
+  expect(middle.defaultPrevented).toBe(false);
+  expect(onOutside).toHaveBeenCalledTimes(1);
+  expect(onBoard).toHaveBeenCalledTimes(1);
+  expect(keyboard(board, "a").defaultPrevented).toBe(true);
 });

@@ -4,12 +4,14 @@
 
 use crate::shell::{self, RecentPage, TrayIcon};
 use crate::tray_popup::{
-    card_height, place_card, row_height, Rect, ThemeMode, TrayAppearance, TrayAppearanceState,
-    TrayRecent, CARD_BORDER, CARD_PADDING, CARD_WIDTH, GAP, SCREEN_MARGIN, SEPARATOR_HEIGHT,
+    card_height, place_card_at_cursor, row_height, Rect, ThemeMode, TrayAppearance,
+    TrayAppearanceState, TrayRecent, CARD_BORDER, CARD_PADDING, CARD_WIDTH, SCREEN_MARGIN,
+    SEPARATOR_HEIGHT,
 };
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -24,7 +26,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_HOME, VK_LBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE, VK_UP,
+    VK_ESCAPE, VK_HOME, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_RETURN, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
@@ -44,6 +46,7 @@ const TIMER_FADE: usize = 1;
 const TIMER_OUTSIDE: usize = 2;
 const REOPEN_GUARD_MS: u64 = 250;
 const OUTSIDE_GRACE_MS: u128 = 150;
+const OPENING_SENTINEL: isize = -1;
 
 static OPEN_HWND: AtomicIsize = AtomicIsize::new(0);
 static LAST_HIDDEN: AtomicU64 = AtomicU64::new(0);
@@ -58,7 +61,7 @@ fn now_ms() -> u64 {
 /// Notifies an open tray menu to re-read recent pages and appearance and repaint in-place.
 pub fn notify_refresh() {
     let raw = OPEN_HWND.load(Ordering::SeqCst);
-    if raw != 0 {
+    if raw != 0 && raw != OPENING_SENTINEL {
         unsafe {
             let _ = PostMessageW(
                 Some(HWND(raw as *mut _)),
@@ -73,6 +76,9 @@ pub fn notify_refresh() {
 /// Opens or closes the native tray menu anchored beside `icon`.
 pub fn toggle_at(app: &AppHandle, icon: Rect) {
     let raw = OPEN_HWND.load(Ordering::SeqCst);
+    if raw == OPENING_SENTINEL {
+        return;
+    }
     if raw != 0 {
         LAST_HIDDEN.store(now_ms(), Ordering::SeqCst);
         unsafe {
@@ -83,14 +89,40 @@ pub fn toggle_at(app: &AppHandle, icon: Rect) {
     if now_ms().saturating_sub(LAST_HIDDEN.load(Ordering::SeqCst)) < REOPEN_GUARD_MS {
         return;
     }
+    if OPEN_HWND
+        .compare_exchange(0, OPENING_SENTINEL, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return;
+    }
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let cursor = if pt.x != 0 || pt.y != 0 {
+        (pt.x as f64, pt.y as f64)
+    } else {
+        icon.center()
+    };
     let app = app.clone();
-    let _ = std::thread::Builder::new()
+    if let Err(err) = std::thread::Builder::new()
         .name("tray-menu".into())
         .spawn(move || {
-            if let Err(err) = run_menu_window(app, icon) {
+            struct OpenHwndGuard;
+            impl Drop for OpenHwndGuard {
+                fn drop(&mut self) {
+                    OPEN_HWND.store(0, Ordering::SeqCst);
+                }
+            }
+            let _guard = OpenHwndGuard;
+            if let Err(err) = run_menu_window(app, cursor) {
                 tracing::warn!(%err, "native tray menu failed");
             }
-        });
+        })
+    {
+        OPEN_HWND.store(0, Ordering::SeqCst);
+        tracing::warn!(%err, "failed to spawn native tray menu thread");
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -358,9 +390,9 @@ impl Drop for DibSurface {
 
 struct MenuWindowState {
     app: AppHandle,
-    icon_rect: Rect,
+    cursor: (f64, f64),
     dpi_scale: f64,
-    work_area: Rect,
+    monitor_rect: Rect,
     win_x: i32,
     win_y: i32,
     win_w: i32,
@@ -373,11 +405,28 @@ struct MenuWindowState {
     kbd_focus: Option<usize>,
     tracking_leave: bool,
     activated: bool,
+    initial_fg: HWND,
     opened_at: Instant,
     alpha: u8,
     fade_duration_ms: u64,
     chosen: Option<MenuAction>,
     dib: Option<DibSurface>,
+    font_px: i32,
+    font_normal: HFONT,
+    font_semi: HFONT,
+}
+
+impl Drop for MenuWindowState {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.font_normal.0.is_null() {
+                let _ = DeleteObject(self.font_normal.into());
+            }
+            if !self.font_semi.0.is_null() {
+                let _ = DeleteObject(self.font_semi.into());
+            }
+        }
+    }
 }
 
 impl MenuWindowState {
@@ -454,11 +503,10 @@ impl MenuWindowState {
         let cw = (logical_w * scale).round() as i32;
         let ch = (logical_h * scale).round() as i32;
 
-        let (px, py) = place_card(
-            self.icon_rect,
+        let (px, py) = place_card_at_cursor(
+            self.cursor,
             (cw as f64, ch as f64),
-            self.work_area,
-            GAP * self.dpi_scale,
+            self.monitor_rect,
             SCREEN_MARGIN * self.dpi_scale,
         );
 
@@ -489,7 +537,36 @@ impl MenuWindowState {
             .position(|item| !item.disabled && y >= item.rect_y && y < item.rect_y + item.rect_h)
     }
 
-    fn render_and_present(&mut self, hwnd: HWND) {
+    fn ensure_fonts(&mut self, font_px: i32) -> (HFONT, HFONT) {
+        if self.font_px != font_px || self.font_normal.0.is_null() || self.font_semi.0.is_null() {
+            unsafe {
+                if !self.font_normal.0.is_null() {
+                    let _ = DeleteObject(self.font_normal.into());
+                }
+                if !self.font_semi.0.is_null() {
+                    let _ = DeleteObject(self.font_semi.into());
+                }
+                self.font_normal = create_ui_font(font_px, 400);
+                self.font_semi = create_ui_font(font_px, 600);
+            }
+            self.font_px = font_px;
+        }
+        (self.font_normal, self.font_semi)
+    }
+
+    fn present_info(&self) -> Option<(HDC, i32, i32, i32, i32, u8)> {
+        let dib = self.dib.as_ref()?;
+        Some((
+            dib.hdc,
+            self.win_x,
+            self.win_y,
+            self.win_w,
+            self.win_h,
+            self.alpha,
+        ))
+    }
+
+    fn render(&mut self) {
         let w = self.win_w;
         let h = self.win_h;
         if w <= 0 || h <= 0 {
@@ -529,7 +606,7 @@ impl MenuWindowState {
                     pixels[idx] = 0;
                 } else {
                     let outer_cov = (0.5 - d).clamp(0.0, 1.0);
-                    let border_cov = ((d + border_px + 0.5).clamp(0.0, 1.0)) * outer_cov;
+                    let border_cov = (d + border_px + 0.5).clamp(0.0, 1.0);
                     let col = if border_cov > 0.0 {
                         colors.surface.blend(colors.border, border_cov)
                     } else {
@@ -605,6 +682,14 @@ impl MenuWindowState {
                             if is_focused && d > -1.5 && d < 0.5 {
                                 let ring_cov = ((d + 1.5).clamp(0.0, 1.0)) * cov;
                                 blended = blended.blend(ring_col, ring_cov);
+                            } else if is_pressed && d > -1.0 && d < 0.5 {
+                                let press_border = if item.danger {
+                                    colors.danger
+                                } else {
+                                    colors.border
+                                };
+                                let ring_cov = ((d + 1.0).clamp(0.0, 1.0)) * cov;
+                                blended = blended.blend(press_border, ring_cov);
                             }
                             pixels[idx] = blended.bgra(255);
                         }
@@ -612,9 +697,11 @@ impl MenuWindowState {
                 }
             }
 
-            let icon_col = if item.danger && (is_hovered || is_focused || is_pressed) {
+            let icon_col = if item.disabled {
+                colors.text_secondary
+            } else if item.danger {
                 colors.danger
-            } else if item.primary || (!item.danger && (is_hovered || is_focused || is_pressed)) {
+            } else if item.primary || is_hovered || is_focused || is_pressed {
                 colors.accent_ui
             } else {
                 colors.text_secondary
@@ -630,20 +717,27 @@ impl MenuWindowState {
             }
         }
 
-        // 4. ClearType text via GDI DrawTextW, then restore alpha=255 on interior pixels.
-        unsafe {
-            let font_px = -((14.0 * scale).round() as i32);
-            let font_normal = create_ui_font(font_px, 400);
-            let font_semi = create_ui_font(font_px, 600);
-            SetBkMode(dib.hdc, TRANSPARENT);
+        // 4. ClearType text via GDI DrawTextW, then restore alpha=255 on text bounding rects.
+        let font_px = -((14.0 * scale).round() as i32);
+        let (font_normal, font_semi) = self.ensure_fonts(font_px);
+        let text_left = (icon_left + icon_size + 10.0 * scale).round() as i32;
+        let text_right = (item_x1 - 10.0 * scale).round() as i32;
 
-            let text_left = (icon_left + icon_size + 10.0 * scale).round() as i32;
-            let text_right = (item_x1 - 10.0 * scale).round() as i32;
+        unsafe {
+            let hdc = self.dib.as_ref().unwrap().hdc;
+            SetBkMode(hdc, TRANSPARENT);
 
             for item in &self.items {
                 let font = if item.primary { font_semi } else { font_normal };
-                let prev_font = SelectObject(dib.hdc, font.into());
-                SetTextColor(dib.hdc, colors.text_primary.colorref());
+                let prev_font = SelectObject(hdc, font.into());
+                let text_col = if item.disabled {
+                    colors.text_secondary
+                } else if item.danger {
+                    colors.danger
+                } else {
+                    colors.text_primary
+                };
+                SetTextColor(hdc, text_col.colorref());
                 let mut rect = RECT {
                     left: text_left,
                     top: item.rect_y,
@@ -652,59 +746,78 @@ impl MenuWindowState {
                 };
                 let mut wide: Vec<u16> = item.label.encode_utf16().collect();
                 DrawTextW(
-                    dib.hdc,
+                    hdc,
                     &mut wide,
                     &mut rect,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
-                SelectObject(dib.hdc, prev_font);
+                SelectObject(hdc, prev_font);
             }
 
-            let _ = DeleteObject(font_normal.into());
-            let _ = DeleteObject(font_semi.into());
             let _ = GdiFlush();
         }
 
-        // Restore opaque alpha=255 on interior pixels touched by GDI ClearType.
+        // Restore opaque alpha=255 on pixels inside text bounding rects touched by GDI ClearType.
         let pixels = self.dib.as_mut().unwrap().pixels_mut();
-        for py in 0..h {
-            let cy = py as f32 + 0.5;
-            for px in 0..w {
-                let cx = px as f32 + 0.5;
-                let d = sd_rounded_rect(cx, cy, 0.0, 0.0, fw, fh, card_r);
-                if d <= -0.5 {
-                    pixels[(py * w + px) as usize] |= 0xFF00_0000;
+        let x0 = text_left.max(0);
+        let x1 = text_right.min(w);
+        if x0 < x1 {
+            for item in &self.items {
+                let y0 = item.rect_y.max(0);
+                let y1 = (item.rect_y + item.rect_h).min(h);
+                for py in y0..y1 {
+                    let row = (py * w) as usize;
+                    for px in x0..x1 {
+                        pixels[row + px as usize] |= 0xFF00_0000;
+                    }
                 }
             }
         }
+    }
+}
 
-        // 5. Present via UpdateLayeredWindow.
-        let dib = self.dib.as_ref().unwrap();
-        let pt_dst = POINT {
-            x: self.win_x,
-            y: self.win_y,
-        };
-        let pt_src = POINT { x: 0, y: 0 };
-        let size = SIZE { cx: w, cy: h };
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: self.alpha,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        unsafe {
-            let _ = UpdateLayeredWindow(
-                hwnd,
-                None,
-                Some(&pt_dst),
-                Some(&size),
-                Some(dib.hdc),
-                Some(&pt_src),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
-        }
+fn present_dib(hwnd: HWND, hdc: HDC, win_x: i32, win_y: i32, w: i32, h: i32, alpha: u8) {
+    let pt_dst = POINT { x: win_x, y: win_y };
+    let pt_src = POINT { x: 0, y: 0 };
+    let size = SIZE { cx: w, cy: h };
+    let blend = BLENDFUNCTION {
+        BlendOp: AC_SRC_OVER as u8,
+        BlendFlags: 0,
+        SourceConstantAlpha: alpha,
+        AlphaFormat: AC_SRC_ALPHA as u8,
+    };
+    unsafe {
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            None,
+            Some(&pt_dst),
+            Some(&size),
+            Some(hdc),
+            Some(&pt_src),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
+    }
+}
+
+fn render_and_present(cell: &RefCell<MenuWindowState>, hwnd: HWND) {
+    let info = {
+        let mut state = cell.borrow_mut();
+        state.render();
+        state.present_info()
+    };
+    if let Some((hdc, x, y, w, h, alpha)) = info {
+        present_dib(hwnd, hdc, x, y, w, h, alpha);
+    }
+}
+
+fn present_alpha(cell: &RefCell<MenuWindowState>, hwnd: HWND) {
+    let info = cell.borrow().present_info();
+    if let Some((hdc, x, y, w, h, alpha)) = info {
+        present_dib(hwnd, hdc, x, y, w, h, alpha);
+    } else {
+        render_and_present(cell, hwnd);
     }
 }
 
@@ -947,21 +1060,8 @@ fn client_animations_enabled() -> bool {
     enabled != 0
 }
 
-fn resolve_monitor_info(icon: Rect) -> (Rect, f64, Rect) {
-    let mut effective_icon = icon;
-    if effective_icon.w <= 0.0 || effective_icon.h <= 0.0 {
-        let mut pt = POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut pt);
-        }
-        effective_icon = Rect {
-            x: pt.x as f64,
-            y: pt.y as f64,
-            w: 1.0,
-            h: 1.0,
-        };
-    }
-    let (cx, cy) = effective_icon.center();
+fn resolve_monitor_info(cursor: (f64, f64)) -> (f64, Rect) {
+    let (cx, cy) = cursor;
     let monitor = unsafe {
         MonitorFromPoint(
             POINT {
@@ -975,19 +1075,19 @@ fn resolve_monitor_info(icon: Rect) -> (Rect, f64, Rect) {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    let work_area = if unsafe { GetMonitorInfoW(monitor, &mut mi).as_bool() } {
+    let monitor_rect = if unsafe { GetMonitorInfoW(monitor, &mut mi).as_bool() } {
         Rect {
-            x: mi.rcWork.left as f64,
-            y: mi.rcWork.top as f64,
-            w: (mi.rcWork.right - mi.rcWork.left) as f64,
-            h: (mi.rcWork.bottom - mi.rcWork.top) as f64,
+            x: mi.rcMonitor.left as f64,
+            y: mi.rcMonitor.top as f64,
+            w: (mi.rcMonitor.right - mi.rcMonitor.left) as f64,
+            h: (mi.rcMonitor.bottom - mi.rcMonitor.top) as f64,
         }
     } else {
         Rect {
             x: 0.0,
             y: 0.0,
             w: 1920.0,
-            h: 1040.0,
+            h: 1080.0,
         }
     };
     let mut dpi_x: u32 = 96;
@@ -1001,11 +1101,11 @@ fn resolve_monitor_info(icon: Rect) -> (Rect, f64, Rect) {
     } else {
         1.0
     };
-    (effective_icon, dpi_scale, work_area)
+    (dpi_scale, monitor_rect)
 }
 
-fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
-    let (icon_rect, dpi_scale, work_area) = resolve_monitor_info(icon);
+fn run_menu_window(app: AppHandle, cursor: (f64, f64)) -> windows::core::Result<()> {
+    let (dpi_scale, monitor_rect) = resolve_monitor_info(cursor);
     let appearance = app.state::<TrayAppearanceState>().get();
     let animate = client_animations_enabled() && !appearance.reduced_motion;
     let fade_duration_ms = if !animate {
@@ -1016,11 +1116,11 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
         110
     };
 
-    let mut state = Box::new(MenuWindowState {
+    let state = Box::new(RefCell::new(MenuWindowState {
         app: app.clone(),
-        icon_rect,
+        cursor,
         dpi_scale,
-        work_area,
+        monitor_rect,
         win_x: 0,
         win_y: 0,
         win_w: 0,
@@ -1033,13 +1133,21 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
         kbd_focus: None,
         tracking_leave: false,
         activated: false,
+        initial_fg: HWND::default(),
         opened_at: Instant::now(),
         alpha: if animate { 0 } else { 255 },
         fade_duration_ms,
         chosen: None,
         dib: None,
-    });
-    state.rebuild_layout();
+        font_px: 0,
+        font_normal: HFONT::default(),
+        font_semi: HFONT::default(),
+    }));
+    let (win_x, win_y, win_w, win_h) = {
+        let mut s = state.borrow_mut();
+        s.rebuild_layout();
+        (s.win_x, s.win_y, s.win_w, s.win_h)
+    };
 
     let hmodule = unsafe { GetModuleHandleW(None)? };
     let class_name: PCWSTR = w!("SuivelleTrayMenu");
@@ -1062,10 +1170,10 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
             class_name,
             w!("Suivelle"),
             WS_POPUP,
-            (*state_ptr).win_x,
-            (*state_ptr).win_y,
-            (*state_ptr).win_w,
-            (*state_ptr).win_h,
+            win_x,
+            win_y,
+            win_w,
+            win_h,
             None,
             None,
             Some(hmodule.into()),
@@ -1084,12 +1192,17 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
 
     // Render frame 0 before showing the window so there is zero wrong-theme flash.
     unsafe {
-        (*state_ptr).render_and_present(hwnd);
+        render_and_present(&*state_ptr, hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
-        (*state_ptr).activated = true;
-        if (*state_ptr).fade_duration_ms > 0 {
+        let fade_ms = {
+            let mut s = (*state_ptr).borrow_mut();
+            s.initial_fg = GetForegroundWindow();
+            s.activated = true;
+            s.fade_duration_ms
+        };
+        if fade_ms > 0 {
             SetTimer(Some(hwnd), TIMER_FADE, 16, None);
         }
         SetTimer(Some(hwnd), TIMER_OUTSIDE, 50, None);
@@ -1104,8 +1217,8 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
     OPEN_HWND.store(0, Ordering::SeqCst);
     LAST_HIDDEN.store(now_ms(), Ordering::SeqCst);
 
-    let final_state = unsafe { Box::from_raw(state_ptr) };
-    if let Some(action) = final_state.chosen {
+    let mut final_state = unsafe { Box::from_raw(state_ptr) }.into_inner();
+    if let Some(action) = final_state.chosen.take() {
         execute_action(&final_state.app, action);
     }
     Ok(())
@@ -1114,10 +1227,7 @@ fn run_menu_window(app: AppHandle, icon: Rect) -> windows::core::Result<()> {
 fn execute_action(app: &AppHandle, action: MenuAction) {
     match action {
         MenuAction::Open => shell::show_window(app),
-        MenuAction::Page(id) => {
-            shell::show_window(app);
-            let _ = app.emit("open-page", id);
-        }
+        MenuAction::Page(id) => shell::open_page(app, id),
         MenuAction::Quit => app.exit(0),
     }
 }
@@ -1165,15 +1275,16 @@ unsafe extern "system" fn wnd_proc(
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MenuWindowState;
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const RefCell<MenuWindowState>;
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
-    let state = &mut *ptr;
+    let cell = &*ptr;
 
     match msg {
         WM_MOUSEMOVE => {
-            if !state.tracking_leave {
+            let need_track = !cell.borrow().tracking_leave;
+            if need_track {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -1181,151 +1292,230 @@ unsafe extern "system" fn wnd_proc(
                     dwHoverTime: 0,
                 };
                 if TrackMouseEvent(&mut tme).is_ok() {
-                    state.tracking_leave = true;
+                    cell.borrow_mut().tracking_leave = true;
                 }
             }
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let hit = state.hit_test(x, y);
-            if hit != state.hovered {
-                state.hovered = hit;
-                if hit.is_some() {
-                    state.kbd_focus = None;
+            let need_render = {
+                let mut state = cell.borrow_mut();
+                let hit = state.hit_test(x, y);
+                if hit != state.hovered {
+                    state.hovered = hit;
+                    if hit.is_some() {
+                        state.kbd_focus = None;
+                    }
+                    true
+                } else {
+                    false
                 }
-                state.render_and_present(hwnd);
+            };
+            if need_render {
+                render_and_present(cell, hwnd);
             }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            state.tracking_leave = false;
-            if state.hovered.is_some() || state.pressed.is_some() {
-                state.hovered = None;
-                state.pressed = None;
-                state.render_and_present(hwnd);
+            let need_render = {
+                let mut state = cell.borrow_mut();
+                state.tracking_leave = false;
+                if state.hovered.is_some() || state.pressed.is_some() {
+                    state.hovered = None;
+                    state.pressed = None;
+                    true
+                } else {
+                    false
+                }
+            };
+            if need_render {
+                render_and_present(cell, hwnd);
             }
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let hit = state.hit_test(x, y);
-            state.pressed = hit;
-            state.hovered = hit;
-            state.render_and_present(hwnd);
+            {
+                let mut state = cell.borrow_mut();
+                let hit = state.hit_test(x, y);
+                state.pressed = hit;
+                state.hovered = hit;
+            }
+            render_and_present(cell, hwnd);
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
-            let hit = state.hit_test(x, y);
-            let pressed = state.pressed.take();
-            if let (Some(p), Some(h)) = (pressed, hit) {
-                if p == h {
-                    state.chosen = Some(state.items[h].action.clone());
-                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                    return LRESULT(0);
+            let should_close = {
+                let mut state = cell.borrow_mut();
+                let hit = state.hit_test(x, y);
+                let pressed = state.pressed.take();
+                if let (Some(p), Some(h)) = (pressed, hit) {
+                    if p == h {
+                        state.chosen = Some(state.items[h].action.clone());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
+            };
+            if should_close {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            } else {
+                render_and_present(cell, hwnd);
             }
-            state.render_and_present(hwnd);
             LRESULT(0)
         }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
-            if vk == VK_ESCAPE.0 {
-                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-            } else if vk == VK_DOWN.0 {
-                move_focus(state, 1);
-                state.render_and_present(hwnd);
-            } else if vk == VK_UP.0 {
-                move_focus(state, -1);
-                state.render_and_present(hwnd);
-            } else if vk == VK_HOME.0 {
-                state.kbd_focus = state.items.iter().position(|i| !i.disabled);
-                state.hovered = None;
-                state.render_and_present(hwnd);
-            } else if vk == VK_END.0 {
-                state.kbd_focus = state.items.iter().rposition(|i| !i.disabled);
-                state.hovered = None;
-                state.render_and_present(hwnd);
-            } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
-                if let Some(idx) = state.kbd_focus.or(state.hovered) {
-                    if let Some(item) = state.items.get(idx) {
-                        if !item.disabled {
-                            state.chosen = Some(item.action.clone());
-                            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            enum KeyOutcome {
+                None,
+                Render,
+                Close,
+            }
+            let outcome = {
+                let mut state = cell.borrow_mut();
+                if vk == VK_ESCAPE.0 {
+                    KeyOutcome::Close
+                } else if vk == VK_DOWN.0 {
+                    move_focus(&mut state, 1);
+                    KeyOutcome::Render
+                } else if vk == VK_UP.0 {
+                    move_focus(&mut state, -1);
+                    KeyOutcome::Render
+                } else if vk == VK_HOME.0 {
+                    state.kbd_focus = state.items.iter().position(|i| !i.disabled);
+                    state.hovered = None;
+                    KeyOutcome::Render
+                } else if vk == VK_END.0 {
+                    state.kbd_focus = state.items.iter().rposition(|i| !i.disabled);
+                    state.hovered = None;
+                    KeyOutcome::Render
+                } else if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
+                    if let Some(idx) = state.kbd_focus.or(state.hovered) {
+                        if let Some(item) = state.items.get(idx) {
+                            if !item.disabled {
+                                state.chosen = Some(item.action.clone());
+                                KeyOutcome::Close
+                            } else {
+                                KeyOutcome::None
+                            }
+                        } else {
+                            KeyOutcome::None
                         }
+                    } else {
+                        KeyOutcome::None
                     }
+                } else {
+                    KeyOutcome::None
+                }
+            };
+            match outcome {
+                KeyOutcome::None => {}
+                KeyOutcome::Render => render_and_present(cell, hwnd),
+                KeyOutcome::Close => {
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
             }
             LRESULT(0)
         }
         WM_TIMER => {
             if wparam.0 == TIMER_FADE {
-                let elapsed = state.opened_at.elapsed().as_millis() as u64;
-                if elapsed >= state.fade_duration_ms {
-                    state.alpha = 255;
+                let done = {
+                    let mut state = cell.borrow_mut();
+                    let elapsed = state.opened_at.elapsed().as_millis() as u64;
+                    if elapsed >= state.fade_duration_ms {
+                        state.alpha = 255;
+                        true
+                    } else {
+                        state.alpha = ((elapsed as f32 / state.fade_duration_ms as f32) * 255.0)
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        false
+                    }
+                };
+                if done {
                     let _ =
                         windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), TIMER_FADE);
-                } else {
-                    state.alpha = ((elapsed as f32 / state.fade_duration_ms as f32) * 255.0)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
                 }
-                state.render_and_present(hwnd);
-            } else if wparam.0 == TIMER_OUTSIDE
-                && state.opened_at.elapsed().as_millis() >= OUTSIDE_GRACE_MS
-            {
-                let fg = GetForegroundWindow();
-                let ldown = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0;
-                let rdown = GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
-                let mut outside_click = false;
-                if ldown || rdown {
-                    let mut pt = POINT::default();
-                    if GetCursorPos(&mut pt).is_ok() {
-                        outside_click = pt.x < state.win_x
-                            || pt.x >= state.win_x + state.win_w
-                            || pt.y < state.win_y
-                            || pt.y >= state.win_y + state.win_h;
+                present_alpha(cell, hwnd);
+            } else if wparam.0 == TIMER_OUTSIDE {
+                let snapshot = {
+                    let state = cell.borrow();
+                    if state.opened_at.elapsed().as_millis() >= OUTSIDE_GRACE_MS {
+                        Some((
+                            state.win_x,
+                            state.win_y,
+                            state.win_w,
+                            state.win_h,
+                            state.initial_fg,
+                        ))
+                    } else {
+                        None
                     }
-                }
-                if fg != hwnd || outside_click {
-                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                };
+                if let Some((win_x, win_y, win_w, win_h, initial_fg)) = snapshot {
+                    let fg = GetForegroundWindow();
+                    let ldown = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0;
+                    let rdown = GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
+                    let mdown = GetAsyncKeyState(VK_MBUTTON.0 as i32) < 0;
+                    let mut outside_click = false;
+                    if ldown || rdown || mdown {
+                        let mut pt = POINT::default();
+                        if GetCursorPos(&mut pt).is_ok() {
+                            outside_click = pt.x < win_x
+                                || pt.x >= win_x + win_w
+                                || pt.y < win_y
+                                || pt.y >= win_y + win_h;
+                        }
+                    }
+                    let fg_changed = fg != initial_fg && fg != hwnd;
+                    if fg_changed || outside_click {
+                        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_TRAY_REFRESH => {
-            let old_w = state.win_w;
-            let old_h = state.win_h;
-            let old_x = state.win_x;
-            let old_y = state.win_y;
-            state.rebuild_layout();
-            if state.win_w != old_w
-                || state.win_h != old_h
-                || state.win_x != old_x
-                || state.win_y != old_y
-            {
+            let new_bounds = {
+                let mut state = cell.borrow_mut();
+                let old = (state.win_w, state.win_h, state.win_x, state.win_y);
+                state.rebuild_layout();
+                let new = (state.win_w, state.win_h, state.win_x, state.win_y);
+                if new != old {
+                    Some(new)
+                } else {
+                    None
+                }
+            };
+            if let Some((w, h, x, y)) = new_bounds {
                 let _ = SetWindowPos(
                     hwnd,
                     Some(HWND_TOPMOST),
-                    state.win_x,
-                    state.win_y,
-                    state.win_w,
-                    state.win_h,
+                    x,
+                    y,
+                    w,
+                    h,
                     SWP_NOACTIVATE,
                 );
             }
-            state.render_and_present(hwnd);
+            render_and_present(cell, hwnd);
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE && state.activated {
+            let should_close =
+                (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE && cell.borrow().activated;
+            if should_close {
                 let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             LRESULT(0)
         }
         WM_KILLFOCUS => {
-            if state.activated {
+            if cell.borrow().activated {
                 let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             LRESULT(0)

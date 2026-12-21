@@ -109,6 +109,15 @@ fn levenshtein(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// Canonicalizes protocol Markdown so whitespace/escaping differences do not look like user edits.
+fn canon_protocol(s: &str) -> String {
+    s.replace('\\', "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 /// The workspace's oldest live page titled "Agent protocol" and its text.
 fn protocol_page(conn: &Connection, workspace_id: &str) -> AppResult<Option<(String, String)>> {
     let id: Option<String> = conn
@@ -526,16 +535,11 @@ pub fn report(
 
     if want("protocol") {
         if let Some((id, body)) = protocol_page(conn, workspace_id)? {
-            let canon = |s: &str| {
-                s.replace('\\', "")
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase()
-            };
-            let have = canon(&body);
-            if have != canon(commands::PROTOCOL) {
-                let shipped = commands::PAST_PROTOCOLS.iter().any(|p| canon(p) == have);
+            let have = canon_protocol(&body);
+            if have != canon_protocol(commands::PROTOCOL) {
+                let shipped = commands::PAST_PROTOCOLS
+                    .iter()
+                    .any(|p| canon_protocol(p) == have);
                 let hash = super::content::content_hash(conn, &id)?;
                 out.push(finding(
                     "protocol",
@@ -660,6 +664,54 @@ pub fn report(
         }
     }
     Ok(out)
+}
+
+const PROTOCOL_SYNC_VERSION_KEY: &str = "agents.protocol_sync_version";
+
+/// Once per app version, updates any unedited older built-in "Agent protocol" page across
+/// workspaces to the current `commands::PROTOCOL`. Hand-edited pages are left untouched.
+pub fn sync_protocols_for_version(conn: &mut Connection, version: &str) -> AppResult<usize> {
+    if super::setting(conn, PROTOCOL_SYNC_VERSION_KEY)?.as_deref() == Some(version) {
+        return Ok(0);
+    }
+    let workspaces: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT workspace_id FROM agent_hub")?;
+        let rows = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        rows
+    };
+    let target = canon_protocol(commands::PROTOCOL);
+    let mut updated = 0usize;
+    for ws in workspaces {
+        let Some((id, body)) = protocol_page(conn, &ws)? else {
+            continue;
+        };
+        let have = canon_protocol(&body);
+        let is_shipped = have != target
+            && commands::PAST_PROTOCOLS
+                .iter()
+                .any(|p| canon_protocol(p) == have);
+        if !is_shipped {
+            continue;
+        }
+        let hash = super::content::content_hash(conn, &id)?;
+        apply_as(
+            conn,
+            &Actor::janitor(&ws),
+            "Update Agent protocol to built-in version",
+            None,
+            &[Op::UpdateContent {
+                page_id: id,
+                markdown: commands::PROTOCOL.into(),
+                append: false,
+                base_hash: Some(hash),
+            }],
+        )?;
+        updated += 1;
+    }
+    super::set_setting(conn, PROTOCOL_SYNC_VERSION_KEY, version)?;
+    Ok(updated)
 }
 
 /// The fixes that need no review: expired leases go back to the queue and memories past their

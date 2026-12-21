@@ -9,7 +9,6 @@ import { useWorkspace } from "../../stores/workspace";
 import { ChartView } from "../charts/ChartView";
 import { PivotView } from "./PivotView";
 import { FormView } from "../forms/FormView";
-import { BoardView } from "./BoardView";
 import { AutomationsDialog } from "../automation/AutomationsDialog";
 import { FeedView } from "./FeedView";
 import { NewRecordButton } from "./RecordTemplates";
@@ -17,6 +16,7 @@ import { CalendarView } from "./CalendarView";
 import { GalleryView } from "./GalleryView";
 import { TimelineView } from "./TimelineView";
 
+const BoardView = lazy(() => import("./BoardView").then((m) => ({ default: m.BoardView })));
 /** The canvas is the largest view and the least used, so it loads on first use. */
 const CanvasView = lazy(() => import("./canvas/CanvasView").then((m) => ({ default: m.CanvasView })));
 import { ZOOM, type Zoom } from "./calendar";
@@ -321,13 +321,26 @@ function DatabaseViewBody({ pageId, embedded, search, onSearch }: { pageId: stri
             </select>
           </label>
         )}
-        {type === "gallery" && (
+        {(type === "gallery" || type === "board") && (
           <label className="tsel">
             <span className="sr-only">Card size</span>
             <select value={cfg.cardSize ?? "medium"} onChange={(e) => db.updateView({ cardSize: e.target.value as "small" | "medium" | "large" })}>
-              <option value="small">Small cards</option>
+              <option value="small">{type === "board" ? "Compact cards" : "Small cards"}</option>
               <option value="medium">Medium cards</option>
-              <option value="large">Large cards</option>
+              <option value="large">{type === "board" ? "Rich cards" : "Large cards"}</option>
+            </select>
+          </label>
+        )}
+        {type === "board" && (
+          <label className="tsel">
+            <span className="sr-only">Card cover</span>
+            <select
+              value={cfg.cardCover ?? "cover"}
+              onChange={(e) => db.updateView({ cardCover: e.target.value as "none" | "cover" | "cover_excerpt" })}
+            >
+              <option value="none">No cover</option>
+              <option value="cover">Cover image</option>
+              <option value="cover_excerpt">Cover + excerpt</option>
             </select>
           </label>
         )}
@@ -383,7 +396,11 @@ function DatabaseViewBody({ pageId, embedded, search, onSearch }: { pageId: stri
         />
       )}
       {type === "list" && <ListView db={db} view={view} table={table} onToggleGroup={toggleGroup} onCreate={() => void create()} />}
-      {type === "board" && <BoardView db={db} view={view} queryVersion={vq} />}
+      {type === "board" && (
+        <Suspense fallback={<Loading />}>
+          <BoardView db={db} view={view} queryVersion={vq} embedded={!!embedded} />
+        </Suspense>
+      )}
       {type === "gallery" && <GalleryView db={db} view={view} queryVersion={vq} onCreate={() => void create()} />}
       {type === "feed" && <FeedView db={db} view={view} queryVersion={vq} onCreate={() => void create()} />}
       {type === "canvas" && (

@@ -1398,8 +1398,9 @@ fn session_start_output_stays_within_its_size_budget() {
     eprintln!(
         "tools/list {tools_list} chars, whoami+pack {who} chars, memory_recall {recall} chars"
     );
+    // Includes session_open/status/close, page_collab, and the full canvas_collab schema.
     assert!(
-        tools_list < 12_500,
+        tools_list < 16_000,
         "tools/list grew to {tools_list} characters"
     );
     // whoami with a 2,000-token pack, plus the instructions around it.
@@ -1546,6 +1547,39 @@ fn vault_health_offers_the_current_protocol_for_an_outdated_page() {
     // Hourly upkeep never touches it.
     janitor::upkeep(&mut conn, &ws).unwrap();
     assert!(body(&conn, &p.id).contains("Always ask first."));
+}
+
+#[test]
+fn sync_protocols_for_version_updates_unedited_pages_once_per_version() {
+    let mut conn = open_in_memory().unwrap();
+    let ws_shipped = workspace(&mut conn, "Shipped");
+    let ws_custom = workspace(&mut conn, "Custom");
+    hub::ensure(&mut conn, &ws_shipped).unwrap();
+    hub::ensure(&mut conn, &ws_custom).unwrap();
+    let p_shipped = page(&mut conn, &ws_shipped, "Agent protocol", commands::PAST_PROTOCOLS[0]);
+    let p_custom = page(&mut conn, &ws_custom, "Agent protocol", "# Custom\n\nKeep me.");
+
+    // First run for 0.2.1 updates only the unedited older built-in page.
+    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(), 1);
+    assert!(janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
+        .unwrap()
+        .is_empty());
+    assert!(body(&conn, &p_shipped.id)
+        .replace('\\', "")
+        .contains("canvas_collab(action=\"guide\")"));
+    assert!(body(&conn, &p_custom.id).contains("Keep me."));
+
+    // Re-running with the same version is a no-op even if the page is reverted.
+    let tx = conn.transaction().unwrap();
+    content::write_markdown(&tx, &p_shipped, commands::PAST_PROTOCOLS[0], WriteMode::Replace).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(), 0);
+
+    // Bumping the version runs the one-time sync again.
+    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.2").unwrap(), 1);
+    assert!(janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -2638,4 +2672,163 @@ fn hourly_usage_groups_recent_calls_and_respects_agent_filter() {
         report.hourly_series.iter().filter(|b| b.calls == 0).count(),
         23
     );
+}
+
+#[test]
+fn locked_page_blocks_agent_ops_and_page_collab() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Locked");
+    let pid = page(&mut conn, &ws, "Spec", "Original").id;
+    let a = agent(&mut conn, "Writer", &ws, "write");
+
+    crate::services::page::update(
+        &mut conn,
+        crate::domain::PageUpdate {
+            id: pid.clone(),
+            title: None,
+            icon: None,
+            cover: None,
+            position: None,
+            favorite: None,
+            archived: None,
+            locked: Some(true),
+        },
+    )
+    .unwrap();
+
+    assert!(ops::apply_as(
+        &mut conn,
+        &ops::Actor::agent(&a),
+        "Edit locked",
+        None,
+        &[ops::Op::UpdateContent {
+            page_id: pid.clone(),
+            markdown: "New".into(),
+            append: false,
+            base_hash: None,
+        }],
+    )
+    .is_err());
+
+    assert!(tools::call(
+        &mut conn,
+        &a,
+        "page_collab",
+        &json!({ "action": "update", "page_id": pid, "markdown": "New" }),
+        false,
+    )
+    .is_err());
+}
+
+#[test]
+fn session_propose_and_open_as_canvas_workspace_gating() {
+    let mut conn = open_in_memory().unwrap();
+    let ws_secret = workspace(&mut conn, "Secret");
+    let ws_own = workspace(&mut conn, "Own");
+    let pid = page(&mut conn, &ws_secret, "Shared Spec", "Hello").id;
+    let a = agent(&mut conn, "Guest", &ws_own, "write");
+
+    let (view, link) = session_grants::create_grant(
+        session_grants::GrantTarget::Page {
+            page_id: pid.clone(),
+            workspace_id: ws_secret.clone(),
+        },
+        session_grants::GrantAccess::CollaboratePropose,
+        "Shared Spec",
+        Some(300),
+        Some(120),
+    );
+    let conn_id = format!("conn-propose-{}", view.id);
+    session_grants::claim_grant(&link, &a, &conn_id).unwrap();
+    let ctx = session_grants::SessionCtx::new(&conn_id);
+
+    // CollaboratePropose in page_update creates a pending proposal even though agent lacks ws_secret.
+    let res = tools::call_with_root_and_ctx(
+        &mut conn,
+        &a,
+        "page_update",
+        &json!({ "page_id": pid, "markdown": "Proposed text" }),
+        false,
+        None,
+        ctx,
+    )
+    .unwrap();
+    assert_eq!(res.proposal.as_ref().map(|p| p.1.as_str()), Some("pending"));
+
+    // open_as_canvas requires permanent workspace access (denied for session-only guest).
+    assert!(tools::call_with_root_and_ctx(
+        &mut conn,
+        &a,
+        "page_collab",
+        &json!({ "action": "open_as_canvas", "page_id": pid }),
+        false,
+        None,
+        ctx,
+    )
+    .is_err());
+
+    assert!(session_grants::revoke(&view.id));
+}
+
+#[test]
+fn canvas_add_thread_item_validates_hashes_and_same_scope_parent() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "ThreadVal");
+    let b1 = crate::databases::canvas::create_board(&conn, &ws, "B1").unwrap();
+    let b2 = crate::databases::canvas::create_board(&conn, &ws, "B2").unwrap();
+
+    // Invalid attachment hash rejected.
+    assert!(canvas_review::add_thread_item(
+        &conn,
+        "board",
+        &b1.id,
+        None,
+        None,
+        None,
+        None,
+        "user",
+        None,
+        "You",
+        "note",
+        "hi",
+        None,
+        &["not-a-sha256".into()],
+    )
+    .is_err());
+
+    // Parent on another board rejected.
+    let parent = canvas_review::add_thread_item(
+        &conn,
+        "board",
+        &b1.id,
+        None,
+        None,
+        None,
+        None,
+        "user",
+        None,
+        "You",
+        "note",
+        "root",
+        None,
+        &[],
+    )
+    .unwrap();
+    assert!(canvas_review::add_thread_item(
+        &conn,
+        "board",
+        &b2.id,
+        None,
+        Some(&parent.id),
+        None,
+        None,
+        "user",
+        None,
+        "You",
+        "note",
+        "cross-board reply",
+        None,
+        &[],
+    )
+    .is_err());
 }

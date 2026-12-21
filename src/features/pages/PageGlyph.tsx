@@ -4,7 +4,7 @@ import { attachmentUrl, thumbUrl } from "../../lib/attachments";
 import type { Page } from "../../types";
 import { parseIcon } from "./pageAppearance";
 
-const kindIcon = (kind: Page["kind"]) => (kind === "database" ? "table" : kind === "dashboard" ? "dashboard" : "page");
+const kindIcon = (kind: Page["kind"]) => (kind === "database" ? "table" : kind === "dashboard" ? "dashboard" : kind === "canvas" ? "canvas" : "page");
 
 /** A page's chosen emoji, line icon or local image, or the default for its kind. */
 export function PageGlyph({ page, size = 16 }: { page: Pick<Page, "icon" | "kind">; size?: number }) {

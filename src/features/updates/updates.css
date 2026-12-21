@@ -49,9 +49,9 @@
 .update-glyph { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--r-xl); background: var(--surface-active); color: var(--text-secondary); }
 .update-card.good .update-glyph { background: color-mix(in srgb, var(--success) 18%, transparent); color: var(--success); }
 .update-card.bad .update-glyph { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
-.update-glyph.spin .app-icon { animation: update-spin 1s linear infinite; }
-@keyframes update-spin { to { rotate: -360deg; } }
-:root[data-motion="reduced"] .update-glyph.spin .app-icon { animation: none; }
+.update-glyph.spin .app-icon, .update-glyph.spin svg { animation: update-spin 1s linear infinite; }
+@keyframes update-spin { to { rotate: 360deg; } }
+:root[data-motion="reduced"] .update-glyph.spin .app-icon, :root[data-motion="reduced"] .update-glyph.spin svg { animation: none; }
 .update-text { flex: 1; min-width: 0; }
 .update-title { font-weight: 600; }
 .update-detail { margin-top: 2px; color: var(--text-muted); font-size: 0.8125rem; line-height: 1.45; }

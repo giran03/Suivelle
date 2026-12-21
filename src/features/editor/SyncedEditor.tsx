@@ -4,6 +4,7 @@ import { ipc } from "../../lib/ipc";
 import { blocksToDoc, rowFromBlock } from "./convert";
 import { announceSyncedSaved, onSyncedSaved } from "./syncedBus";
 import { EditorContextMenu } from "./EditorContextMenu";
+import { usePreferences } from "../../stores/preferences";
 import { buildExtensions } from "./extensions";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { TableToolbar } from "./TableToolbar";
@@ -15,11 +16,16 @@ import { useBlockSync } from "./useBlockSync";
  * menu), so only the toolbars that follow this editor's selection are mounted here.
  */
 export function SyncedEditor({ pageId, editable }: { pageId: string; editable: boolean }) {
+  const spellcheck = usePreferences((s) => s.spellcheck);
   const editor = useEditor({
     extensions: buildExtensions({ nested: true }),
     editable: false,
-    editorProps: { attributes: { class: "doc synced-doc", "aria-label": "Synced block content", "aria-multiline": "true", spellcheck: "true" } },
+    editorProps: { attributes: { class: "doc synced-doc", "aria-label": "Synced block content", "aria-multiline": "true", spellcheck: spellcheck ? "true" : "false" } },
   });
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.setAttribute("spellcheck", spellcheck ? "true" : "false");
+  }, [editor, spellcheck]);
   const { ready, loadError, state, saveError, retry } = useBlockSync(editor, pageId);
 
   // Another view of the same content saving is news to this one: a read-only copy shows it live.

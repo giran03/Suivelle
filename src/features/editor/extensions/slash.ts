@@ -1,4 +1,4 @@
-import { Extension } from "@tiptap/core";
+import { Extension, type Editor } from "@tiptap/core";
 import { PluginKey } from "@tiptap/pm/state";
 import Suggestion, { exitSuggestion } from "@tiptap/suggestion";
 import { create } from "zustand";
@@ -7,6 +7,7 @@ import { filterKinds, type BlockKind } from "../blockKinds";
 /** UI state for the slash menu; the suggestion plugin writes it, `SlashMenu` reads it. */
 interface SlashState {
   open: boolean;
+  editor: Editor | null;
   query: string;
   items: BlockKind[];
   index: number;
@@ -14,8 +15,8 @@ interface SlashState {
   choose: ((kind: BlockKind) => void) | null;
 }
 
-export const useSlash = create<SlashState>(() => ({ open: false, query: "", items: [], index: 0, rect: null, choose: null }));
-const close = () => useSlash.setState({ open: false, items: [], index: 0, rect: null, choose: null });
+export const useSlash = create<SlashState>(() => ({ open: false, editor: null, query: "", items: [], index: 0, rect: null, choose: null }));
+const close = () => useSlash.setState({ open: false, editor: null, items: [], index: 0, rect: null, choose: null });
 
 const key = new PluginKey("slashMenu");
 
@@ -36,12 +37,14 @@ export const Slash = Extension.create({
           void props.apply(editor);
         },
         render: () => {
+          const owner = this.editor;
           const sync = (p: { query: string; items: BlockKind[]; clientRect?: (() => DOMRect | null) | null; command: (k: BlockKind) => void }) =>
             useSlash.setState((s) => ({
               open: true,
+              editor: owner,
               query: p.query,
               items: p.items,
-              index: p.query === s.query ? Math.min(s.index, Math.max(0, p.items.length - 1)) : 0,
+              index: p.query === s.query && s.editor === owner ? Math.min(s.index, Math.max(0, p.items.length - 1)) : 0,
               rect: p.clientRect ?? null,
               choose: p.command,
             }));

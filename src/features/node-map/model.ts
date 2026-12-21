@@ -1,6 +1,6 @@
-export type NodeKind = "workspace" | "page" | "database" | "record" | "dashboard";
+export type NodeKind = "workspace" | "page" | "database" | "record" | "dashboard" | "canvas";
 /** Semantic theme tokens shared by the renderer, list and node-type legend. */
-export const NODE_COLORS: Record<Exclude<NodeKind, "workspace">, string> = { page: "--tone-blue", database: "--tone-violet", record: "--tone-green", dashboard: "--tone-orange" };
+export const NODE_COLORS: Record<Exclude<NodeKind, "workspace">, string> = { page: "--tone-blue", database: "--tone-violet", record: "--tone-green", dashboard: "--tone-orange", canvas: "--accent-ui" };
 export type EdgeKind = "contains" | "membership" | "reference" | "relation" | "dependency";
 export interface MapNode {
   id: string; workspaceId: string; parentId: string | null; title: string; kind: NodeKind;

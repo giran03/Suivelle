@@ -82,7 +82,7 @@ function rawCall<T>(cmd: string, bytes: ArrayBuffer, headers: Record<string, str
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const result = await track(invoke<T>(cmd, args));
   if (MUTATES_DATABASE.test(cmd)) notifyDataChanged();
-  if (/^(?:page_(?:create|update|move|delete|restore|duplicate|transfer)|block_apply_batch|record_(?:create|duplicate|set_value|bulk_set_value)|database_(?:create|add_property|update_property|delete_property)|calendar_(?:create|save|import|delete)|node_map_edit|proposal_approve|changeset_revert|janitor_fix|todo_promote|agent_create|client_connect|subagents_import)/.test(cmd)) window.dispatchEvent(new Event("suivelle:graph-changed"));
+  if (/^(?:page_(?:create|create_canvas|set_kind|update|move|delete|restore|duplicate|transfer)|block_apply_batch|record_(?:create|duplicate|set_value|bulk_set_value)|database_(?:create|add_property|update_property|delete_property)|calendar_(?:create|save|import|delete)|node_map_edit|proposal_approve|changeset_revert|janitor_fix|todo_promote|agent_create|client_connect|subagents_import)/.test(cmd)) window.dispatchEvent(new Event("suivelle:graph-changed"));
   return result;
 }
 
@@ -178,6 +178,8 @@ export const ipc = {
   formulaPreview: (databaseId: string, expression: string, propertyId?: string) =>
     call<FormulaPreview>("formula_preview", { input: { databaseId, expression, propertyId } }),
   recordPreviews: (ids: string[]) => call<RecordPreview[]>("record_previews", { ids }),
+  boardSetOrder: (viewId: string, entries: { recordId: string; position: number }[]) =>
+    call<void>("board_set_order", { viewId, entries }),
   historyList: (pageId: string) => call<RevisionMeta[]>("history_list", { pageId }),
   historyGet: (id: string) => call<RevisionDetail>("history_get", { id }),
   historySaveVersion: (pageId: string) => call<RevisionMeta>("history_save_version", { pageId }),
@@ -250,7 +252,20 @@ export const ipc = {
   canvasBoardDuplicate: (id: string) => call<CanvasBoard>("canvas_board_duplicate", { id }),
   canvasBoardDelete: (id: string) => call<void>("canvas_board_delete", { id }),
   canvasBoardLoad: (id: string) => call<CanvasData>("canvas_board_load", { id }),
+  canvasBoardItemCount: (id: string) => call<number>("canvas_board_item_count", { id }),
   canvasBoardApply: (id: string, ops: CanvasOp[]) => call<void>("canvas_board_apply", { id, ops }),
+  canvasBoardSettingsSet: (id: string, settingsJson: string) => call<CanvasBoard>("canvas_board_settings_set", { id, settingsJson }),
+  canvasArchivedList: (scopeKind: "board" | "view", scopeId: string) => call<import("../types").CanvasItem[]>("canvas_archived_list", { scopeKind, scopeId }),
+  canvasItemRestore: (scopeKind: "board" | "view", scopeId: string, itemId: string) => call<void>("canvas_item_restore", { scopeKind, scopeId, itemId }),
+  canvasReviewGet: (scopeKind: "board" | "view", scopeId: string) => call<import("../types").CanvasReviewBundle>("canvas_review_get", { scopeKind, scopeId }),
+  canvasThreadAdd: (input: { scopeKind: "board" | "view"; scopeId: string; itemId?: string | null; parentId?: string | null; anchorX?: number | null; anchorY?: number | null; kind: string; body: string; options?: string[] | null; attachmentHashes?: string[] }) =>
+    call<import("../types").CanvasThreadItem>("canvas_thread_add", { ...input, attachmentHashes: input.attachmentHashes ?? [] }),
+  canvasThreadResolve: (threadId: string, status: "open" | "resolved" | "dismissed", answer?: string | null) =>
+    call<import("../types").CanvasThreadItem>("canvas_thread_resolve", { threadId, status, answer: answer ?? null }),
+  canvasQuestionAnswer: (scopeKind: "board" | "view", scopeId: string, itemId: string, answer: string, status: "open" | "resolved" | "dismissed" = "resolved") =>
+    call<void>("canvas_question_answer", { scopeKind, scopeId, itemId, answer, status }),
+  canvasReviewDecide: (scopeKind: "board" | "view", scopeId: string, itemId: string, status: import("../types").CanvasReviewStatus, note?: string | null) =>
+    call<import("../types").CanvasReviewState>("canvas_review_decide", { scopeKind, scopeId, itemId, status, note: note ?? null }),
   viewUpdate: (viewId: string, config: ViewConfig, name?: string) => call<DbView>("view_update", { input: { viewId, config, name } }),
   viewCreate: (databaseId: string, type: ViewType, name?: string) => call<DbView>("view_create", { input: { databaseId, type, name } }),
   viewDuplicate: (id: string) => call<DbView>("view_duplicate", { id }),
@@ -263,7 +278,11 @@ export const ipc = {
     call<Workspace>("workspace_update_settings", { input: { id, settingsJson } }),
   pageCreate: (workspaceId: string, parentPageId: string | null, title = "") =>
     call<Page>("page_create", { input: { workspaceId, parentPageId, title } }),
-  pageUpdate: (input: { id: string; title?: string; favorite?: boolean; icon?: string; cover?: string }) => call<Page>("page_update", { input }),
+  pageCreateCanvas: (workspaceId: string, parentPageId: string | null, title = "") =>
+    call<Page>("page_create_canvas", { input: { workspaceId, parentPageId, title } }),
+  pageSetKind: (id: string, kind: "page" | "canvas") =>
+    call<Page>("page_set_kind", { id, kind }),
+  pageUpdate: (input: { id: string; title?: string; favorite?: boolean; locked?: boolean; icon?: string; cover?: string }) => call<Page>("page_update", { input }),
   /** Copies a page (and optionally the pages inside it). `beside` puts the copy next to the original. */
   pageDuplicate: (input: { id: string; parentPageId?: string | null; beside?: boolean; title?: string; includeChildren?: boolean; targetWorkspaceId?: string }) =>
     call<{ page: Page; pages: number; skipped: number }>("page_duplicate", { input }),
@@ -309,6 +328,7 @@ export const ipc = {
   traySetAppearance: (appearance: import("./appearance").TrayAppearancePayload) =>
     call<void>("tray_set_appearance", { appearance }),
   attachmentSaveAs: (id: string) => call<boolean>("attachment_save_as", { id }),
+  attachmentSaveHashAs: (hash: string, fileName?: string) => call<boolean>("attachment_save_as", { hash, fileName }),
   /** Stores a file that was pasted or dropped. The bytes are the raw request body, not JSON. */
   attachmentImportBytes: (workspaceId: string, name: string, bytes: ArrayBuffer) =>
     rawCall<Attachment>("attachment_import_bytes", bytes, { "x-workspace-id": workspaceId, "x-file-name": name }),
@@ -359,6 +379,23 @@ export const ipc = {
   clientDisconnect: (clientId: string) => call<import("../features/agents/types").DisconnectResult>("client_disconnect", { clientId }),
   subagentsScan: (project: boolean) => call<import("../features/agents/types").SubagentScan | null>("subagents_scan", { project }),
   subagentsImport: (paths: string[], workspaceIds: string[], mode: import("../features/agents/types").AgentMode | null) => call<import("../features/agents/types").ImportedSubagent[]>("subagents_import", { paths, workspaceIds, mode }),
+  cardReviewGet: (pageId: string) => call<import("../types").CardReviewBundle>("card_review_get", { pageId }),
+  cardThreadAdd: (input: { pageId: string; kind: import("../types").CardThreadKind; body: string; options?: string[]; attachmentHashes?: string[]; parentId?: string }) =>
+    call<import("../types").CardThreadItem>("card_thread_add", input),
+  cardThreadResolve: (input: { itemId: string; status: import("../types").CardThreadStatus; answer?: string | null }) =>
+    call<import("../types").CardThreadItem>("card_thread_resolve", input),
+  cardReviewDecide: (input: { pageId: string; status: import("../types").CardReviewStatus; note?: string | null }) =>
+    call<import("../types").CardReviewState>("card_review_decide", input),
+  cardThreadPromoteMemory: (pageId: string, itemId: string, kind: "Feedback" | "Preference" | "Decision" | "Fact") =>
+    call<string>("card_thread_promote_memory", { pageId, itemId, kind }),
+  agentAssetRootsGet: () => call<string[]>("agent_asset_roots_get"),
+  agentAssetRootsSet: (roots: string[]) => call<string[]>("agent_asset_roots_set", { roots }),
+  agentSessionCreate: (input: import("../features/agents/types").CreateSessionGrantInput) =>
+    call<import("../features/agents/types").CreateSessionGrantResult>("agent_session_create", { input }),
+  agentSessionList: (targetId?: string | null) =>
+    call<import("../features/agents/types").SessionGrantView[]>("agent_session_list", { targetId: targetId ?? null }),
+  agentSessionRevoke: (grantId: string) => call<boolean>("agent_session_revoke", { grantId }),
+  agentSessionRevokeAll: () => call<number>("agent_session_revoke_all"),
   /** Parses pasted Markdown text into block rows (the same shape the editor stores). */
   markdownToBlocks: (text: string) =>
     call<{ id: string; parentBlockId: string | null; type: BlockType; position: number; dataJson: string; schemaVersion: number }[]>("markdown_to_blocks", { text }),

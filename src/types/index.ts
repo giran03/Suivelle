@@ -17,7 +17,7 @@ export interface Workspace {
 export type WorkspaceColor = "violet" | "gray" | "red" | "orange" | "green" | "blue" | `#${string}`;
 export interface WorkspaceStats { pages: number; records: number; databases: number; dashboards: number; trashed: number; }
 
-export type PageKind = "page" | "database" | "record" | "dashboard";
+export type PageKind = "page" | "database" | "record" | "dashboard" | "canvas";
 
 export interface Page {
   id: string;
@@ -28,6 +28,7 @@ export interface Page {
   cover: string | null;
   position: number;
   favorite: boolean;
+  locked: boolean;
   archived: boolean;
   deletedAt: string | null;
   revision: number;
@@ -68,7 +69,8 @@ export type BlockType =
   | "video"
   | "file"
   | "pdf"
-  | "embed";
+  | "embed"
+  | "sketch";
 
 export type AttachmentKind = "image" | "audio" | "video" | "file" | "pdf";
 
@@ -127,9 +129,22 @@ export interface Backlink {
   cells: string[];
 }
 
+export type CanvasItemKind =
+  | "record"
+  | "page"
+  | "note"
+  | "question"
+  | "image"
+  | "asset"
+  | "sketch"
+  | "paper"
+  | "frame"
+  | "link"
+  | "ink";
+
 export interface CanvasItem {
   id: string;
-  kind: "record" | "page" | "note" | "image";
+  kind: CanvasItemKind;
   recordId: string | null;
   /** The page a `page` card shows (workspace boards only). */
   pageId?: string | null;
@@ -141,6 +156,15 @@ export interface CanvasItem {
   h: number;
   z: number;
   color: string | null;
+  metaJson?: string;
+  parentId?: string | null;
+  locked?: boolean;
+  archivedAt?: string | null;
+  authorKind?: string;
+  authorId?: string | null;
+  authorName?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface CanvasEdge {
@@ -148,14 +172,63 @@ export interface CanvasEdge {
   fromItem: string;
   toItem: string;
   label: string;
+  styleJson?: string;
 }
 
 export interface CanvasBoard {
   id: string;
   workspaceId: string;
   name: string;
+  settingsJson?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type CanvasScopeKind = "board" | "view";
+export type CanvasThreadKind = "note" | "question" | "answer" | "feedback" | "decision" | "system";
+export type CanvasReviewStatus = "none" | "requested" | "approved" | "changes_requested" | "rejected" | "blocked";
+
+export interface CanvasThreadItem {
+  id: string;
+  scopeKind: CanvasScopeKind;
+  scopeId: string;
+  itemId: string | null;
+  parentId: string | null;
+  anchorX: number | null;
+  anchorY: number | null;
+  kind: CanvasThreadKind;
+  authorKind: "user" | "agent" | "system";
+  authorId: string | null;
+  authorName: string;
+  body: string;
+  optionsJson: string | null;
+  answer: string | null;
+  attachmentHashesJson: string;
+  status: "open" | "resolved" | "dismissed";
+  changesetId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface CanvasReviewState {
+  scopeKind: CanvasScopeKind;
+  scopeId: string;
+  itemId: string;
+  status: CanvasReviewStatus;
+  summary: string;
+  decisionNote: string | null;
+  requestedByAgentId: string | null;
+  decidedAt: string | null;
+  updatedAt: string;
+  resume: boolean;
+  waitingUntil: string | null;
+}
+
+export interface CanvasReviewBundle {
+  boardState: CanvasReviewState | null;
+  itemStates: CanvasReviewState[];
+  threads: CanvasThreadItem[];
 }
 
 export interface CanvasData {
@@ -240,6 +313,13 @@ export interface RecordPreview {
   imageHash: string | null;
   imageName: string | null;
   text: string | null;
+  attachmentCount: number;
+  hasSketch: boolean;
+  createdBy: string | null;
+  openQuestions: number;
+  noteCount: number;
+  reviewStatus: string | null;
+  agentWaiting: boolean;
 }
 
 export interface RevisionMeta {
@@ -723,6 +803,14 @@ export interface ViewConfig {
   rowHeight?: RowHeight | null;
   /** Table: properties whose text wraps instead of being cut off. */
   wrapColumns?: string[];
+  /** Board: "none", "cover", or "cover_excerpt"; absent means "cover". */
+  cardCover?: "none" | "cover" | "cover_excerpt" | null;
+  /** Board: per-column WIP limits keyed by group key. */
+  wipLimits?: Record<string, number>;
+  /** Board: collapsed column group keys. */
+  collapsedColumns?: string[];
+  /** Board: explicit display order of column group keys. */
+  columnOrder?: string[];
 }
 
 export type RowHeight = "compact" | "medium" | "tall";
@@ -867,3 +955,43 @@ export interface TagCount { tag: string; pages: number }
 
 /** Pages and the links between them: [from page id, to page id]. */
 export interface LinkGraph { nodes: PageTitle[]; edges: [string, string][] }
+
+export type CardThreadKind = "note" | "question" | "answer" | "feedback" | "decision" | "asset";
+export type CardThreadStatus = "open" | "resolved" | "dismissed";
+export type CardReviewStatus = "none" | "requested" | "approved" | "changes_requested" | "rejected" | "blocked";
+
+export interface CardThreadItem {
+  id: string;
+  pageId: string;
+  parentId: string | null;
+  kind: CardThreadKind;
+  authorKind: "user" | "agent";
+  authorId: string | null;
+  authorName: string;
+  body: string;
+  options: string[] | null;
+  answer: string | null;
+  attachmentHashes: string[];
+  status: CardThreadStatus;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+}
+
+export interface CardReviewState {
+  pageId: string;
+  status: CardReviewStatus;
+  summary: string;
+  decisionNote: string | null;
+  requestedByAgentId: string | null;
+  requestedByAgentName: string | null;
+  decidedAt: string | null;
+  updatedAt: string;
+  agentWaiting: boolean;
+}
+
+export interface CardReviewBundle {
+  pageId: string;
+  state: CardReviewState;
+  items: CardThreadItem[];
+}

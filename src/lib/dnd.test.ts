@@ -3,7 +3,7 @@ import type { Page } from "../types";
 import { dropZone, isInSubtree, resolveDrop } from "./dnd";
 
 const page = (id: string, parentPageId: string | null = null): Page => ({
-  id, workspaceId: "w", parentPageId, title: id, icon: null, cover: null, position: 0, favorite: false,
+  id, workspaceId: "w", parentPageId, title: id, icon: null, cover: null, position: 0, favorite: false, locked: false,
   archived: false, deletedAt: null, revision: 1, createdAt: "", updatedAt: "", childCount: 0, kind: "page",
 });
 

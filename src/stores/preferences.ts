@@ -171,6 +171,10 @@ export const SHELL_DEFAULTS: ShellChoices = { launchAtStartup: false, startMinim
 export type WindowCornerStyle = "sharp" | "soft" | "round";
 export type WindowControlsStyle = "macos" | "windows";
 export type WindowControlsSide = "left" | "right";
+export type WeekStartPreference = "monday" | "sunday";
+export type TimeFormatPreference = "24h" | "12h";
+export type DateFormatPreference = "short" | "iso";
+export type OpenLinksInPreference = "current" | "peek";
 
 /** Preserve the previous window appearance when migrating the old opt-in toggle. */
 export function windowCornersFrom(raw: Partial<Record<string, unknown>>): WindowCornerStyle {
@@ -187,6 +191,13 @@ interface Saved extends Choices {
   windowControls: WindowControlsStyle;
   windowControlsSide: WindowControlsSide;
   shell: ShellChoices;
+  canvasDoubleClickNote: boolean;
+  canvasZoomPlaceholders: boolean;
+  spellcheck: boolean;
+  weekStart: WeekStartPreference;
+  timeFormat: TimeFormatPreference;
+  dateFormat: DateFormatPreference;
+  openLinksIn: OpenLinksInPreference;
 }
 
 const KEYS = Object.keys(CHOICES) as ChoiceKey[];
@@ -245,9 +256,16 @@ function read(): Saved {
     const theme = v.theme === "system" || v.theme === "light" || v.theme === "dark" ? v.theme : null;
     const windowControls: WindowControlsStyle = v.windowControls === "windows" ? "windows" : "macos";
     const windowControlsSide: WindowControlsSide = v.windowControlsSide === "left" ? "left" : "right";
-    return { ...sanitize(v), theme, windowCorners: windowCornersFrom(v), windowControls, windowControlsSide, shell };
+    const canvasDoubleClickNote = v.canvasDoubleClickNote === true;
+    const canvasZoomPlaceholders = v.canvasZoomPlaceholders === true;
+    const spellcheck = v.spellcheck !== false;
+    const weekStart: WeekStartPreference = v.weekStart === "sunday" ? "sunday" : "monday";
+    const timeFormat: TimeFormatPreference = v.timeFormat === "12h" ? "12h" : "24h";
+    const dateFormat: DateFormatPreference = v.dateFormat === "iso" ? "iso" : "short";
+    const openLinksIn: OpenLinksInPreference = v.openLinksIn === "peek" ? "peek" : "current";
+    return { ...sanitize(v), theme, windowCorners: windowCornersFrom(v), windowControls, windowControlsSide, shell, canvasDoubleClickNote, canvasZoomPlaceholders, spellcheck, weekStart, timeFormat, dateFormat, openLinksIn };
   } catch {
-    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS };
+    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS, canvasDoubleClickNote: false, canvasZoomPlaceholders: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current" };
   }
 }
 
@@ -259,6 +277,13 @@ interface PreferencesState extends Saved {
   setWindowControls: (style: WindowControlsStyle) => void;
   setWindowControlsSide: (side: WindowControlsSide) => void;
   setShell: (shell: ShellChoices) => void;
+  setCanvasDoubleClickNote: (enabled: boolean) => void;
+  setCanvasZoomPlaceholders: (enabled: boolean) => void;
+  setSpellcheck: (enabled: boolean) => void;
+  setWeekStart: (weekStart: WeekStartPreference) => void;
+  setTimeFormat: (timeFormat: TimeFormatPreference) => void;
+  setDateFormat: (dateFormat: DateFormatPreference) => void;
+  setOpenLinksIn: (openLinksIn: OpenLinksInPreference) => void;
   /** Back to the defaults for every reading and layout choice. */
   reset: () => void;
 }
@@ -268,7 +293,7 @@ export const usePreferences = create<PreferencesState>((set, get) => {
   const save = (patch: Partial<Saved>) => {
     set(patch);
     try {
-      const { set: _s, setTheme: _t, adoptTheme: _a, setWindowCorners: _w, setWindowControls: _wc, setWindowControlsSide: _wcs, setShell: _h, reset: _r, ...data } = get();
+      const { set: _s, setTheme: _t, adoptTheme: _a, setWindowCorners: _w, setWindowControls: _wc, setWindowControlsSide: _wcs, setShell: _h, setCanvasDoubleClickNote: _cdc, setCanvasZoomPlaceholders: _czp, setSpellcheck: _sc, setWeekStart: _ws, setTimeFormat: _tf, setDateFormat: _df, setOpenLinksIn: _oli, reset: _r, ...data } = get();
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch {
       /* Convenience only: the choice still applies for this session. */
@@ -288,6 +313,13 @@ export const usePreferences = create<PreferencesState>((set, get) => {
     setWindowControls: (windowControls) => save({ windowControls }),
     setWindowControlsSide: (windowControlsSide) => save({ windowControlsSide }),
     setShell: (shell) => save({ shell }),
-    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right" }),
+    setCanvasDoubleClickNote: (canvasDoubleClickNote) => save({ canvasDoubleClickNote }),
+    setCanvasZoomPlaceholders: (canvasZoomPlaceholders) => save({ canvasZoomPlaceholders }),
+    setSpellcheck: (spellcheck) => save({ spellcheck }),
+    setWeekStart: (weekStart) => save({ weekStart }),
+    setTimeFormat: (timeFormat) => save({ timeFormat }),
+    setDateFormat: (dateFormat) => save({ dateFormat }),
+    setOpenLinksIn: (openLinksIn) => save({ openLinksIn }),
+    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", canvasDoubleClickNote: false, canvasZoomPlaceholders: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current" }),
   };
 });

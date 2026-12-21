@@ -60,6 +60,8 @@
 .agx-card-head strong { font-size: 0.9375rem; }
 .agx-meta { color: var(--text-muted); font-size: 0.8125rem; }
 .agx-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.agx-welcome-banner, .agx-confirm-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 10px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-1); font-size: 0.875rem; }
+.agx-confirm-banner { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .agx-form { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-1); }
 .agx-form label.agx-field { display: grid; gap: 4px; font-size: 0.875rem; color: var(--text-secondary); }
 .agx-form input[type="text"], .agx-form textarea { padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); color: var(--text-primary); font: inherit; }
@@ -199,3 +201,96 @@
 .agx-subtabpanel { display: grid; gap: 4px; align-content: start; }
 .agx-subtabpanel > h4:first-child { margin-top: 10px; }
 .agx-subtab-footer { display: grid; gap: 8px; margin-top: 12px; }
+
+/* Per-session agent share popover & active session pill */
+.agx-share { position: relative; display: inline-flex; align-items: center; }
+.agx-share-trigger { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-1); color: var(--text-primary); font-size: 0.8125rem; font-weight: 500; cursor: pointer; transition: background var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), transform 120ms var(--ease-out); }
+.agx-share-trigger.compact { padding: 5px 7px; }
+.agx-share-trigger:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.agx-share-trigger.on { background: var(--surface-hover); border-color: var(--border-strong); }
+.agx-share-trigger.live { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); background: color-mix(in srgb, var(--success) 10%, var(--surface-1)); }
+.agx-share-trigger.live:hover { background: color-mix(in srgb, var(--success) 16%, var(--surface-hover)); border-color: color-mix(in srgb, var(--success) 60%, var(--border)); }
+.agx-share-trigger.live .agx-session-dot { background: var(--success); }
+.agx-share-trigger:active { transform: scale(0.97); }
+.agx-share-trigger:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-ui)); outline-offset: 2px; }
+.agx-share-popover { position: absolute; top: calc(100% + 8px); right: 0; left: auto; z-index: 20; width: 292px; max-width: calc(100vw - 32px); display: grid; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-xl); background: var(--surface-2); box-shadow: var(--menu-shadow); color: var(--text-primary); transform-origin: top right; animation: dropdown-in var(--dropdown-open-dur, 160ms) var(--ease-smooth-out, var(--ease-out)); }
+.agx-share-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agx-share-title { font-size: 0.875rem; font-weight: 600; letter-spacing: -0.01em; }
+.agx-share-section { display: grid; gap: 7px; }
+.agx-share-kicker { font-size: 0.75rem; font-weight: 500; color: var(--text-muted); }
+
+/* Sliding segmented tab control for access mode & expiry */
+.agx-share-seg { --seg-cols: 3; --seg-idx: 0; position: relative; display: grid; grid-template-columns: repeat(var(--seg-cols), minmax(0, 1fr)); padding: 3px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--surface-1); }
+.agx-share-seg-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--seg-cols)); border: 1px solid color-mix(in srgb, var(--accent-ui) 45%, var(--border)); border-radius: calc(var(--r-md) - 2px); background: var(--accent-soft); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); pointer-events: none; transform: translateX(calc(var(--seg-idx) * 100%)); transition: transform 220ms var(--ease-out); will-change: transform; }
+.agx-share-seg-btn { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 6px; border: 0; border-radius: calc(var(--r-md) - 2px); background: transparent; color: var(--text-secondary); font: inherit; font-size: 0.78125rem; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 180ms var(--ease-out); }
+.agx-share-seg-btn:hover { color: var(--text-primary); }
+.agx-share-seg-btn.on { color: var(--text-primary); font-weight: 600; }
+.agx-share-seg-btn:focus-visible { outline: 2px solid var(--focus-ring, var(--accent-ui)); outline-offset: -1px; }
+
+@keyframes agx-hint-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.agx-share-hint { margin: 0; min-height: 1.35em; font-size: 0.75rem; line-height: 1.35; color: var(--text-secondary); animation: agx-hint-in 180ms var(--ease-out); }
+
+.agx-share-meta { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.agx-share-check { display: inline-flex; align-items: center; gap: 8px; width: fit-content; font-size: 0.8125rem; font-weight: 400; line-height: 1.3; color: var(--text-secondary); cursor: pointer; transition: color var(--t-fast) var(--ease-out); }
+.agx-share-check:hover { color: var(--text-primary); }
+.agx-share-check input { width: 14px; height: 14px; margin: 0; flex: none; accent-color: var(--accent-ui); cursor: pointer; }
+.agx-share-copy { width: 100%; justify-content: center; gap: 6px; transition: background var(--t-fast) var(--ease-out), transform 120ms var(--ease-out); }
+.agx-share-copy:active:not(:disabled) { transform: scale(0.985); }
+
+.agx-session-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 320px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text-secondary); font-size: 0.75rem; line-height: 1.3; }
+.agx-session-pill.live { border-color: color-mix(in srgb, var(--success) 45%, transparent); background: color-mix(in srgb, var(--success) 10%, transparent); color: var(--text-primary); }
+.agx-session-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--warning); }
+.agx-session-pill.live .agx-session-dot { background: var(--success); }
+.agx-session-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agx-share-popover .agx-session-pill { max-width: 100%; width: 100%; padding: 6px 10px; border-radius: var(--r-md); }
+.agx-share-popover .agx-session-label { flex: 1; min-width: 0; }
+.agx-session-revoke { flex: none; color: var(--danger); font-size: 0.75rem; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.agx-session-revoke:disabled { opacity: 0.5; cursor: default; }
+
+/* Settings > Agents: active session links card */
+.agx-sessions-card { display: grid; gap: 10px; margin-top: 10px; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--surface-1); }
+.agx-sessions-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.agx-sessions-head h4 { margin: 0; font-size: 0.9375rem; font-weight: 600; }
+.agx-sessions-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.agx-session-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--background); flex-wrap: wrap; }
+.agx-session-row-info { display: grid; gap: 2px; min-width: 0; flex: 1 1 200px; }
+.agx-session-row-info strong { font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agx-session-row-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 0.75rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* Regular page lightweight agent collaboration rail */
+.agx-page-collab { margin: 8px auto 12px; width: min(100%, var(--page-max, 840px)); border: 1px solid var(--border-subtle); border-radius: var(--r-lg); background: var(--surface-1); }
+.agx-page-collab.waiting { border-color: color-mix(in srgb, var(--warning) 55%, transparent); }
+.agx-page-collab-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; }
+.agx-page-collab-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.agx-page-collab-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 0.8125rem; font-weight: 500; cursor: pointer; }
+.agx-page-collab-toggle:hover { color: var(--text-primary); }
+.agx-page-collab-submit { padding: 4px 10px; font-size: 0.75rem; }
+.agx-page-collab-body { display: grid; gap: 8px; padding: 8px 10px 10px; border-top: 1px solid var(--border-subtle); }
+.agx-page-collab-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.agx-page-thread { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--background); font-size: 0.8125rem; }
+.agx-page-thread.resolved { opacity: 0.7; }
+.agx-page-thread-meta { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--text-muted); }
+.agx-page-thread-meta strong { color: var(--text-primary); font-weight: 600; }
+.agx-page-thread-meta .link { margin-left: auto; }
+.agx-page-thread p { margin: 0; overflow-wrap: anywhere; }
+.agx-page-thread-answer { color: var(--accent-ui); font-size: 0.75rem; }
+.agx-page-thread-reply { display: grid; gap: 6px; margin-top: 2px; }
+.agx-page-thread-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.agx-page-thread-options .btn { padding: 3px 9px; font-size: 0.75rem; }
+.agx-page-collab-compose { display: flex; align-items: center; gap: 6px; }
+.agx-page-collab-compose input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field, var(--background)); color: var(--text-primary); font: inherit; font-size: 0.8125rem; }
+.agx-page-collab-compose .btn { padding: 5px 10px; font-size: 0.75rem; white-space: nowrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .agx-share-trigger,
+  .agx-share-seg-thumb,
+  .agx-share-seg-btn,
+  .agx-share-check,
+  .agx-share-expiry select,
+  .agx-share-copy { transition: none; }
+  .agx-share-popover,
+  .agx-share-hint { animation: none; }
+}

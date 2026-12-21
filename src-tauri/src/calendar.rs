@@ -287,6 +287,7 @@ fn insert_page(
         position: repo::page::next_position(conn, workspace, parent.as_deref())?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: stamp.clone(),

@@ -1,6 +1,7 @@
 import type { IconName } from "../../components/Icon";
 import type { NumberFormat, Property, PropertyType, RecordLink, RollupFunction, SelectOption } from "../../types";
 import { formatNumberWith } from "./numberFormat";
+import { usePreferences } from "../../stores/preferences";
 
 export interface OperatorDef {
   value: string;
@@ -195,12 +196,23 @@ export function isEmptyValue(v: unknown): boolean {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** "Oct 7, 2026" or "Oct 7, 2026 09:30" from an ISO date or date-time string, without time-zone shifts. */
+function formatTimeParts(hours: number, minutes: number, format: "24h" | "12h"): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  if (format === "12h") {
+    const period = hours >= 12 ? "PM" : "AM";
+    const h = hours % 12 || 12;
+    return `${h}:${p(minutes)} ${period}`;
+  }
+  return `${p(hours)}:${p(minutes)}`;
+}
+
+/** "Oct 7, 2026" (or "2026-10-07") and optional time from an ISO date or date-time string, without time-zone shifts. */
 export function formatWhen(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/.exec(iso);
   if (!m) return iso;
-  const day = `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
-  return m[4] ? `${day} ${m[4]}:${m[5]}` : day;
+  const { dateFormat, timeFormat } = usePreferences.getState();
+  const day = dateFormat === "iso" ? `${m[1]}-${m[2]}-${m[3]}` : `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
+  return m[4] ? `${day} ${formatTimeParts(Number(m[4]), Number(m[5]), timeFormat)}` : day;
 }
 
 /** For created/updated stamps (UTC ISO): shown in local time. */
@@ -208,7 +220,9 @@ export function formatStamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const { dateFormat, timeFormat } = usePreferences.getState();
+  const day = dateFormat === "iso" ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` : `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  return `${day} ${formatTimeParts(d.getHours(), d.getMinutes(), timeFormat)}`;
 }
 
 export function formatDateValue(v: unknown): string {

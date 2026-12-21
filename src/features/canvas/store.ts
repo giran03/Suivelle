@@ -57,7 +57,7 @@ export const useBoards = create<BoardsState>((set, get) => ({
       const board = await ipc.canvasBoardRename(id, name);
       set((s) => ({ boards: s.boards.map((b) => (b.id === id ? board : b)) }));
     } catch (e) {
-      report(e);
+      if (toAppError(e).code !== "not_found") report(e);
     }
   },
 
@@ -74,12 +74,15 @@ export const useBoards = create<BoardsState>((set, get) => ({
   remove: async (id) => {
     try {
       await ipc.canvasBoardDelete(id);
-      const wasOpen = get().activeId === id;
-      set((s) => ({ boards: s.boards.filter((b) => b.id !== id), activeId: wasOpen ? null : s.activeId }));
-      if (wasOpen && useWorkspace.getState().view === "canvas") useWorkspace.setState({ view: "page" });
     } catch (e) {
-      report(e);
+      if (toAppError(e).code !== "not_found") {
+        report(e);
+        return;
+      }
     }
+    const wasOpen = get().activeId === id;
+    set((s) => ({ boards: s.boards.filter((b) => b.id !== id), activeId: wasOpen ? null : s.activeId }));
+    if (wasOpen && useWorkspace.getState().view === "canvas") useWorkspace.setState({ view: "page" });
   },
 
   open: (id) => {

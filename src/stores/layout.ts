@@ -6,6 +6,8 @@ export const SIDEBAR_MIN = 150;
 export const SIDEBAR_MAX = 420;
 /** Dragging the sidebar to or below this width snaps it collapsed to the icon rail. */
 export const SIDEBAR_COLLAPSE_THRESHOLD = 100;
+/** Sidebar footer merges non-settings tools into the hamburger menu at or below this width. */
+export const SIDEBAR_NARROW_FOOTER_WIDTH = 140;
 /** Dragging the sidebar to or below this width snaps it completely hidden. */
 export const SIDEBAR_HIDE_THRESHOLD = 28;
 

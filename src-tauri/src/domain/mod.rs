@@ -41,6 +41,7 @@ pub const BLOCK_TYPES: &[&str] = &[
     "calendar_event",
     "table_of_contents",
     "synced_block",
+    "sketch",
 ];
 
 pub fn new_id() -> String {
@@ -78,6 +79,7 @@ pub struct Page {
     pub position: f64,
     pub favorite: bool,
     pub archived: bool,
+    pub locked: bool,
     pub deleted_at: Option<String>,
     pub revision: i64,
     pub created_at: String,
@@ -205,6 +207,7 @@ pub struct PageUpdate {
     pub position: Option<f64>,
     pub favorite: Option<bool>,
     pub archived: Option<bool>,
+    pub locked: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

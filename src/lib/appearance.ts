@@ -53,7 +53,7 @@ export function buildTrayAppearance(theme: ThemeSetting | null, choices: Choices
   const paletteFor = (mode: 0 | 1): TrayPalettePayload => {
     const bg = solidHex(pick("background", mode), mode === 0 ? "#F6F7F9" : "#101216", mode === 0 ? "#F6F7F9" : "#101216");
     return {
-      surface1: solidHex(pick("surface-1", mode), bg, mode === 0 ? "#F1F3F6" : "#1C2029"),
+      surface1: solidHex(pick("surface-2", mode), bg, mode === 0 ? "#F1F3F6" : "#1C2029"),
       textPrimary: solidHex(pick("text-primary", mode), bg, mode === 0 ? "#1B1F27" : "#E3E6ED"),
       textSecondary: solidHex(pick("text-secondary", mode), bg, mode === 0 ? "#5F6878" : "#949CAC"),
       borderStrong: solidHex(pick("border-strong", mode), bg, mode === 0 ? "#CFD4DD" : "#343A48"),

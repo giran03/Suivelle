@@ -4,7 +4,42 @@ import { BrandMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { toAppError } from "../lib/ipc";
 import { usePreferences } from "../stores/preferences";
+import { useSettingsDialog } from "../features/settings/store";
+import { useUpdates } from "../features/updates/store";
 import "./titlebar.css";
+
+function TitlebarUpdatePill() {
+  const available = useUpdates((s) => s.snapshot?.available ?? null);
+  const ready = useUpdates((s) => s.snapshot?.ready ?? false);
+  const phase = useUpdates((s) => s.phase);
+  const progress = useUpdates((s) => s.progress);
+  if (!available) return null;
+
+  const pct =
+    phase === "downloading" && progress.total && progress.total > 0
+      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+      : null;
+  const label = ready
+    ? `Update ready · v${available.version}`
+    : phase === "downloading"
+      ? pct !== null
+        ? `Downloading ${pct}%`
+        : "Downloading…"
+      : `Update v${available.version}`;
+  const tone = ready ? "ready" : phase === "downloading" ? "downloading" : "available";
+
+  return (
+    <button
+      type="button"
+      className={`tb-update-pill ${tone}`}
+      title={`${label} — click to open Updates`}
+      onClick={() => useSettingsDialog.getState().show("updates")}
+    >
+      <span className="tb-update-dot" aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
 
 /** Window chrome lives outside the workspace so switching spaces never resets its controls. */
 export function Titlebar() {
@@ -58,6 +93,7 @@ export function Titlebar() {
       <BrandMark size={18} /><span>Suivelle</span>
     </div>
     {error && <p className="app-titlebar-error" role="alert">{error}</p>}
+    <TitlebarUpdatePill />
     {isMac ? (
       windowControlsSide === "right" ? trafficLights(true) : null
     ) : (

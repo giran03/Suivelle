@@ -43,6 +43,7 @@ pub(crate) fn insert_page(
         position: repo::page::next_position(tx, workspace_id, parent)?,
         favorite,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: stamp.clone(),

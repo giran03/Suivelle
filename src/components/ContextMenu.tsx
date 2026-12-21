@@ -25,7 +25,7 @@ export interface MenuItem {
 }
 
 /** A top-layer menu: above dialogs, sticky headers and transformed scroll containers. */
-export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+export function ContextMenu({ x, y, items, onClose, placement = "below" }: { x: number; y: number; items: MenuItem[]; onClose: () => void; placement?: "below" | "above" }) {
   // WebView zoom adjusts viewport coordinates; the browser fallback uses CSS zoom instead.
   const zoom = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
   const bounds = { minWidth: Math.min(220, (window.innerWidth - 16) / zoom), maxWidth: Math.min(360, (window.innerWidth - 16) / zoom), maxHeight: Math.min(480, (window.innerHeight - 16) / zoom) };
@@ -89,14 +89,22 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     // Entrance motion transforms the visual rect; layout dimensions stay accurate.
     const width = el.offsetWidth, height = el.offsetHeight;
     const left = Math.max(8 / zoom, Math.min(x / zoom, (window.innerWidth - 8) / zoom - width));
-    const top = Math.max(8 / zoom, Math.min(y / zoom, (window.innerHeight - 8) / zoom - height));
+    const anchorY = placement === "above" ? y / zoom - height : y / zoom;
+    const top = Math.max(8 / zoom, Math.min(anchorY, (window.innerHeight - 8) / zoom - height));
     // Grow from the point that was clicked.
-    setPos({ left, top, transformOrigin: `${Math.max(0, Math.min(x / zoom - left, width))}px ${Math.max(0, Math.min(y / zoom - top, height))}px` });
+    const originY = placement === "above" ? height : Math.max(0, Math.min(y / zoom - top, height));
+    setPos({ left, top, transformOrigin: `${Math.max(0, Math.min(x / zoom - left, width))}px ${originY}px` });
+  }, [x, y, zoom, visibleItems, placement]);
+
+  const pathKey = path.map((item) => item.label).join("\0");
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
     el.scrollTop = 0;
     const buttons = [...el.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     (buttons.find(button => button.getAttribute("aria-label") === returnTo.current) ?? buttons[0])?.focus({ preventScroll: true });
     returnTo.current = null;
-  }, [x, y, zoom, visibleItems]);
+  }, [x, y, pathKey]);
 
   useEffect(() => () => {
     if (cancelled.current && opener.current?.isConnected) opener.current.focus();

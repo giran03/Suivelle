@@ -19,18 +19,18 @@ export function useSlidingIndicator(
   resetKey?: unknown
 ): { visible: boolean; animate: boolean; style: CSSProperties } {
   const [rect, setRect] = useState<IndicatorRect>(HIDDEN);
-  const wasVisibleRef = useRef(false);
+  const prevTargetRef = useRef<HTMLElement | null>(null);
   const lastResetKeyRef = useRef(resetKey);
 
   useLayoutEffect(() => {
     if (lastResetKeyRef.current !== resetKey) {
       lastResetKeyRef.current = resetKey;
-      wasVisibleRef.current = false;
+      prevTargetRef.current = null;
     }
 
     const container = containerRef.current;
     if (!container) {
-      wasVisibleRef.current = false;
+      prevTargetRef.current = null;
       setRect(HIDDEN);
       return;
     }
@@ -41,22 +41,29 @@ export function useSlidingIndicator(
       });
       const target = container.querySelector<HTMLElement>(selector);
       if (!target) {
-        wasVisibleRef.current = false;
+        prevTargetRef.current = null;
+        setRect((prev) => (prev.visible ? HIDDEN : prev));
+        return;
+      }
+      const cRect = container.getBoundingClientRect();
+      const tRect = target.getBoundingClientRect();
+      if (tRect.width <= 0 || tRect.height <= 0) {
+        prevTargetRef.current = null;
         setRect((prev) => (prev.visible ? HIDDEN : prev));
         return;
       }
       target.dataset.indicatorTarget = "true";
-      const cRect = container.getBoundingClientRect();
-      const tRect = target.getBoundingClientRect();
+      // Only animate when switching between different targets; layout shifts (like collapsing Recent) track 1:1.
+      const animate = prevTargetRef.current !== null && prevTargetRef.current !== target;
+      prevTargetRef.current = target;
       const next: IndicatorRect = {
         x: Math.round((tRect.left - cRect.left + container.scrollLeft) * 100) / 100,
         y: Math.round((tRect.top - cRect.top + container.scrollTop) * 100) / 100,
         w: Math.round(tRect.width * 100) / 100,
         h: Math.round(tRect.height * 100) / 100,
         visible: true,
-        animate: wasVisibleRef.current,
+        animate,
       };
-      wasVisibleRef.current = true;
       setRect((prev) =>
         prev.visible === next.visible &&
         prev.animate === next.animate &&
@@ -69,14 +76,71 @@ export function useSlidingIndicator(
       );
     };
 
+    let raf = 0;
+    const scheduleMeasure = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
+    };
+
     measure();
 
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    const target = container.querySelector<HTMLElement>(selector);
-    if (target) observer.observe(target);
-    return () => observer.disconnect();
+    const cleanups: (() => void)[] = [];
+    if (typeof ResizeObserver !== "undefined") {
+      const resizeObserver = new ResizeObserver(scheduleMeasure);
+      const observeSections = () => {
+        resizeObserver.disconnect();
+        resizeObserver.observe(container);
+        for (const child of Array.from(container.children)) {
+          if (child instanceof HTMLElement && !child.classList.contains("sidebar-nav-indicator")) {
+            resizeObserver.observe(child);
+          }
+        }
+        const target = container.querySelector<HTMLElement>(selector);
+        if (target) resizeObserver.observe(target);
+      };
+      observeSections();
+      cleanups.push(() => resizeObserver.disconnect());
+
+      if (typeof MutationObserver !== "undefined") {
+        const isIndicatorNode = (node: Node | null) =>
+          node instanceof Element &&
+          (node.classList.contains("sidebar-nav-indicator") || node.closest(".sidebar-nav-indicator") !== null);
+        const mutationObserver = new MutationObserver((records) => {
+          let relevant = false;
+          let hasChildList = false;
+          for (const rec of records) {
+            if (isIndicatorNode(rec.target)) continue;
+            relevant = true;
+            if (rec.type === "childList") hasChildList = true;
+          }
+          if (!relevant) return;
+          if (hasChildList) observeSections();
+          scheduleMeasure();
+        });
+        mutationObserver.observe(container, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class", "style", "aria-expanded", "aria-current", "hidden"],
+        });
+        cleanups.push(() => mutationObserver.disconnect());
+      }
+    }
+    const onTransitionEnd = (e: TransitionEvent) => {
+      if (e.target instanceof HTMLElement && !e.target.classList.contains("sidebar-nav-indicator")) {
+        scheduleMeasure();
+      }
+    };
+    container.addEventListener("transitionend", onTransitionEnd);
+    cleanups.push(() => container.removeEventListener("transitionend", onTransitionEnd));
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      cleanups.forEach((fn) => fn());
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerRef, selector, resetKey, ...deps]);
 

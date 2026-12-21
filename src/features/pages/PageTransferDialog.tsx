@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 import { Icon } from "../../components/Icon";
 import { syncDialog } from "../../lib/dialog";
 import { useWorkspace } from "../../stores/workspace";
@@ -7,22 +6,9 @@ import type { Page } from "../../types";
 import { WorkspaceBadge } from "../workspaces/WorkspaceBadge";
 import { transferPages } from "./pageClipboard";
 import { clearSelection } from "./pageSelection";
+import { usePageTransfer } from "./pageTransferStore";
 
-interface TransferState {
-  open: boolean;
-  pages: Page[];
-  mode: "move" | "copy";
-  show: (pages: Page[], mode: "move" | "copy") => void;
-  hide: () => void;
-}
-
-export const usePageTransfer = create<TransferState>((set) => ({
-  open: false,
-  pages: [],
-  mode: "move",
-  show: (pages, mode) => set({ open: true, pages, mode }),
-  hide: () => set({ open: false }),
-}));
+export { usePageTransfer } from "./pageTransferStore";
 
 function Body({ pages, mode }: { pages: Page[]; mode: "move" | "copy" }) {
   const workspaces = useWorkspace((s) => s.workspaces);

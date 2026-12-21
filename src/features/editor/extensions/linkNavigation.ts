@@ -5,6 +5,7 @@ import { openExternalLink } from "../../../lib/links";
 import { pageLinkTarget } from "../../../lib/legacy";
 import { ipc, toAppError } from "../../../lib/ipc";
 import { useWorkspace } from "../../../stores/workspace";
+import { usePreferences } from "../../../stores/preferences";
 import { usePeek } from "../../peek/store";
 
 export async function openEditorLink(href: string, peek = false): Promise<void> {
@@ -31,7 +32,8 @@ function followLink(view: EditorView, event: MouseEvent | KeyboardEvent): boolea
   const href = link.getAttribute("href")!;
   const selection = window.getSelection();
   if (event.type === "click" && !pageLinkTarget(href) && !event.ctrlKey && !event.metaKey && selection && !selection.isCollapsed && (link.contains(selection.anchorNode) || link.contains(selection.focusNode))) return true;
-  void openEditorLink(href, event.shiftKey);
+  const defaultPeek = usePreferences.getState().openLinksIn === "peek";
+  void openEditorLink(href, event.shiftKey ? !defaultPeek : defaultPeek);
   return true;
 }
 

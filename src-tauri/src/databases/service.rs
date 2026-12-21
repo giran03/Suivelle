@@ -151,7 +151,7 @@ pub fn load_views(conn: &Connection, database_id: &str) -> AppResult<Vec<DbView>
     )?])
 }
 
-pub(super) fn load_view_by_id(conn: &Connection, id: &str) -> AppResult<DbView> {
+pub(crate) fn load_view_by_id(conn: &Connection, id: &str) -> AppResult<DbView> {
     conn.query_row(
         &format!("SELECT {VIEW_COLS} FROM db_view WHERE id = ?1"),
         [id],
@@ -393,6 +393,42 @@ pub fn normalize_view(
     } else {
         0
     };
+    let card_cover = match cfg.card_cover.as_deref() {
+        Some(v @ ("none" | "cover" | "cover_excerpt")) => Some(v.to_string()),
+        Some(_) => return bad("card cover must be none, cover or cover_excerpt"),
+        None => None,
+    };
+    if cfg.wip_limits.len() > 100 {
+        return bad("at most 100 WIP limits per view");
+    }
+    let mut wip_limits = std::collections::HashMap::new();
+    for (k, v) in cfg.wip_limits {
+        if k.len() > 128 {
+            return bad("column key is too long");
+        }
+        if v == 0 || v > 9999 {
+            return bad("WIP limit must be between 1 and 9999");
+        }
+        wip_limits.insert(k, v);
+    }
+    let mut collapsed_columns: Vec<String> = Vec::new();
+    for k in cfg.collapsed_columns {
+        if k.len() <= 128 && !collapsed_columns.contains(&k) {
+            collapsed_columns.push(k);
+            if collapsed_columns.len() >= 200 {
+                break;
+            }
+        }
+    }
+    let mut column_order: Vec<String> = Vec::new();
+    for k in cfg.column_order {
+        if k.len() <= 128 && !column_order.contains(&k) {
+            column_order.push(k);
+            if column_order.len() >= 200 {
+                break;
+            }
+        }
+    }
     let out = ViewConfig {
         columns,
         sorts,
@@ -411,6 +447,10 @@ pub fn normalize_view(
         frozen_columns,
         row_height,
         wrap_columns,
+        card_cover,
+        wip_limits,
+        collapsed_columns,
+        column_order,
     };
     // Dry-run the compiler so an invalid filter or grouping is rejected when saved, not when queried.
     query::build(
@@ -518,6 +558,73 @@ pub(crate) fn update_view_in(tx: &Connection, input: ViewUpdate) -> AppResult<Db
     }
     save_view(tx, &view.id, &view.config)?;
     Ok(view)
+}
+
+/// Persists manual within-column card order for a board view.
+pub fn set_board_order(
+    conn: &mut Connection,
+    view_id: &str,
+    entries: &[BoardOrderEntry],
+) -> AppResult<()> {
+    validate_id(view_id, "view")?;
+    let view = load_view_by_id(conn, view_id)?;
+    if view.view_type != "board" {
+        return bad("board ordering only applies to board views");
+    }
+    if entries.is_empty() {
+        return Ok(());
+    }
+    if entries.len() > 500 {
+        return bad("at most 500 board order entries per request");
+    }
+    for e in entries {
+        validate_id(&e.record_id, "record")?;
+        if !e.position.is_finite() {
+            return bad("board position must be finite");
+        }
+    }
+    let tx = conn.transaction()?;
+    {
+        let mut check =
+            tx.prepare_cached("SELECT 1 FROM db_record WHERE id = ?1 AND database_id = ?2")?;
+        let mut upsert = tx.prepare_cached(
+            "INSERT INTO db_board_order (view_id, record_id, position) VALUES (?1, ?2, ?3)
+             ON CONFLICT(view_id, record_id) DO UPDATE SET position = excluded.position",
+        )?;
+        for e in entries {
+            let exists: Option<i64> = check
+                .query_row(params![e.record_id, view.database_id], |r| r.get(0))
+                .optional()?;
+            if exists.is_none() {
+                return Err(not_found("record"));
+            }
+            upsert.execute(params![view.id, e.record_id, e.position])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Returns the distinct database ids for any `page_ids` that are database records.
+pub(crate) fn database_ids_for_pages(conn: &Connection, page_ids: &[String]) -> Vec<String> {
+    if page_ids.is_empty() {
+        return Vec::new();
+    }
+    let capped = &page_ids[..page_ids.len().min(500)];
+    let placeholders: String = (1..=capped.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql =
+        format!("SELECT DISTINCT database_id FROM db_record WHERE page_id IN ({placeholders})");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params_from_iter(capped.iter()), |r| r.get::<_, String>(0))
+    else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok).collect()
 }
 
 /// New views start with sensible properties shown (the title and up to three more); a board starts
@@ -636,6 +743,14 @@ pub fn delete_view(conn: &mut Connection, view_id: &str) -> AppResult<()> {
     if load_views(&tx, &view.database_id)?.len() <= 1 {
         return bad("a database needs at least one view");
     }
+    tx.execute(
+        "DELETE FROM canvas_thread_item WHERE scope_kind = 'view' AND scope_id = ?1",
+        [view_id],
+    )?;
+    tx.execute(
+        "DELETE FROM canvas_review_state WHERE scope_kind = 'view' AND scope_id = ?1",
+        [view_id],
+    )?;
     tx.execute("DELETE FROM db_view WHERE id = ?1", [view_id])?;
     tx.commit()?;
     Ok(())
@@ -827,6 +942,7 @@ pub(crate) fn create_database_in(
         )?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: now_s.clone(),
@@ -1292,6 +1408,7 @@ pub(crate) fn create_record_in(tx: &Connection, input: RecordCreate) -> AppResul
         position: repo::page::next_position(tx, &db.workspace_id, Some(&db_page.id))?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: now_s.clone(),
@@ -1516,6 +1633,7 @@ pub(crate) fn duplicate_record_in(tx: &Connection, record_id: &str) -> AppResult
         updated_at: now_s.clone(),
         child_count: 0,
         favorite: false,
+        locked: false,
         ..src
     };
     repo::page::insert(tx, &page)?;
@@ -1643,6 +1761,16 @@ pub fn query_records(conn: &Connection, input: &RecordQuery) -> AppResult<Record
             }
             _ => format!(" AND {start} IS NULL"),
         };
+    }
+    if view.view_type == "board" && view.config.sorts.is_empty() {
+        built
+            .params
+            .push(rusqlite::types::Value::Text(view.id.clone()));
+        let n = built.params.len();
+        built.sort_columns.push(format!(
+            "(SELECT position FROM db_board_order WHERE view_id = ?{n} AND record_id = r.id) AS sort_board"
+        ));
+        built.order_sql = "sort_board IS NULL ASC, sort_board ASC, r.unique_id ASC".into();
     }
     let predicate = format!(
         "WHERE r.database_id = ?1 AND p.deleted_at IS NULL AND {}{}",

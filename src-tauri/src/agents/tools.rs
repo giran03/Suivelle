@@ -33,13 +33,17 @@ pub struct Tool {
 pub struct Output {
     pub text: String,
     pub changed: Vec<String>,
+    pub board_ids: Vec<String>,
+    pub view_ids: Vec<String>,
+    pub board_created: Option<(String, String)>,
+    pub session_changed: bool,
     pub events: Vec<Event>,
     /// A proposal created by the call: (id, "applied" | "pending").
     pub proposal: Option<(String, String)>,
 }
 
 impl Output {
-    fn text(s: impl Into<String>) -> Output {
+    pub(super) fn text(s: impl Into<String>) -> Output {
         Output {
             text: s.into(),
             ..Default::default()
@@ -403,6 +407,141 @@ pub const TOOLS: &[Tool] = &[
             "checks": {"type": "array", "items": {"type": "string", "enum": ["broken_links", "unresolved_links", "duplicate_titles", "empty_pages", "isolated_pages", "tag_variants", "memory", "tasks", "proposals"]}}
         }), &[]),
     },
+    Tool {
+        name: "card_collab",
+        group: Some("tasks"),
+        writes: false,
+        description: "Card notes, questions, media, and review.",
+        schema: || obj(json!({
+            "action": {"type": "string"},
+            "page_id": {"type": "string"},
+            "body": {"type": "string"},
+            "options": {"type": "array"},
+            "attachment_hashes": {"type": "array"},
+            "file_name": {"type": "string"},
+            "base64": {"type": "string"},
+            "local_path": {"type": "string"},
+            "url": {"type": "string"},
+            "caption": {"type": "string"},
+            "summary": {"type": "string"},
+            "move_to_review": {"type": "boolean"},
+            "timeout_seconds": {"type": "integer"},
+            "hash": {"type": "string"}
+        }), &["action"]),
+    },
+    Tool {
+        name: "canvas_collab",
+        group: None,
+        writes: false,
+        description: "Canvas collab (workspace/session). Call action=guide for layout/style/gallery/files.",
+        schema: || {
+            let mut p = Map::new();
+            let props: Vec<(&str, Value)> = vec![
+                ("action", json!({"type": "string", "enum": ["guide", "list_boards", "create_board", "rename_board", "get_board", "get_updates", "add_items", "update_item", "batch_update", "arrange", "auto_fit", "fit_frame", "archive_item", "restore_item", "list_archived", "draw", "clear_ink", "connect", "remove_edge", "attach_asset", "comment", "resolve_thread", "question", "request_review", "wait", "get_feedback", "read_asset"]})),
+                ("scope_kind", json!({"type": "string", "enum": ["board", "view"]})),
+                ("scope_id", json!({"type": "string"})),
+                ("workspace_id", json!({"type": "string"})),
+                ("parent_page_id", json!({"type": "string"})),
+                ("name", json!({"type": "string"})),
+                ("items", json!({"type": "array"})),
+                ("edges", json!({"type": "array"})),
+                ("shapes", json!({"type": "array"})),
+                ("questions", json!({"type": "array"})),
+                ("item_id", json!({"type": "string"})),
+                ("edge_id", json!({"type": "string"})),
+                ("thread_id", json!({"type": "string"})),
+                ("status", json!({"type": "string"})),
+                ("parent_id", json!({"type": "string"})),
+                ("frame_id", json!({"type": "string"})),
+                ("placement", json!({"type": "string"})),
+                ("kind", json!({"type": "string"})),
+                ("topic", json!({"type": "string"})),
+                ("text", json!({"type": "string"})),
+                ("body", json!({"type": "string"})),
+                ("options", json!({"type": "array"})),
+                ("multi_select", json!({"type": "boolean"})),
+                ("blocking", json!({"type": "boolean"})),
+                ("allow_attachment", json!({"type": "boolean"})),
+                ("x", json!({"type": "number"})),
+                ("y", json!({"type": "number"})),
+                ("w", json!({"type": "number"})),
+                ("h", json!({"type": "number"})),
+                ("anchor_x", json!({"type": "number"})),
+                ("anchor_y", json!({"type": "number"})),
+                ("color", json!({"type": "string"})),
+                ("locked", json!({"type": "boolean"})),
+                ("meta", json!({"type": "object"})),
+                ("file_name", json!({"type": "string"})),
+                ("base64", json!({"type": "string"})),
+                ("local_path", json!({"type": "string"})),
+                ("url", json!({"type": "string"})),
+                ("caption", json!({"type": "string"})),
+                ("summary", json!({"type": "string"})),
+                ("since", json!({"type": "string"})),
+                ("only_unresolved", json!({"type": "boolean"})),
+                ("include_ink", json!({"type": "boolean"})),
+                ("compact", json!({"type": "boolean"})),
+                ("wait_for", json!({"type": "string", "enum": ["any", "questions", "review", "user_activity"]})),
+                ("timeout_seconds", json!({"type": "integer"})),
+                ("hash", json!({"type": "string"})),
+                ("max_dimension", json!({"type": "integer"})),
+                ("attachment_hashes", json!({"type": "array"})),
+            ];
+            for (k, v) in props {
+                p.insert(k.to_string(), v);
+            }
+            obj(Value::Object(p), &["action"])
+        },
+    },
+    Tool {
+        name: "session_open",
+        group: None,
+        writes: false,
+        description: "Claim a per-session link (suivelle://session/svs_…) or open a suivelle://page/<id> link.",
+        schema: || obj(json!({"link": {"type": "string"}}), &["link"]),
+    },
+    Tool {
+        name: "session_status",
+        group: None,
+        writes: false,
+        description: "List active per-session grants on this connection.",
+        schema: || obj(json!({}), &[]),
+    },
+    Tool {
+        name: "session_close",
+        group: None,
+        writes: false,
+        description: "Release active per-session grant(s); call only when the user ends the session or it expires.",
+        schema: || obj(json!({"grant_id": {"type": "string"}}), &[]),
+    },
+    Tool {
+        name: "page_collab",
+        group: None,
+        writes: false,
+        description: "Page collab: read/patch/upload/Q&A/wait/open_as_canvas.",
+        schema: || obj(json!({
+            "action": {"type": "string", "enum": ["read", "update", "patch_section", "attach_asset", "note", "question", "request_review", "wait", "get_feedback", "read_asset", "open_as_canvas"]},
+            "page_id": {"type": "string"},
+            "markdown": {"type": "string"},
+            "append": {"type": "boolean"},
+            "base_hash": {"type": "string"},
+            "heading": {"type": "string"},
+            "body": {"type": "string"},
+            "options": {"type": "array"},
+            "parent_id": {"type": "string"},
+            "attachment_hashes": {"type": "array"},
+            "file_name": {"type": "string"},
+            "base64": {"type": "string"},
+            "local_path": {"type": "string"},
+            "url": {"type": "string"},
+            "caption": {"type": "string"},
+            "summary": {"type": "string"},
+            "timeout_seconds": {"type": "integer"},
+            "hash": {"type": "string"},
+            "max_dimension": {"type": "integer"},
+            "name": {"type": "string"}
+        }), &["action"]),
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Tool> {
@@ -704,6 +843,7 @@ fn propose(
         changed: outcome.page_ids,
         events: outcome.events,
         proposal: Some((outcome.proposal_id, outcome.status)),
+        ..Default::default()
     })
 }
 
@@ -782,15 +922,95 @@ pub fn call(
     a: &Value,
     read_only: bool,
 ) -> AppResult<Output> {
+    call_with_root(conn, agent, name, a, read_only, None)
+}
+
+/// Runs one tool for `agent` with an optional attachment store root.
+pub fn call_with_root(
+    conn: &mut Connection,
+    agent: &Agent,
+    name: &str,
+    a: &Value,
+    read_only: bool,
+    attachment_root: Option<&std::path::Path>,
+) -> AppResult<Output> {
+    call_with_root_and_ctx(
+        conn,
+        agent,
+        name,
+        a,
+        read_only,
+        attachment_root,
+        super::session_grants::SessionCtx::none(),
+    )
+}
+
+/// Runs one tool for `agent` with an optional attachment store root and live MCP session context.
+fn effective_agent_for_page<'a>(
+    agent: &'a Agent,
+    auth: super::session_grants::AuthSource,
+    page: &crate::domain::Page,
+) -> std::borrow::Cow<'a, Agent> {
+    match auth {
+        super::session_grants::AuthSource::Permanent => std::borrow::Cow::Borrowed(agent),
+        super::session_grants::AuthSource::Session(access) => {
+            let mut a = agent.clone();
+            if !a.workspace_ids.iter().any(|w| w == &page.workspace_id) {
+                a.workspace_ids.push(page.workspace_id.clone());
+            }
+            a.mode = if access == super::session_grants::GrantAccess::CollaborateDirect
+                && !is_protected_title(&page.title)
+            {
+                "write".into()
+            } else {
+                "propose".into()
+            };
+            std::borrow::Cow::Owned(a)
+        }
+    }
+}
+
+pub(super) fn check_tool_access(
+    conn: &Connection,
+    agent: &Agent,
+    name: &str,
+    a: &Value,
+    read_only: bool,
+    ctx: super::session_grants::SessionCtx<'_>,
+) -> AppResult<()> {
     let tool = find(name).ok_or_else(|| AppError::Validation(format!("Unknown tool '{name}'.")))?;
+    let a = if a.is_null() { &json!({}) } else { a };
+    // Allow session-granted targets to bypass global tool-group requirements strictly for that target.
     if let Some(g) = tool.group {
-        agent.require(g)?;
+        let session_bypass = match name {
+            "page_read" | "page_update" | "card_collab" => a
+                .get("page_id")
+                .and_then(Value::as_str)
+                .is_some_and(|pid| super::session_grants::has_page_grant(conn, ctx, pid)),
+            _ => false,
+        };
+        if !session_bypass {
+            agent.require(g)?;
+        }
     }
     if tool.writes && read_only {
         return Err(AppError::Validation(
             "Suivelle is open read-only right now, so nothing can be changed.".into(),
         ));
     }
+    Ok(())
+}
+
+pub fn call_with_root_and_ctx(
+    conn: &mut Connection,
+    agent: &Agent,
+    name: &str,
+    a: &Value,
+    read_only: bool,
+    attachment_root: Option<&std::path::Path>,
+    ctx: super::session_grants::SessionCtx<'_>,
+) -> AppResult<Output> {
+    check_tool_access(conn, agent, name, a, read_only, ctx)?;
     let a = if a.is_null() { &json!({}) } else { a };
     match name {
         "whoami" => {
@@ -944,7 +1164,17 @@ pub fn call(
         }
         "page_read" => {
             let x: PageId = args(a)?;
-            let page = agent.page(conn, &x.page_id)?;
+            let page = repo::page::get(conn, &x.page_id)?
+                .filter(|p| p.deleted_at.is_none())
+                .ok_or_else(|| AppError::NotFound("page".into()))?;
+            super::session_grants::authorize_page(
+                conn,
+                agent,
+                ctx,
+                &page.id,
+                &page.workspace_id,
+                false,
+            )?;
             let body = content::body_markdown(conn, &page.id)?;
             Ok(Output::text(format!(
                 "{}# {}\n\n{}",
@@ -1010,24 +1240,35 @@ pub fn call(
         }
         "page_update" => {
             let x: PageUpdate = args(a)?;
-            let page = agent.page(conn, &x.page_id)?;
+            let page = repo::page::get(conn, &x.page_id)?
+                .filter(|p| p.deleted_at.is_none())
+                .ok_or_else(|| AppError::NotFound("page".into()))?;
+            let auth = super::session_grants::authorize_page(
+                conn,
+                agent,
+                ctx,
+                &page.id,
+                &page.workspace_id,
+                true,
+            )?;
+            if page.locked {
+                return Err(AppError::Validation(
+                    "This page is locked. Unlock it before editing.".into(),
+                ));
+            }
             let title = format!(
                 "{} “{}”",
                 if x.append { "Add to" } else { "Rewrite" },
                 page.title
             );
-            propose(
-                conn,
-                agent,
-                &title,
-                &x.rationale,
-                vec![Op::UpdateContent {
-                    page_id: x.page_id,
-                    markdown: x.markdown,
-                    append: x.append,
-                    base_hash: x.base_hash,
-                }],
-            )
+            let op = Op::UpdateContent {
+                page_id: x.page_id,
+                markdown: x.markdown,
+                append: x.append,
+                base_hash: x.base_hash,
+            };
+            let eff = effective_agent_for_page(agent, auth, &page);
+            propose(conn, eff.as_ref(), &title, &x.rationale, vec![op])
         }
         "changes_propose" => {
             let x: Propose = args(a)?;
@@ -1479,6 +1720,589 @@ pub fn call(
                 .collect();
             Ok(Output::text(janitor::render(&list)))
         }
+        "card_collab" => {
+            #[derive(Deserialize)]
+            struct CardCollabArgs {
+                action: String,
+                #[serde(default)]
+                page_id: String,
+                #[serde(default)]
+                body: Option<String>,
+                #[serde(default)]
+                options: Option<Vec<String>>,
+                #[serde(default)]
+                attachment_hashes: Vec<String>,
+                #[serde(default)]
+                parent_id: Option<String>,
+                #[serde(default)]
+                file_name: Option<String>,
+                #[serde(default)]
+                base64: Option<String>,
+                #[serde(default)]
+                local_path: Option<String>,
+                #[serde(default)]
+                caption: Option<String>,
+                #[serde(default)]
+                summary: Option<String>,
+                #[serde(default = "yes_default")]
+                move_to_review: bool,
+                #[serde(default)]
+                hash: Option<String>,
+            }
+            fn yes_default() -> bool {
+                true
+            }
+            let x: CardCollabArgs = args(a)?;
+            let check_rw = || {
+                if read_only {
+                    Err(AppError::Validation(
+                        "Suivelle is open read-only right now, so nothing can be changed.".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            };
+            let load_card = |conn: &Connection, write: bool| -> AppResult<crate::domain::Page> {
+                let page = repo::page::get(conn, &x.page_id)?
+                    .filter(|p| p.deleted_at.is_none())
+                    .ok_or_else(|| AppError::NotFound("page".into()))?;
+                super::session_grants::authorize_page(
+                    conn,
+                    agent,
+                    ctx,
+                    &page.id,
+                    &page.workspace_id,
+                    write,
+                )?;
+                Ok(page)
+            };
+            match x.action.as_str() {
+                "note" | "question" | "feedback" | "decision" => {
+                    check_rw()?;
+                    let page = load_card(conn, true)?;
+                    let body = x.body.as_deref().unwrap_or("");
+                    let item = super::card_review::add_item(
+                        conn,
+                        &page.id,
+                        "agent",
+                        Some(&agent.id),
+                        &agent.name,
+                        &x.action,
+                        body,
+                        x.options.as_deref(),
+                        &x.attachment_hashes,
+                        x.parent_id.as_deref(),
+                    )?;
+                    Ok(Output {
+                        text: format!("Added {} {} to card {}.", x.action, item.id, page.id),
+                        changed: vec![page.id],
+                        ..Default::default()
+                    })
+                }
+                "attach" => {
+                    check_rw()?;
+                    let root = attachment_root.ok_or_else(|| {
+                        AppError::Internal("Attachment store is not available.".into())
+                    })?;
+                    let (att, _) = super::card_review::attach_asset_ctx(
+                        conn,
+                        root,
+                        agent,
+                        ctx,
+                        &x.page_id,
+                        x.file_name.as_deref(),
+                        x.base64.as_deref(),
+                        x.local_path.as_deref(),
+                        None,
+                        x.caption.as_deref(),
+                    )?;
+                    Ok(Output {
+                        text: format!("Attached {} (hash {}).", att.original_name, att.hash),
+                        changed: vec![x.page_id],
+                        ..Default::default()
+                    })
+                }
+                "request" => {
+                    check_rw()?;
+                    let summary = x.summary.as_deref().unwrap_or("").trim();
+                    let st = super::card_review::request_review_ctx(
+                        conn,
+                        agent,
+                        ctx,
+                        &x.page_id,
+                        summary,
+                        x.move_to_review,
+                    )?;
+                    Ok(Output {
+                        text: format!(
+                            "Review requested for card {} (status: {}). Call card_collab(action=\"wait\", page_id=\"{}\") to wait.",
+                            st.page_id, st.status, st.page_id
+                        ),
+                        changed: vec![st.page_id],
+                        ..Default::default()
+                    })
+                }
+                "wait" => {
+                    let page = load_card(conn, false)?;
+                    match super::card_review::wait_begin_ctx(conn, agent, ctx, &page.id, false)? {
+                        Some(t) => Ok(Output::text(t)),
+                        None => Ok(Output::text(format!(
+                            "Card review for {} is still pending.",
+                            page.id
+                        ))),
+                    }
+                }
+                "get" => {
+                    let page = load_card(conn, false)?;
+                    Ok(Output::text(super::card_review::format_feedback(
+                        conn, &page.id,
+                    )?))
+                }
+                "read_asset" => {
+                    let hash = x.hash.as_deref().unwrap_or_default();
+                    let root = attachment_root.ok_or_else(|| {
+                        AppError::Internal("Attachment store is not available.".into())
+                    })?;
+                    let (mime, b64, size) = super::card_review::read_attachment_base64_ctx(
+                        conn, root, agent, ctx, hash, None,
+                    )?;
+                    Ok(Output::text(format!(
+                        "mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}"
+                    )))
+                }
+                _ => Err(AppError::Validation("unknown card_collab action".into())),
+            }
+        }
+        "canvas_collab" => {
+            let x: super::canvas_review::CanvasCollabArgs = args(a)?;
+            let out = super::canvas_review::execute_collab_ctx(
+                conn,
+                attachment_root,
+                agent,
+                ctx,
+                read_only,
+                x,
+            )?;
+            Ok(Output {
+                text: out.text,
+                board_ids: out.board_ids,
+                view_ids: out.view_ids,
+                board_created: out.board_created,
+                ..Default::default()
+            })
+        }
+        "session_open" => {
+            let link = a
+                .get("link")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| AppError::Validation("link is required".into()))?;
+            if let Some(page_id) = link.strip_prefix("suivelle://page/") {
+                let page_id = page_id.trim();
+                let page = repo::page::get(conn, page_id)?
+                    .filter(|p| p.deleted_at.is_none())
+                    .ok_or_else(|| AppError::NotFound("page".into()))?;
+                if !agent.in_workspace(&page.workspace_id)
+                    && !super::session_grants::has_page_grant(conn, ctx, &page.id)
+                {
+                    return Err(AppError::Validation(
+                        "You do not have permanent access to that workspace. Ask the user to click \"Share with agent (this session)\" on that canvas or page to send a temporary suivelle://session/… link."
+                            .into(),
+                    ));
+                }
+                if page.kind == "canvas" {
+                    let snap = super::canvas_review::format_board_for_agent_ctx(
+                        conn, agent, ctx, "board", &page.id,
+                    )?;
+                    return Ok(Output::text(format!(
+                        "Opened canvas board **{}** (`{}`).\n\n{snap}",
+                        page.title, page.id
+                    )));
+                }
+                let body = content::body_markdown(conn, &page.id)?;
+                return Ok(Output::text(format!(
+                    "Opened page **{}** (`{}`).\n\n{}# {}\n\n{}",
+                    page.title,
+                    page.id,
+                    page_header(conn, &page)?,
+                    page.title,
+                    body
+                )));
+            }
+            let grant = super::session_grants::claim_grant(link, agent, ctx.connection_id)?;
+            let access_str = grant.access.as_str();
+            let snapshot = match &grant.target {
+                super::session_grants::GrantTarget::CanvasBoard {
+                    board_id,
+                    include_embedded_pages,
+                    ..
+                } => {
+                    let board_snap = super::canvas_review::format_board_for_agent_ctx(
+                        conn, agent, ctx, "board", board_id,
+                    )?;
+                    format!(
+                        "Session grant `{}` active for this chat session only.\nTarget: Canvas board **{}** (`{}`)\nAccess: `{access_str}` · Embedded pages: `{include_embedded_pages}`\nUse `canvas_collab(scope_kind=\"board\", scope_id=\"{board_id}\", …)` to collaborate. Keep this grant open across turns while awaiting answers/feedback; only call `session_close(grant_id=\"{}\")` when the user explicitly asks to end the session or it expires.\n\n{board_snap}",
+                        grant.id, grant.label, board_id, grant.id
+                    )
+                }
+                super::session_grants::GrantTarget::CanvasView { view_id, .. } => {
+                    let view_snap = super::canvas_review::format_board_for_agent_ctx(
+                        conn, agent, ctx, "view", view_id,
+                    )?;
+                    format!(
+                        "Session grant `{}` active for this chat session only.\nTarget: Canvas view **{}** (`{}`)\nAccess: `{access_str}`\nUse `canvas_collab(scope_kind=\"view\", scope_id=\"{view_id}\", …)` to collaborate. Keep this grant open across turns while awaiting answers/feedback; only call `session_close(grant_id=\"{}\")` when the user explicitly asks to end the session or it expires.\n\n{view_snap}",
+                        grant.id, grant.label, view_id, grant.id
+                    )
+                }
+                super::session_grants::GrantTarget::Page { page_id, .. } => {
+                    let page = repo::page::get(conn, page_id)?
+                        .filter(|p| p.deleted_at.is_none())
+                        .ok_or_else(|| AppError::NotFound("page".into()))?;
+                    let body = content::body_markdown(conn, &page.id)?;
+                    format!(
+                        "Session grant `{}` active for this chat session only.\nTarget: Page **{}** (`{}`)\nAccess: `{access_str}`\nUse `page_collab(page_id=\"{page_id}\", …)` to read, patch, attach files, ask questions, and wait for input. Keep this grant open across turns while awaiting answers/feedback; only call `session_close(grant_id=\"{}\")` when the user explicitly asks to end the session or it expires.\n\n{}# {}\n\n{}",
+                        grant.id,
+                        grant.label,
+                        page_id,
+                        grant.id,
+                        page_header(conn, &page)?,
+                        page.title,
+                        body
+                    )
+                }
+            };
+            Ok(Output {
+                text: snapshot,
+                session_changed: true,
+                ..Default::default()
+            })
+        }
+        "session_status" => {
+            let grants = super::session_grants::list_for_connection(ctx.connection_id);
+            if grants.is_empty() {
+                return Ok(Output::text("No active per-session grants on this connection."));
+            }
+            let lines: Vec<String> = grants
+                .into_iter()
+                .map(|g| {
+                    let expiry = if g.never_expires {
+                        "never expires".to_string()
+                    } else {
+                        format!("expires in {}s", g.remaining_secs)
+                    };
+                    format!(
+                        "- `{}` {} **{}** (`{}`) · access `{}` · embedded_pages `{}` · {}",
+                        g.id,
+                        g.target_kind,
+                        g.label,
+                        g.target_id,
+                        g.access.as_str(),
+                        g.include_embedded_pages,
+                        expiry
+                    )
+                })
+                .collect();
+            Ok(Output::text(format!("# Active session grants\n{}", lines.join("\n"))))
+        }
+        "session_close" => {
+            let grant_id = a.get("grant_id").and_then(Value::as_str);
+            let n = super::session_grants::release_for_connection(ctx.connection_id, grant_id);
+            Ok(Output {
+                text: if n == 0 {
+                    "No matching active session grants to close.".into()
+                } else {
+                    format!("Closed {n} session grant(s).")
+                },
+                session_changed: n > 0,
+                ..Default::default()
+            })
+        }
+        "page_collab" => {
+            let action = a
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let page_id = a
+                .get("page_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let check_rw = || {
+                if read_only {
+                    Err(AppError::Validation(
+                        "Suivelle is open read-only right now, so nothing can be changed.".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            };
+            let load_authorized = |conn: &Connection, write: bool| -> AppResult<(crate::domain::Page, super::session_grants::AuthSource)> {
+                let page = repo::page::get(conn, page_id)?
+                    .filter(|p| p.deleted_at.is_none())
+                    .ok_or_else(|| AppError::NotFound("page".into()))?;
+                let auth = super::session_grants::authorize_page(
+                    conn,
+                    agent,
+                    ctx,
+                    &page.id,
+                    &page.workspace_id,
+                    write,
+                )?;
+                Ok((page, auth))
+            };
+            match action {
+                "read" => {
+                    let (page, _) = load_authorized(conn, false)?;
+                    let body = content::body_markdown(conn, &page.id)?;
+                    Ok(Output::text(format!(
+                        "{}# {}\n\n{}",
+                        page_header(conn, &page)?,
+                        page.title,
+                        body
+                    )))
+                }
+                "update" => {
+                    check_rw()?;
+                    let (page, auth) = load_authorized(conn, true)?;
+                    if page.locked {
+                        return Err(AppError::Validation(
+                            "This page is locked. Unlock it before editing.".into(),
+                        ));
+                    }
+                    let markdown = a.get("markdown").and_then(Value::as_str).unwrap_or("").to_string();
+                    let append = a.get("append").and_then(Value::as_bool).unwrap_or(false);
+                    let base_hash = a.get("base_hash").and_then(Value::as_str).map(String::from);
+                    let op = Op::UpdateContent {
+                        page_id: page.id.clone(),
+                        markdown,
+                        append,
+                        base_hash,
+                    };
+                    let eff = effective_agent_for_page(agent, auth, &page);
+                    propose(conn, eff.as_ref(), &format!("Update “{}”", page.title), "", vec![op])
+                }
+                "patch_section" => {
+                    check_rw()?;
+                    let (page, auth) = load_authorized(conn, true)?;
+                    if page.locked {
+                        return Err(AppError::Validation(
+                            "This page is locked. Unlock it before editing.".into(),
+                        ));
+                    }
+                    let heading = a.get("heading").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+                        .ok_or_else(|| AppError::Validation("heading is required for patch_section".into()))?;
+                    let replacement = a.get("markdown").or_else(|| a.get("body")).and_then(Value::as_str).unwrap_or("");
+                    let base_hash = a.get("base_hash").and_then(Value::as_str).map(String::from);
+                    let current = content::body_markdown(conn, &page.id)?;
+                    let patched = patch_markdown_section(&current, heading, replacement)?;
+                    let op = Op::UpdateContent {
+                        page_id: page.id.clone(),
+                        markdown: patched,
+                        append: false,
+                        base_hash,
+                    };
+                    let eff = effective_agent_for_page(agent, auth, &page);
+                    propose(conn, eff.as_ref(), &format!("Patch section “{heading}” in {}", page.title), "", vec![op])
+                }
+                "note" | "question" => {
+                    check_rw()?;
+                    let (page, _) = load_authorized(conn, true)?;
+                    let body = a.get("body").or_else(|| a.get("markdown")).and_then(Value::as_str).unwrap_or("");
+                    let options: Option<Vec<String>> = a.get("options").and_then(Value::as_array).map(|arr| {
+                        arr.iter().filter_map(Value::as_str).map(String::from).collect()
+                    });
+                    let hashes: Vec<String> = a.get("attachment_hashes").and_then(Value::as_array)
+                        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+                        .unwrap_or_default();
+                    let parent_id = a.get("parent_id").and_then(Value::as_str);
+                    let item = super::card_review::add_item(
+                        conn,
+                        &page.id,
+                        "agent",
+                        Some(&agent.id),
+                        &agent.name,
+                        action,
+                        body,
+                        options.as_deref(),
+                        &hashes,
+                        parent_id,
+                    )?;
+                    Ok(Output {
+                        text: format!("Added {action} `{}` to page **{}** (`{}`).", item.id, page.title, page.id),
+                        changed: vec![page.id],
+                        ..Default::default()
+                    })
+                }
+                "attach_asset" => {
+                    check_rw()?;
+                    let (page, _) = load_authorized(conn, true)?;
+                    let root = attachment_root.ok_or_else(|| {
+                        AppError::Internal("Attachment store is not available.".into())
+                    })?;
+                    let (att, _) = super::card_review::attach_asset_ctx(
+                        conn,
+                        root,
+                        agent,
+                        ctx,
+                        &page.id,
+                        a.get("file_name").and_then(Value::as_str),
+                        a.get("base64").and_then(Value::as_str),
+                        a.get("local_path").and_then(Value::as_str),
+                        a.get("url").and_then(Value::as_str),
+                        a.get("caption").and_then(Value::as_str),
+                    )?;
+                    Ok(Output {
+                        text: format!("Attached {} (hash `{}`) to page `{}`.", att.original_name, att.hash, page.id),
+                        changed: vec![page.id],
+                        ..Default::default()
+                    })
+                }
+                "request_review" => {
+                    check_rw()?;
+                    let (page, _) = load_authorized(conn, true)?;
+                    let summary = a.get("summary").and_then(Value::as_str).unwrap_or("").trim();
+                    let st = super::card_review::request_review_ctx(
+                        conn, agent, ctx, &page.id, summary, false,
+                    )?;
+                    Ok(Output {
+                        text: format!(
+                            "Review requested for page `{}` (status: {}). Call page_collab(action=\"wait\", page_id=\"{}\") to wait.",
+                            st.page_id, st.status, st.page_id
+                        ),
+                        changed: vec![st.page_id],
+                        ..Default::default()
+                    })
+                }
+                "wait" => {
+                    let (page, _) = load_authorized(conn, false)?;
+                    match super::card_review::wait_begin_ctx(conn, agent, ctx, &page.id, false)? {
+                        Some(t) => Ok(Output::text(t)),
+                        None => Ok(Output::text(format!("Page review/input for {} is still pending.", page.id))),
+                    }
+                }
+                "get_feedback" => {
+                    let (page, _) = load_authorized(conn, false)?;
+                    Ok(Output::text(super::card_review::format_feedback(conn, &page.id)?))
+                }
+                "read_asset" => {
+                    let hash = a.get("hash").and_then(Value::as_str).unwrap_or_default();
+                    let max_dim = a.get("max_dimension").and_then(Value::as_u64).map(|v| v as u32);
+                    let root = attachment_root.ok_or_else(|| {
+                        AppError::Internal("Attachment store is not available.".into())
+                    })?;
+                    let (mime, b64, size) = super::card_review::read_attachment_base64_ctx(
+                        conn, root, agent, ctx, hash, max_dim,
+                    )?;
+                    Ok(Output::text(format!("mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}")))
+                }
+                "open_as_canvas" => {
+                    check_rw()?;
+                    let (page, _) = load_authorized(conn, true)?;
+                    if !agent.in_workspace(&page.workspace_id) {
+                        return Err(AppError::NotFound("page".into()));
+                    }
+                    let board_name = a.get("name").and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from)
+                        .unwrap_or_else(|| format!("{} — Canvas", page.title));
+                    let parent = super::hub::get(conn, &page.workspace_id)?.map(|h| h.page_id);
+                    let board = crate::databases::canvas::create_board_in_parent(
+                        conn,
+                        &page.workspace_id,
+                        parent.as_deref(),
+                        &board_name,
+                    )?;
+                    let ops = [crate::databases::canvas::CanvasOp::UpsertItem {
+                        item: crate::databases::canvas::CanvasItem {
+                            id: crate::domain::new_id(),
+                            kind: "page".into(),
+                            record_id: None,
+                            page_id: Some(page.id.clone()),
+                            text: String::new(),
+                            attachment_hash: None,
+                            x: 120.0,
+                            y: 120.0,
+                            w: 560.0,
+                            h: 620.0,
+                            z: 1,
+                            color: None,
+                            meta_json: "{}".into(),
+                            parent_id: None,
+                            locked: false,
+                            archived_at: None,
+                            author_kind: "agent".into(),
+                            author_id: Some(agent.id.clone()),
+                            author_name: agent.name.clone(),
+                            created_at: None,
+                            updated_at: None,
+                        },
+                    }];
+                    crate::databases::canvas::apply_board(conn, &board.id, &ops)?;
+                    Ok(Output {
+                        text: format!(
+                            "Created interactive canvas **{}** (`{}`) embedding page **{}**.\nLink: suivelle://page/{}",
+                            board.name, board.id, page.title, board.id
+                        ),
+                        board_ids: vec![board.id.clone()],
+                        board_created: Some((board.id, board.name)),
+                        ..Default::default()
+                    })
+                }
+                _ => Err(AppError::Validation("unknown page_collab action".into())),
+            }
+        }
         _ => Err(AppError::Validation(format!("Unknown tool '{name}'."))),
     }
+}
+
+fn is_protected_title(title: &str) -> bool {
+    let t = title.trim().to_lowercase();
+    t == ops::PROTOCOL_TITLE.to_lowercase()
+        || t.starts_with(&super::commands::OVERRIDE_PREFIX.to_lowercase())
+        || t.ends_with(" instructions")
+}
+
+/// Replaces the body of the Markdown section matching `heading` up to the next heading
+/// of equal or higher level, preserving the rest of the page byte for byte.
+fn patch_markdown_section(
+    markdown: &str,
+    heading: &str,
+    replacement: &str,
+) -> AppResult<String> {
+    let target = heading.trim().trim_start_matches('#').trim().to_lowercase();
+    let lines: Vec<&str> = markdown.lines().collect();
+    let mut start: Option<(usize, usize)> = None;
+    for (idx, line) in lines.iter().enumerate() {
+        let hashes = line.bytes().take_while(|b| *b == b'#').count();
+        if (1..=6).contains(&hashes) {
+            let text = line[hashes..].trim().to_lowercase();
+            if text == target {
+                start = Some((idx, hashes));
+                break;
+            }
+        }
+    }
+    let Some((start_idx, level)) = start else {
+        return Err(AppError::NotFound(format!("heading '{heading}'")));
+    };
+    let mut end_idx = lines.len();
+    for (idx, line) in lines.iter().enumerate().skip(start_idx + 1) {
+        let hashes = line.bytes().take_while(|b| *b == b'#').count();
+        if (1..=level).contains(&hashes) && line.as_bytes().get(hashes) == Some(&b' ') {
+            end_idx = idx;
+            break;
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    out.extend(lines[..=start_idx].iter().map(|s| (*s).to_string()));
+    if !replacement.is_empty() {
+        out.push(String::new());
+        out.extend(replacement.lines().map(String::from));
+    }
+    if end_idx < lines.len() {
+        out.push(String::new());
+        out.extend(lines[end_idx..].iter().map(|s| (*s).to_string()));
+    }
+    Ok(out.join("\n"))
 }

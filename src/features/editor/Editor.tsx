@@ -9,6 +9,7 @@ import { recallScroll, rememberScroll } from "../session/persist";
 import "./editor.css";
 import { EditorContextMenu } from "./EditorContextMenu";
 import { BlockHandle } from "./BlockHandle";
+import { usePreferences } from "../../stores/preferences";
 import { buildExtensions } from "./extensions";
 import { blockFlashKey } from "./extensions/flash";
 import { MentionMenu } from "./MentionMenu";
@@ -23,7 +24,8 @@ import { EmptyPagePrompts } from "./EmptyPagePrompts";
  * sits beside the main one: it saves the same way but leaves the app-wide tools (find, outline,
  * the save indicator, scroll memory) to the main page.
  */
-export function Editor({ pageId, peek = false }: { pageId: string; peek?: boolean }) {
+export function Editor({ pageId, peek = false, locked: lockedProp }: { pageId: string; peek?: boolean; locked?: boolean }) {
+  const spellcheck = usePreferences((s) => s.spellcheck);
   const editor = useEditor({
     extensions: buildExtensions(),
     editable: false,
@@ -33,12 +35,34 @@ export function Editor({ pageId, peek = false }: { pageId: string; peek?: boolea
         "data-context-page": pageId,
         "aria-label": "Page content",
         "aria-multiline": "true",
-        spellcheck: "true",
+        spellcheck: spellcheck ? "true" : "false",
       },
     },
   });
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dom.setAttribute("spellcheck", spellcheck ? "true" : "false");
+  }, [editor, spellcheck]);
   const { state, saveError, loadError, retry, ready } = useBlockSync(editor, pageId);
   const focusTarget = useWorkspace((s) => s.focusTarget);
+  const storeLocked = useWorkspace((s) => {
+    if (s.selectedPage?.id === pageId) return !!s.selectedPage.locked;
+    const inFav = s.favorites.find((p) => p.id === pageId);
+    if (inFav) return !!inFav.locked;
+    const inAnc = s.ancestors.find((p) => p.id === pageId);
+    if (inAnc) return !!inAnc.locked;
+    for (const list of Object.values(s.children)) {
+      const hit = list.find((p) => p.id === pageId);
+      if (hit) return !!hit.locked;
+    }
+    return false;
+  });
+  const locked = lockedProp ?? storeLocked;
+
+  useEffect(() => {
+    if (!editor || !ready || editor.isDestroyed) return;
+    editor.setEditable(!READ_ONLY && !locked && !loadError);
+  }, [editor, ready, locked, loadError]);
 
   // Find in page and the outline reach this editor through the registry, once its content is in.
   useEffect(() => {
@@ -121,11 +145,11 @@ export function Editor({ pageId, peek = false }: { pageId: string; peek?: boolea
         </div>
       )}
       <EditorContent editor={editor} />
-      {ready && editor && !loadError && !READ_ONLY && <EmptyPagePrompts key={pageId} editor={editor} pageId={pageId} />}
+      {ready && editor && !loadError && !READ_ONLY && !locked && <EmptyPagePrompts key={pageId} editor={editor} pageId={pageId} />}
       {ready && <Backlinks pageId={pageId} />}
-      {editor && !READ_ONLY && (
+      {editor && <EditorContextMenu editor={editor} />}
+      {editor && !READ_ONLY && !locked && (
         <>
-          <EditorContextMenu editor={editor} />
           <BlockHandle editor={editor} />
           <SelectionToolbar editor={editor} />
           <TableToolbar editor={editor} />

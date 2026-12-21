@@ -23,7 +23,7 @@ interface Props {
   nodeTones?: Record<string, string>; workspaceColors?: Record<string,string>; workspaceNames?: Record<string,string>;
 }
 type NodeState = "lit" | "dim" | "hidden";
-const KINDS = ["workspace", "page", "database", "record", "dashboard"] as const;
+const KINDS = ["workspace", "page", "database", "record", "dashboard", "canvas"] as const;
 const EDGE_KINDS: EdgeKind[] = ["contains", "membership", "reference", "relation", "dependency"];
 const edgeToken = (kind: EdgeKind) => kind === "relation" || kind === "dependency" ? "--text-muted" : "--border-strong";
 

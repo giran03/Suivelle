@@ -7,15 +7,17 @@
   :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 
   /* "Selected" and "on" states */
-  .node.selected, .foot-btn.active, .palette-item.active, .chip.on, .seg button.on, .row.ticked .cell, .toc-item:hover, .dbv-pick:hover {
+  .node.selected, .foot-btn.active, .palette-item.active, .chip.on, .seg button.on, .row.ticked .cell, .toc-item:hover, .dbv-pick:hover, .card.selected, .board-chip.on, .drawer-filter-btn.on, .ink-btn.on {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
   .tab.on { box-shadow: none; border-bottom: 3px solid Highlight; }
   .set-nav [role="tab"][aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .tab.dragging { outline: 2px dashed Highlight; }
-  .node.drop-before::before, .node.drop-after::after { background: Highlight; }
+  .node.drop-before::before, .node.drop-after::after, .card.drop-before::before, .card.drop-after::after { background: Highlight; }
   .node.drop-inside { outline-color: Highlight; }
+  .review-drawer, .ink-studio, .media-lightbox { border: 1px solid CanvasText; }
+  .ink-swatch.on { outline: 2px solid Highlight; outline-offset: 2px; }
 
   /* Switches: the track and thumb are backgrounds, which would both turn to the same colour */
   .switch-track { border: 2px solid ButtonText; }
@@ -37,7 +39,7 @@
   .row-check { opacity: 1; }
 
   /* Colour is the content here: keep the user's chosen cover and gradients as they are */
-  .cover-swatch, .cover-fill, .page-cover, .theme-swatch, .theme-preview { forced-color-adjust: none; }
+  .cover-swatch, .cover-fill, .page-cover, .theme-swatch, .theme-preview, .ink-swatch { forced-color-adjust: none; }
   .t-tt { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
   .t-tt-keys { border-color: CanvasText; color: CanvasText; }
 }

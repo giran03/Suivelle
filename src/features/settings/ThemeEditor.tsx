@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ColorPicker } from "../../components/ColorPicker";
 import { Icon } from "../../components/Icon";
-import { SettingsSection } from "./SettingsSection";
+import { ConfirmButton, SettingsSection } from "./SettingsSection";
 import { ipc, toAppError } from "../../lib/ipc";
 import { CHOICES, usePreferences } from "../../stores/preferences";
 import { COLOR_ROLES, contrastWarnings, emptyTheme, normalizeThemeColor, supportsOpacity, parseThemeFile, readableText, resolvePalette, type ColorRole, type PaletteMode, type ThemeConfig } from "./theme";
 import { useThemes } from "./themes";
 import { radioKeys } from "./radioKeys";
-import { PALETTE_PRESETS, THEME_FAMILIES, withAccentPreset } from "./presets";
+import { PALETTE_PRESETS, withAccentPreset, type PalettePreset } from "./presets";
 
 function ColorRow({ role, label, color, custom, onChange }: { role: ColorRole; label: string; color: string; custom: boolean; onChange: (color: string | null) => void }) {
   const [text, setText] = useState(color);
@@ -19,19 +19,34 @@ function ColorRow({ role, label, color, custom, onChange }: { role: ColorRole; l
   return <div className="theme-color-row">
     <div><label htmlFor={`color-${role}`}>{label}</label><span className="set-hint">{custom ? "Custom color" : "Automatic"}</span></div>
     <div className="theme-color-control">
-      <button className="theme-swatch" aria-label={`Choose ${label.toLowerCase()}`} title={`Choose ${label.toLowerCase()}`} style={{ background: color }} onClick={() => setPicker(true)} />
+      <button type="button" className="theme-swatch" aria-label={`Choose ${label.toLowerCase()}`} title={`Choose ${label.toLowerCase()}`} style={{ background: color }} onClick={() => setPicker(true)} />
       <input id={`color-${role}`} aria-label={`${label} hex color`} aria-invalid={invalid} aria-describedby={invalid ? `error-${role}` : undefined} spellCheck={false} maxLength={allowOpacity ? 9 : 7} value={text} onChange={(e) => { setText(e.target.value); const hex = normalize(e.target.value); if (hex && [7, 9].includes(e.target.value.length)) onChange(hex); }} onBlur={() => { const hex = normalize(text); if (hex) { setText(hex); onChange(hex); } }} />
-      <button className="icon-btn" aria-label={`Reset ${label.toLowerCase()}`} title="Reset to automatic" disabled={!custom && !invalid} onClick={() => { onChange(null); setText(color); }}><Icon name="restore" /></button>
+      <button type="button" className="icon-btn" aria-label={`Reset ${label.toLowerCase()}`} title="Reset to automatic" disabled={!custom && !invalid} onClick={() => { onChange(null); setText(color); }}><Icon name="restore" /></button>
     </div>
-    {invalid && <p id={`error-${role}`} className="field-error">Enter {allowOpacity ? "#RGB, #RGBA, #RRGGBB or #RRGGBBAA" : "#RGB or #RRGGBB"}. The last valid color stays in the preview.</p>}
-    {picker && <ColorPicker initial={color} allowOpacity={allowOpacity} title={label} hint="Use color adds it to your theme draft." onClose={() => setPicker(false)} onUse={(hex) => { setText(hex); onChange(hex); }} />}
+    {invalid && <p id={`error-${role}`} className="field-error">Enter {allowOpacity ? "#RGB, #RGBA, #RRGGBB or #RRGGBBAA" : "#RGB or #RRGGBB"}. The last valid color stays active.</p>}
+    {picker && <ColorPicker initial={color} allowOpacity={allowOpacity} title={label} hint="Use color applies it to your active palette." onClose={() => setPicker(false)} onUse={(hex) => { setText(hex); onChange(hex); }} />}
   </div>;
 }
 
-export function ThemeEditor({ config, onChange, preview, onPreview }: { config: ThemeConfig; onChange: (config: ThemeConfig, mode?: PaletteMode) => void; preview: boolean; onPreview: (preview: boolean) => void }) {
+function PresetCard({ preset, mode, selected, onSelect }: { preset: PalettePreset; mode: PaletteMode; selected: boolean; onSelect: () => void }) {
+  return (
+    <button type="button" aria-pressed={selected} title={`${preset.name} (${mode})`} onClick={onSelect}>
+      <span className="theme-thumb" aria-hidden="true" style={{ background: preset.colors.background, borderColor: preset.colors.border }}>
+        <i style={{ background: preset.colors["editor-background"], borderColor: preset.colors["border-strong"] }}>
+          <b style={{ background: preset.colors.accent }} />
+          <u style={{ background: preset.colors["text-muted"] }} />
+          <u style={{ background: preset.colors["text-muted"] }} />
+        </i>
+      </span>
+      <span className="theme-thumb-name">{preset.name}{selected && <Icon name="check" />}</span>
+    </button>
+  );
+}
+
+export function ThemeEditor({ config, onChange }: { config: ThemeConfig; onChange: (config: ThemeConfig, mode?: PaletteMode) => void }) {
   const choices = usePreferences((s) => s);
   const profiles = useThemes((s) => s.profiles);
-  const [mode, setMode] = useState<PaletteMode>(() => choices.theme === "light" || choices.theme === "dark" ? choices.theme : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const [mode, setMode] = useState<PaletteMode>(() => choices.theme === "light" || choices.theme === "dark" ? choices.theme : typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   const [name, setName] = useState("");
   const [selectedProfile, setSelectedProfile] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -43,19 +58,27 @@ export function ThemeEditor({ config, onChange, preview, onPreview }: { config: 
   const colors = resolvePalette(config, mode, choices);
   const warnings = contrastWarnings(colors);
   const customAccent = config.palettes.light.accent !== undefined || config.palettes.dark.accent !== undefined;
+
+  useEffect(() => {
+    if (choices.theme === "light" || choices.theme === "dark") setMode(choices.theme);
+  }, [choices.theme]);
+
+  // Switching between Light and Dark palette editors previews that mode unless global System mode is active.
   const selectMode = (next: PaletteMode) => {
-    if (next === mode) { onChange(config, next); return; }
     setMode(next);
-    onChange({ ...config, palettes: { ...config.palettes, [next]: { ...PALETTE_PRESETS[next][0].colors } } }, next);
+    if (choices.theme !== "system") onChange(config, next);
   };
+
   const setColor = (role: ColorRole, color: string | null) => {
     const palette = { ...config.palettes[mode] };
     if (color) palette[role] = color; else delete palette[role];
-    onChange({ ...config, palettes: { ...config.palettes, [mode]: palette } }, mode);
+    onChange({ ...config, palettes: { ...config.palettes, [mode]: palette } }, choices.theme === "system" ? undefined : mode);
   };
+
   const attempt = (action: () => void, success: string) => {
     try { action(); setMessage(success); } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save the theme. Export it and try again."); }
   };
+
   const exportTheme = async () => {
     if (exportBusy.current) return;
     exportBusy.current = true; setExporting(true); setMessage(null);
@@ -66,6 +89,7 @@ export function ThemeEditor({ config, onChange, preview, onPreview }: { config: 
     } catch (error) { setMessage(`Could not export the theme: ${toAppError(error).message}`); }
     finally { exportBusy.current = false; setExporting(false); }
   };
+
   const importTheme = async (chosen: File) => {
     if (importBusy.current) return;
     importBusy.current = true; setImporting(true); setMessage(null);
@@ -74,11 +98,17 @@ export function ThemeEditor({ config, onChange, preview, onPreview }: { config: 
       const imported = parseThemeFile(await chosen.text(), chosen.name);
       const id = useThemes.getState().saveProfile(imported.name, imported.config);
       setSelectedProfile(id); setName(""); onChange(imported.config);
-      setMessage(`“${imported.name}” imported to your library. Review the preview, then Apply.`);
+      setMessage(`“${imported.name}” imported to your library and applied.`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not read this theme file."); }
     finally { importBusy.current = false; setImporting(false); }
   };
+
+  const modePresets = PALETTE_PRESETS[mode];
+  const curatedPresets = modePresets.slice(0, 4);
+  const morePresets = modePresets.slice(4);
+  const isPresetSelected = (preset: PalettePreset) => COLOR_ROLES.every(([role]) => config.palettes[mode][role] === preset.colors[role]);
   const style = Object.fromEntries(Object.entries(colors).map(([key, value]) => [`--${key}`, value])) as CSSProperties;
+
   return <>
     <SettingsSection title="Accent" icon="palette" hint="One color for buttons, links, selection and focus.">
       <div className="set-row">
@@ -87,53 +117,64 @@ export function ThemeEditor({ config, onChange, preview, onPreview }: { config: 
       </div>
     </SettingsSection>
     <div className="theme-toolbar">
-      <div><h3>Custom colors</h3><p className="set-hint">Saved on this device. Edit each palette independently.</p></div>
-      <div className="seg" role="radiogroup" aria-label="Palette to edit" onKeyDown={radioKeys}>{(["light", "dark"] as const).map((id) => <button key={id} role="radio" tabIndex={mode === id ? 0 : -1} aria-checked={mode === id} className={mode === id ? "on" : ""} onClick={() => selectMode(id)}><Icon name={id === "light" ? "sun" : "moon"} />{id === "light" ? "Light" : "Dark"}</button>)}</div>
+      <div><h4>Custom colors</h4><p className="set-hint">Saved on this device. Edit each palette independently.</p></div>
+      <div className="seg" role="radiogroup" aria-label="Palette to edit" onKeyDown={radioKeys}>{(["light", "dark"] as const).map((id) => <button type="button" key={id} role="radio" tabIndex={mode === id ? 0 : -1} aria-checked={mode === id} className={mode === id ? "on" : ""} onClick={() => selectMode(id)}><Icon name={id === "light" ? "sun" : "moon"} />{id === "light" ? "Light" : "Dark"}</button>)}</div>
     </div>
     <div className="theme-gallery">
-      {THEME_FAMILIES.map((family) => {
-        const items = (["dark", "light"] as const).flatMap((m) => PALETTE_PRESETS[m].filter((preset) => preset.family === family.id).map((preset) => ({ preset, m })));
-        if (!items.length) return null;
-        return <section key={family.id} aria-label={`${family.title} themes`}>
-          <h4>{family.title}<span>{family.hint}</span></h4>
-          <div className="theme-palette-presets" role="group" aria-label={`${family.title} themes`}>
-            {items.map(({ preset, m }) => {
-              const selected = m === mode && COLOR_ROLES.every(([role]) => config.palettes[m][role] === preset.colors[role]);
-              return <button type="button" key={`${m}:${preset.id}`} aria-pressed={selected} title={`${preset.name} (${m})`} onClick={() => { setMode(m); onChange({ ...config, palettes: { ...config.palettes, [m]: { ...preset.colors } } }, m); }}>
-                <span className="theme-thumb" aria-hidden="true" style={{ background: preset.colors.background, borderColor: preset.colors.border }}>
-                  <i style={{ background: preset.colors["editor-background"], borderColor: preset.colors["border-strong"] }}><b style={{ background: preset.colors.accent }} /><u style={{ background: preset.colors["text-muted"] }} /><u style={{ background: preset.colors["text-muted"] }} /></i>
-                </span>
-                <span className="theme-thumb-name">{preset.name}{selected && <Icon name="check" />}</span>
-              </button>;
-            })}
+      <div className="theme-palette-presets" role="group" aria-label={`Curated ${mode} themes`}>
+        {curatedPresets.map((preset) => (
+          <PresetCard
+            key={`${mode}:${preset.id}`}
+            preset={preset}
+            mode={mode}
+            selected={isPresetSelected(preset)}
+            onSelect={() => onChange({ ...config, palettes: { ...config.palettes, [mode]: { ...preset.colors } } }, choices.theme === "system" ? undefined : mode)}
+          />
+        ))}
+      </div>
+      {morePresets.length > 0 && (
+        <details className="theme-more">
+          <summary>More {mode} themes ({morePresets.length})</summary>
+          <div className="theme-palette-presets" role="group" aria-label={`More ${mode} themes`}>
+            {morePresets.map((preset) => (
+              <PresetCard
+                key={`${mode}:${preset.id}`}
+                preset={preset}
+                mode={mode}
+                selected={isPresetSelected(preset)}
+                onSelect={() => onChange({ ...config, palettes: { ...config.palettes, [mode]: { ...preset.colors } } }, choices.theme === "system" ? undefined : mode)}
+              />
+            ))}
           </div>
-        </section>;
-      })}
+        </details>
+      )}
     </div>
-    <p className="set-hint">Choosing a theme replaces that mode’s palette. Apply saves your choice and switches the app to {mode} mode.</p>
     <div className="theme-preview" style={style} role="group" aria-label={`${mode} theme preview`}>
       <aside><strong>Suivelle</strong><span>My workspace</span><span className="theme-preview-selected"><Icon name="page" />Daily notes</span><span><Icon name="page" />Ideas</span></aside>
       <div className="theme-preview-main"><div className="theme-preview-top">Daily notes <span>Preview</span></div><article><strong>A space for your thoughts</strong><p>Write a little. Make room for what matters.</p><div className="theme-preview-field">Search your notes…</div><span className="theme-preview-button">Add a note</span></article></div>
     </div>
     <div className="theme-preview-options">
-      <label><input type="checkbox" checked={preview} onChange={(e) => onPreview(e.target.checked)} /> Preview changes in the app</label>
-      <button className="btn ghost" onClick={() => onChange({ ...config, palettes: { ...config.palettes, [mode]: {} } })}>Reset {mode} palette</button>
+      <ConfirmButton
+        label={`Reset ${mode} palette`}
+        confirmLabel={`Reset ${mode}`}
+        className="btn ghost small"
+        onConfirm={() => onChange({ ...config, palettes: { ...config.palettes, [mode]: {} } })}
+      />
     </div>
-    <p className="set-hint">Apply saves both palettes and uses the mode of your last preset or custom color edit. Cancel keeps your current mode.</p>
-    <details className="theme-group theme-fine-tune" open={Object.keys(config.palettes[mode]).length > 0 || undefined}>
+    <details className="theme-group theme-fine-tune">
       <summary>Fine-tune individual colors</summary>
       {(["Backgrounds", "Text", "Accent", "Advanced"] as const).map((group) => {
         const rows = <div>{COLOR_ROLES.filter(([, , category]) => category === group).map(([role, label]) => <ColorRow key={`${mode}:${role}`} role={role} label={label} color={colors[role]} custom={config.palettes[mode][role] !== undefined} onChange={(hex) => setColor(role, hex)} />)}</div>;
-        return group === "Advanced" ? <details key={group} className="theme-group"><summary>Advanced colors and states</summary>{rows}</details> : <section key={group} className="theme-group"><h3>{group}</h3>{rows}</section>;
+        return group === "Advanced" ? <details key={group} className="theme-group"><summary>Advanced colors and states</summary>{rows}</details> : <section key={group} className="theme-group"><h5>{group}</h5>{rows}</section>;
       })}
     </details>
-    {warnings.length > 0 && <details className="theme-contrast"><summary><Icon name="warning" />{warnings.length} contrast {warnings.length === 1 ? "warning" : "warnings"} in the {mode} palette</summary><p className="set-hint">Colors stay exactly as chosen. Review these pairs before applying.</p><ul>{warnings.map(({ fg, bg, minimum, ratio }) => <li key={`${fg}:${bg}`}><span>{COLOR_ROLES.find(([key]) => key === fg)![1]} on {COLOR_ROLES.find(([key]) => key === bg)![1].toLowerCase()}: {ratio.toFixed(2)}:1 (aim for {minimum}:1)</span><button className="btn ghost" onClick={() => setColor(fg, readableText(colors[bg]))}>Use readable text</button></li>)}</ul></details>}
-    <section className="theme-library"><h3>Saved themes</h3>
+    {warnings.length > 0 && <details className="theme-contrast"><summary><Icon name="warning" />{warnings.length} contrast {warnings.length === 1 ? "warning" : "warnings"} in the {mode} palette</summary><p className="set-hint">Colors stay exactly as chosen. Consider adjusting low-contrast pairs for readability.</p><ul>{warnings.map(({ fg, bg, minimum, ratio }) => <li key={`${fg}:${bg}`}><span>{COLOR_ROLES.find(([key]) => key === fg)![1]} on {COLOR_ROLES.find(([key]) => key === bg)![1].toLowerCase()}: {ratio.toFixed(2)}:1 (aim for {minimum}:1)</span><button type="button" className="btn ghost" onClick={() => setColor(fg, readableText(colors[bg]))}>Use readable text</button></li>)}</ul></details>}
+    <section className="theme-library"><h4>Saved themes</h4>
       <label className="set-hint" htmlFor="saved-theme">Choose a saved theme</label>
-      <div className="theme-library-row"><select id="saved-theme" value={selectedProfile} disabled={importing} onChange={(e) => { const profile = profiles.find((p) => p.id === e.target.value); setSelectedProfile(e.target.value); setName(""); if (profile) onChange(profile.config); }}><option value="">{profiles.length ? "Select a theme…" : "No saved themes yet"}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select><button className="btn ghost" disabled={!selectedProfile || importing} onClick={() => attempt(() => { useThemes.getState().deleteProfile(selectedProfile); setSelectedProfile(""); }, "Theme removed from your library.")}>Remove</button></div>
+      <div className="theme-library-row"><select id="saved-theme" value={selectedProfile} disabled={importing} onChange={(e) => { const profile = profiles.find((p) => p.id === e.target.value); setSelectedProfile(e.target.value); setName(""); if (profile) onChange(profile.config); }}><option value="">{profiles.length ? "Select a theme…" : "No saved themes yet"}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select><button type="button" className="btn ghost" disabled={!selectedProfile || importing} onClick={() => attempt(() => { useThemes.getState().deleteProfile(selectedProfile); setSelectedProfile(""); }, "Theme removed from your library.")}>Remove</button></div>
       <label className="set-hint" htmlFor="theme-name">Save a new theme or duplicate the selected theme</label>
-      <div className="theme-library-row"><input id="theme-name" value={name} maxLength={80} placeholder="My theme" onChange={(e) => setName(e.target.value)} /><button className="btn" disabled={!name.trim() || importing} onClick={() => attempt(() => { const id = useThemes.getState().saveProfile(name, config); setSelectedProfile(id); setName(""); }, "Theme saved to your library. Apply to keep it active.")}>Save theme</button></div>
-      <div className="theme-library-actions"><button className="btn" disabled={importing} onClick={() => file.current?.click()}>{importing ? "Importing…" : "Import theme…"}</button><button className="btn" disabled={exporting || importing} onClick={() => void exportTheme()}>{exporting ? "Exporting…" : "Export theme…"}</button><button className="btn ghost" onClick={() => { setSelectedProfile(""); onChange(emptyTheme()); }}>Reset all custom colors</button></div>
+      <div className="theme-library-row"><input id="theme-name" value={name} maxLength={80} placeholder="My theme" onChange={(e) => setName(e.target.value)} /><button type="button" className="btn" disabled={!name.trim() || importing} onClick={() => attempt(() => { const id = useThemes.getState().saveProfile(name, config); setSelectedProfile(id); setName(""); }, "Theme saved to your library.")}>Save theme</button></div>
+      <div className="theme-library-actions"><button type="button" className="btn" disabled={importing} onClick={() => file.current?.click()}>{importing ? "Importing…" : "Import theme…"}</button><button type="button" className="btn" disabled={exporting || importing} onClick={() => void exportTheme()}>{exporting ? "Exporting…" : "Export theme…"}</button><ConfirmButton label="Reset all custom colors" confirmLabel="Reset all" className="btn ghost" onConfirm={() => { setSelectedProfile(""); onChange(emptyTheme()); }} /></div>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { const chosen = e.target.files?.[0]; e.target.value = ""; if (chosen) void importTheme(chosen); }} />
       {message && <p className="set-hint" role="status">{message}</p>}
     </section>

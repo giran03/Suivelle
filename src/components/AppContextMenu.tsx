@@ -31,6 +31,7 @@ export function AppContextMenu() {
         else if (window.getSelection()?.toString()) { const text = window.getSelection()!.toString(); items = [{ label: "Copy", shortcut: [key("c", "Primary")], onSelect: () => void copyText(text) }]; }
         else if (target.closest(".sidebar")) items = [
           { label: "New page", shortcut: "new-page", onSelect: () => void store.createPage(null) },
+          { label: "New canvas", shortcut: "new-canvas", onSelect: () => void store.createCanvas(null) },
           { label: "New database", shortcut: "new-database", onSelect: () => void store.createDatabase(null) },
           { label: "New dashboard", shortcut: "new-dashboard", onSelect: () => void store.createDashboard(null) },
         ];

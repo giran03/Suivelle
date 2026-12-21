@@ -146,6 +146,13 @@ fn page_json(conn: &Connection, p: &crate::domain::Page) -> AppResult<Value> {
             v["dashboard"] = serde_json::to_value(&d.layout).unwrap_or(Value::Null);
         }
     }
+    if p.kind == "canvas" {
+        if let Ok(c) = crate::databases::canvas::export_board_json(conn, &p.id) {
+            if let Some(data) = c.get("canvas") {
+                v["canvas"] = data.clone();
+            }
+        }
+    }
     Ok(v)
 }
 
@@ -276,13 +283,6 @@ pub fn export_workspace(
         }
         counts.automations = automations.len();
         put_json(&mut zip, "automations.json", &json!(automations))?;
-        let boards = crate::databases::canvas::list_boards(conn, &ws.id)?
-            .iter()
-            .map(|b| crate::databases::canvas::export_board_json(conn, &b.id))
-            .collect::<AppResult<Vec<Value>>>()?;
-        if !boards.is_empty() {
-            put_json(&mut zip, "canvases.json", &json!(boards))?;
-        }
         let mut stmt = conn.prepare(
             "SELECT hash, original_name, mime_type, size FROM attachment WHERE workspace_id = ?1",
         )?;
@@ -499,7 +499,7 @@ impl Archive {
                 return bad("The archive contains missing or duplicate page IDs.");
             }
             match s(&page, "kind") {
-                "page" => counts.pages += 1,
+                "page" | "canvas" => counts.pages += 1,
                 "database" => counts.databases += 1,
                 "record" => counts.records += 1,
                 "dashboard" => counts.dashboards += 1,
@@ -948,6 +948,7 @@ fn apply_in(
             });
             st.databases += 1;
         } else {
+            let kind = if s(p, "kind") == "canvas" { "canvas" } else { "page" };
             let made = insert_page(
                 tx,
                 None,
@@ -955,7 +956,7 @@ fn apply_in(
                 parent.as_deref(),
                 &title,
                 icon,
-                "page",
+                kind,
                 p.get("favorite").and_then(Value::as_bool).unwrap_or(false),
             )?;
             if p.get("calendarCollection")
@@ -1456,6 +1457,17 @@ fn apply_in(
                 .map_err(|e| AppError::Validation(format!("Invalid automation: {e}")))?;
             crate::automation::save_in(tx, input)?;
             st.automations += 1;
+        }
+    }
+    for p in pages.iter().filter(|p| s(p, "kind") == "canvas") {
+        let Some(board_id) = id_map.get(s(p, "id")).cloned() else {
+            continue;
+        };
+        if let Some(c) = p.get("canvas") {
+            let ops = crate::databases::canvas::import_ops(c, &|old| id_map.get(old).cloned());
+            if let Err(e) = crate::databases::canvas::apply_board_in(tx, &board_id, &ops) {
+                warn(&mut st, format!("A canvas was skipped: {e}"));
+            }
         }
     }
     if archive.names.contains("canvases.json") {

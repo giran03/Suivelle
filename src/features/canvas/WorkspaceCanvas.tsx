@@ -5,24 +5,23 @@ import { READ_ONLY } from "../../lib/access";
 import { newId } from "../../lib/ids";
 import { ipc } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
-import type { CanvasBoard, CanvasItem, CanvasOp, Page } from "../../types";
+import type { CanvasItem, CanvasOp, Page } from "../../types";
 import { type BoardApi, CanvasBoard as Board } from "../database/canvas/CanvasBoard";
 import { Tool } from "../database/canvas/CanvasControls";
 import { useCanvas } from "../database/canvas/useCanvas";
 import { gridSlots } from "../database/canvas/viewport";
 import { usePeek } from "../peek/store";
+import { ShareWithAgentPopover } from "../agents/ShareWithAgentPopover";
 import "./canvas-boards.css";
-import { registerBoardDrop, useBoards } from "./store";
+import { registerBoardDrop } from "./store";
 
 const CARD_W = 560;
 const CARD_H = 620;
 const CanvasPage = lazy(() => import("./CanvasPage").then(m => ({ default: m.CanvasPage })));
 
-/** The open canvas board, filling the main area under its name. */
-export function WorkspaceCanvas() {
-  const board = useBoards((s) => s.boards.find((b) => b.id === s.activeId));
-  if (!board) return <p className="empty">Choose a canvas from the sidebar, or make a new one.</p>;
-  return <BoardPage key={board.id} board={board} />;
+/** The open canvas page, filling the main area under its floating title. */
+export function WorkspaceCanvas({ page }: { page: Page }) {
+  return <BoardPage key={page.id} page={page} />;
 }
 
 /** What each page card shows, read live from the page itself and refreshed when the window comes back into focus. */
@@ -55,12 +54,13 @@ function useCanvasPages(ids: string[]) {
   return { byId, settled };
 }
 
-function BoardPage({ board }: { board: CanvasBoard }) {
-  const canvas = useCanvas(board.id, "board");
+function BoardPage({ page }: { page: Page }) {
+  const canvas = useCanvas(page.id, "board");
   const api = useRef<BoardApi | null>(null);
   const [picker, setPicker] = useState<{ at: { x: number; y: number } | null } | null>(null);
 
   const pageIds = useMemo(() => (canvas.data?.items ?? []).flatMap((i) => (i.kind === "page" && i.pageId ? [i.pageId] : [])), [canvas.data]);
+  const taken = useMemo(() => new Set([page.id, ...pageIds]), [page.id, pageIds]);
   const { byId, settled } = useCanvasPages(pageIds);
   const cards = useMemo(() => {
     const live = new Map<string, unknown>();
@@ -70,7 +70,7 @@ function BoardPage({ board }: { board: CanvasBoard }) {
 
   const addPages = useCallback(
     (ids: string[], at?: { x: number; y: number } | null) => {
-      if (READ_ONLY || !canvas.data) return;
+      if (READ_ONLY || page.locked || !canvas.data) return;
       const have = new Set(canvas.data.items.map((i) => i.pageId));
       const fresh = [...new Set(ids)].filter((id) => !have.has(id));
       if (!fresh.length) return;
@@ -84,7 +84,7 @@ function BoardPage({ board }: { board: CanvasBoard }) {
       canvas.commit(ops);
       api.current?.select(ops.map((o) => (o.op === "upsert_item" ? o.item.id : "")));
     },
-    [canvas],
+    [canvas, page.locked],
   );
 
   // Pages dragged out of the sidebar and dropped on the board land where they were released.
@@ -116,9 +116,13 @@ function BoardPage({ board }: { board: CanvasBoard }) {
 
   return (
     <div className="board-page">
-      <BoardTitle board={board} />
+      <div className="board-header">
+        <BoardTitle page={page} />
+        <ShareWithAgentPopover targetKind="board" targetId={page.id} />
+      </div>
       <Board
-        scopeId={board.id}
+        scopeId={page.id}
+        scopeKind="board"
         canvas={canvas}
         ready={settled}
         cards={cards}
@@ -128,18 +132,39 @@ function BoardPage({ board }: { board: CanvasBoard }) {
         cardMenu={cardMenu}
         removableCards
         notice={settled && missing > 0 ? `${missing === 1 ? "A page on this canvas is" : `${missing} pages on this canvas are`} in the trash, so ${missing === 1 ? "its card is" : "their cards are"} hidden until restored.` : null}
-        emptyHint="Drag pages here from the sidebar, press Add page, or double-click for a note."
+        emptyHint="Drag pages here from the sidebar, press Add page, or use the Note tool (N)."
         boardMenu={boardMenu}
         apiRef={api}
+        readOnly={READ_ONLY || page.locked}
         tools={
-          !READ_ONLY && (
+          !READ_ONLY && !page.locked && (
             <>
-              <Tool icon="page" label="Add page" on={!!picker} onClick={() => setPicker((p) => (p ? null : { at: null }))} />
+              <Tool
+                icon="page"
+                label="Add page"
+                on={!!picker}
+                drag={{
+                  kind: "page",
+                  icon: "page",
+                  label: "Page",
+                  size: { w: CARD_W, h: CARD_H },
+                  onDrop: (at) => setPicker({ at }),
+                }}
+                onClick={() => setPicker((p) => (p ? null : { at: null }))}
+              />
               {picker && (
                 <PagePicker
-                  taken={new Set(pageIds)}
+                  taken={taken}
                   onPick={(id) => {
                     addPages([id], picker.at);
+                    setPicker(null);
+                  }}
+                  onCreateNew={async (title) => {
+                    const ws = useWorkspace.getState().workspace;
+                    if (!ws) return;
+                    const created = await ipc.pageCreate(ws.id, page.id, title);
+                    await useWorkspace.getState().reloadTree();
+                    addPages([created.id], picker.at);
                     setPicker(null);
                   }}
                   onClose={() => setPicker(null)}
@@ -153,9 +178,9 @@ function BoardPage({ board }: { board: CanvasBoard }) {
   );
 }
 
-/** The board's name, saved a moment after typing stops. */
-function BoardTitle({ board }: { board: CanvasBoard }) {
-  const [name, setName] = useState(board.name);
+/** The canvas page's name, saved a moment after typing stops. */
+function BoardTitle({ page }: { page: Page }) {
+  const [name, setName] = useState(page.title);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(name);
   latest.current = name;
@@ -163,20 +188,22 @@ function BoardTitle({ board }: { board: CanvasBoard }) {
     (value: string) => {
       window.clearTimeout(timer.current);
       const next = value.trim();
-      if (next && next !== useBoards.getState().boards.find((b) => b.id === board.id)?.name) void useBoards.getState().rename(board.id, next);
+      const ws = useWorkspace.getState();
+      const current = ws.selectedPage?.id === page.id ? ws.selectedPage.title : page.title;
+      if (next !== current) void ws.renamePage(page.id, next, { strict: true }).catch(() => undefined);
     },
-    [board.id],
+    [page.id, page.title],
   );
-  useEffect(() => setName(board.name), [board.name]);
+  useEffect(() => setName(page.title), [page.title]);
   useEffect(() => () => commit(latest.current), [commit]);
   return (
     <div className="page-title board-title">
       <input
-        readOnly={READ_ONLY}
+        readOnly={READ_ONLY || page.locked}
         value={name}
         placeholder="Untitled canvas"
         aria-label="Canvas name"
-        maxLength={120}
+        maxLength={500}
         onChange={(e) => {
           setName(e.target.value);
           window.clearTimeout(timer.current);
@@ -202,12 +229,20 @@ interface Choice {
   parent: string | null;
 }
 
-/** A search box over the workspace's pages that sits above the tool pill; Enter or a click puts the page on the canvas. */
-function PagePicker({ taken, onPick, onClose }: { taken: ReadonlySet<string>; onPick: (id: string) => void; onClose: () => void }) {
+/** A search box over the workspace's pages that sits above the tool pill; defaults to creating a new page on Enter or click. */
+function PagePicker({ taken, onPick, onCreateNew, onClose }: { taken: ReadonlySet<string>; onPick: (id: string) => void; onCreateNew: (title: string) => Promise<void>; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [choices, setChoices] = useState<Choice[]>([]);
   const [at, setAt] = useState(0);
+  const [creating, setCreating] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const total = choices.length + 1;
+
+  const createNew = () => {
+    if (creating) return;
+    setCreating(true);
+    void onCreateNew(query.trim()).catch(() => setCreating(false));
+  };
 
   useEffect(() => {
     const ws = useWorkspace.getState().workspace;
@@ -258,24 +293,34 @@ function PagePicker({ taken, onPick, onClose }: { taken: ReadonlySet<string>; on
             onClose();
           } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
-            if (choices.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length);
-          } else if (e.key === "Enter" && choices[at]) {
+            setAt((i) => (i + (e.key === "ArrowDown" ? 1 : -1) + total) % total);
+          } else if (e.key === "Enter") {
             e.preventDefault();
-            onPick(choices[at].id);
+            if (at === 0) createNew();
+            else if (choices[at - 1]) onPick(choices[at - 1].id);
           }
         }}
       />
       <ul id="cv-picker-list" role="listbox" aria-label="Pages">
-        {choices.map((c, n) => (
-          <li key={c.id} role="option" aria-selected={n === at}>
-            <button type="button" className={n === at ? "on" : undefined} onMouseEnter={() => setAt(n)} onClick={() => onPick(c.id)}>
-              <Icon name="page" size={14} />
-              <span className="cv-pick-title">{c.title || "Untitled"}</span>
-              {c.parent && <span className="cv-pick-parent">{c.parent}</span>}
-            </button>
-          </li>
-        ))}
-        {choices.length === 0 && <li className="cv-pick-empty">{query ? "No pages match." : "Every recent page is already here."}</li>}
+        <li role="option" aria-selected={at === 0}>
+          <button type="button" className={at === 0 ? "on" : undefined} disabled={creating} onMouseEnter={() => setAt(0)} onClick={createNew}>
+            <Icon name="plus" size={14} />
+            <span className="cv-pick-title">{query.trim() ? `New page “${query.trim()}”` : "New page"}</span>
+          </button>
+        </li>
+        {choices.map((c, n) => {
+          const idx = n + 1;
+          return (
+            <li key={c.id} role="option" aria-selected={idx === at}>
+              <button type="button" className={idx === at ? "on" : undefined} onMouseEnter={() => setAt(idx)} onClick={() => onPick(c.id)}>
+                <Icon name="page" size={14} />
+                <span className="cv-pick-title">{c.title || "Untitled"}</span>
+                {c.parent && <span className="cv-pick-parent">{c.parent}</span>}
+              </button>
+            </li>
+          );
+        })}
+        {choices.length === 0 && <li className="cv-pick-empty">{query ? "No matching pages." : "No other recent pages."}</li>}
       </ul>
     </div>
   );

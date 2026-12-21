@@ -162,20 +162,46 @@ export function alignBoxes<T extends Box & { id: string }>(boxes: T[], how: Alig
   return out;
 }
 
-/** Evenly spaces three or more boxes along an axis, keeping the outermost two where they are. */
+const MIN_DISTRIBUTE_GAP = 24;
+
+/** Evenly spaces three or more boxes along an axis by equal gaps, keeping at least a 24px gap when items are tight or overlapping. */
 export function distributeBoxes<T extends Box & { id: string }>(boxes: T[], axis: "x" | "y"): Map<string, { x: number; y: number }> {
   const out = new Map<string, { x: number; y: number }>();
   if (boxes.length < 3) return out;
   const size = axis === "x" ? "w" : "h";
-  const sorted = [...boxes].sort((p, q) => p[axis] - q[axis]);
-  const first = sorted[0];
-  const last = sorted[sorted.length - 1];
-  const total = last[axis] + last[size] - first[axis];
-  const gap = (total - sorted.reduce((s, i) => s + i[size], 0)) / (sorted.length - 1);
-  let cursor = first[axis];
+  const sorted = [...boxes].sort((p, q) => (p[axis] + p[size] / 2) - (q[axis] + q[size] / 2) || p[axis] - q[axis] || p.id.localeCompare(q.id));
+  const minStart = Math.min(...boxes.map((i) => i[axis]));
+  const maxEnd = Math.max(...boxes.map((i) => i[axis] + i[size]));
+  const totalSpan = maxEnd - minStart;
+  const totalSize = sorted.reduce((s, i) => s + i[size], 0);
+  const rawGap = (totalSpan - totalSize) / (sorted.length - 1);
+  const gap = Math.max(MIN_DISTRIBUTE_GAP, rawGap);
+  const finalSpan = totalSize + gap * (sorted.length - 1);
+  let cursor = rawGap >= MIN_DISTRIBUTE_GAP ? minStart : (minStart + maxEnd - finalSpan) / 2;
   for (const i of sorted) {
     out.set(i.id, axis === "x" ? { x: cursor, y: i.y } : { x: i.x, y: cursor });
     cursor += i[size] + gap;
   }
   return out;
+}
+
+export type EdgeRouting = "straight" | "curved" | "elbow";
+
+/** SVG path `d` for a connector between two anchor points. */
+export function edgePath(a: { x: number; y: number }, b: { x: number; y: number }, routing: EdgeRouting = "straight"): string {
+  if (routing === "curved") {
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    if (dx >= dy) {
+      const c = Math.max(40, dx * 0.45) * Math.sign(b.x - a.x || 1);
+      return `M${a.x} ${a.y} C${a.x + c} ${a.y}, ${b.x - c} ${b.y}, ${b.x} ${b.y}`;
+    }
+    const c = Math.max(40, dy * 0.45) * Math.sign(b.y - a.y || 1);
+    return `M${a.x} ${a.y} C${a.x} ${a.y + c}, ${b.x} ${b.y - c}, ${b.x} ${b.y}`;
+  }
+  if (routing === "elbow") {
+    const mx = (a.x + b.x) / 2;
+    return `M${a.x} ${a.y} L${mx} ${a.y} L${mx} ${b.y} L${b.x} ${b.y}`;
+  }
+  return `M${a.x} ${a.y} L${b.x} ${b.y}`;
 }

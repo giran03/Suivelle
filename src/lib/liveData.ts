@@ -34,9 +34,9 @@ export const MUTATES_DATABASE = new RegExp(
   "^(?:" + [
     "record_create", "record_duplicate", "record_set_value", "record_set_cells", "record_bulk_set",
     "property_create", "property_update", "property_delete", "property_duplicate",
-    "database_create", "view_update", "view_create", "view_duplicate", "view_delete",
+    "database_create", "view_update", "view_create", "view_duplicate", "view_delete", "board_set_order",
     "form_submit", "button_press", "automation_run_now", "import_apply", "workspace_import",
-    "changeset_revert", "proposal_approve", "page_delete", "page_restore", "page_delete_permanent",
+    "changeset_revert", "proposal_approve", "card_thread_add", "card_thread_resolve", "card_review_decide", "card_thread_promote_memory", "page_delete", "page_restore", "page_delete_permanent",
     "page_apply_template", "trash_empty", "history_restore", "backup_restore",
   ].join("|") + ")$",
 );

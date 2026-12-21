@@ -3177,7 +3177,8 @@ fn previews_show_the_first_image_else_the_first_text() {
     assert!(got[0].image_hash.is_none());
     assert_eq!(got[1].image_hash.as_deref(), Some("abc123"));
     assert_eq!(got[1].image_name.as_deref(), Some("cat.png"));
-    assert!(got[1].text.is_none());
+    assert_eq!(got[1].text.as_deref(), Some("caption"));
+    assert_eq!(got[1].attachment_count, 1);
     assert!(got[2].image_hash.is_none() && got[2].text.is_none());
     assert!(previews::previews(&conn, &["nope".to_string()]).is_err());
     assert!(previews::previews(&conn, &vec![plain.id.clone(); 101]).is_err());
@@ -4436,6 +4437,7 @@ fn canvas_item(kind: &str, record: Option<&str>, x: f64) -> canvas::CanvasItem {
         h: 100.0,
         z: 0,
         color: None,
+        ..Default::default()
     }
 }
 
@@ -4455,6 +4457,7 @@ fn canvas_items_and_arrows_round_trip_and_follow_their_records() {
         from_item: card.id.clone(),
         to_item: note.id.clone(),
         label: "depends on".into(),
+        ..Default::default()
     };
     canvas::apply(
         &mut conn,
@@ -4552,6 +4555,7 @@ fn canvas_rejects_bad_input_atomically() {
         from_item: good.id.clone(),
         to_item: new_id(),
         label: String::new(),
+        ..Default::default()
     };
     assert!(canvas::apply(
         &mut conn,
@@ -4611,6 +4615,7 @@ fn boards_hold_page_cards_notes_and_arrows() {
         from_item: ca.id.clone(),
         to_item: cb.id.clone(),
         label: "leads to".into(),
+        ..Default::default()
     };
     canvas::apply_board(
         &mut conn,
@@ -5263,4 +5268,297 @@ fn every_starter_builds_with_and_without_sample_data() {
             );
         }
     }
+}
+
+#[test]
+fn board_order_persists_and_yields_to_explicit_sorts() {
+    let (mut conn, ws) = setup();
+    let db = new_db(&mut conn, &ws);
+    let view = super::service::create_view(
+        &mut conn,
+        super::ViewCreate {
+            database_id: db.database.id.clone(),
+            name: Some("Board".into()),
+            view_type: "board".into(),
+            config: None,
+        },
+    )
+    .unwrap();
+    let r1 = rec(&mut conn, &db, "First", json!({}));
+    let r2 = rec(&mut conn, &db, "Second", json!({}));
+    let r3 = rec(&mut conn, &db, "Third", json!({}));
+
+    super::service::set_board_order(
+        &mut conn,
+        &view.id,
+        &[
+            super::BoardOrderEntry {
+                record_id: r3.id.clone(),
+                position: 100.0,
+            },
+            super::BoardOrderEntry {
+                record_id: r1.id.clone(),
+                position: 200.0,
+            },
+            super::BoardOrderEntry {
+                record_id: r2.id.clone(),
+                position: 300.0,
+            },
+        ],
+    )
+    .unwrap();
+
+    let page = super::service::query_records(
+        &conn,
+        &super::RecordQuery {
+            database_id: db.database.id.clone(),
+            view_id: Some(view.id.clone()),
+            group_key: None,
+            subgroup_key: None,
+            cursor: None,
+            limit: None,
+            skip_total: false,
+            extra_filter: None,
+            range: None,
+        },
+    )
+    .unwrap();
+    let titles: Vec<&str> = page.rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, vec!["Third", "First", "Second"]);
+
+    // Invalid positions are rejected.
+    assert!(super::service::set_board_order(
+        &mut conn,
+        &view.id,
+        &[super::BoardOrderEntry {
+            record_id: r1.id.clone(),
+            position: f64::NAN,
+        }],
+    )
+    .is_err());
+
+    // An explicit sort overrides manual board order.
+    let title_prop = db
+        .properties
+        .iter()
+        .find(|p| p.property_type == "title")
+        .unwrap();
+    let mut sorted_cfg = view.config.clone();
+    sorted_cfg.sorts = vec![super::ViewSort {
+        property_id: title_prop.id.clone(),
+        direction: "asc".into(),
+    }];
+    super::service::update_view(
+        &mut conn,
+        super::ViewUpdate {
+            view_id: view.id.clone(),
+            name: None,
+            config: sorted_cfg,
+        },
+    )
+    .unwrap();
+    let sorted_page = super::service::query_records(
+        &conn,
+        &super::RecordQuery {
+            database_id: db.database.id.clone(),
+            view_id: Some(view.id.clone()),
+            group_key: None,
+            subgroup_key: None,
+            cursor: None,
+            limit: None,
+            skip_total: false,
+            extra_filter: None,
+            range: None,
+        },
+    )
+    .unwrap();
+    let sorted_titles: Vec<&str> = sorted_page.rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(sorted_titles, vec!["First", "Second", "Third"]);
+}
+
+#[test]
+fn batched_record_previews_return_excerpt_and_attachment_count() {
+    let (mut conn, ws) = setup();
+    let db = new_db(&mut conn, &ws);
+    let r1 = rec(&mut conn, &db, "With media", json!({}));
+    let r2 = rec(&mut conn, &db, "Empty", json!({}));
+
+    let insert_block = |page: &str, kind: &str, pos: f64, data: Value| {
+        conn.execute(
+            "INSERT INTO block (id, page_id, parent_block_id, type, position, data_json, schema_version, created_at, updated_at) VALUES (?1, ?2, NULL, ?3, ?4, ?5, 2, 'x', 'x')",
+            params![new_id(), page, kind, pos, data.to_string()],
+        )
+        .unwrap();
+    };
+    insert_block(
+        &r1.page_id,
+        "image",
+        100.0,
+        json!({ "attachment": { "hash": "abc123", "name": "shot.png" } }),
+    );
+    insert_block(
+        &r1.page_id,
+        "paragraph",
+        200.0,
+        json!({ "content": [{ "type": "text", "text": "Hello world" }] }),
+    );
+
+    let got = super::previews::previews(&conn, &[r1.id.clone(), r2.id.clone()]).unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].image_hash.as_deref(), Some("abc123"));
+    assert_eq!(got[0].image_name.as_deref(), Some("shot.png"));
+    assert_eq!(got[0].text.as_deref(), Some("Hello world"));
+    assert_eq!(got[0].attachment_count, 1);
+    assert_eq!(got[1].attachment_count, 0);
+}
+
+#[test]
+fn canvas_apply_scope_rejects_bad_or_cyclic_parent_id() {
+    let (mut conn, ws) = setup();
+    let board = canvas::create_board(&conn, &ws.id, "Parent Check").unwrap();
+    let other = canvas::create_board(&conn, &ws.id, "Other Board").unwrap();
+
+    let mut frame_other = canvas_item("frame", None, 0.0);
+    frame_other.id = new_id();
+    canvas::apply_board(
+        &mut conn,
+        &other.id,
+        &[canvas::CanvasOp::UpsertItem {
+            item: frame_other.clone(),
+        }],
+    )
+    .unwrap();
+
+    let mut item_a = canvas_item("note", None, 0.0);
+    item_a.id = new_id();
+    let mut item_b = canvas_item("note", None, 100.0);
+    item_b.id = new_id();
+
+    // Self-parent is rejected.
+    item_a.parent_id = Some(item_a.id.clone());
+    assert!(canvas::apply_board(
+        &mut conn,
+        &board.id,
+        &[canvas::CanvasOp::UpsertItem {
+            item: item_a.clone(),
+        }],
+    )
+    .is_err());
+
+    // Parent on another board is rejected.
+    item_a.parent_id = Some(frame_other.id.clone());
+    assert!(canvas::apply_board(
+        &mut conn,
+        &board.id,
+        &[canvas::CanvasOp::UpsertItem {
+            item: item_a.clone(),
+        }],
+    )
+    .is_err());
+
+    // Valid chain: item_b -> item_a, then cycle item_a -> item_b is rejected.
+    item_a.parent_id = None;
+    item_b.parent_id = Some(item_a.id.clone());
+    canvas::apply_board(
+        &mut conn,
+        &board.id,
+        &[
+            canvas::CanvasOp::UpsertItem {
+                item: item_a.clone(),
+            },
+            canvas::CanvasOp::UpsertItem {
+                item: item_b.clone(),
+            },
+        ],
+    )
+    .unwrap();
+
+    item_a.parent_id = Some(item_b.id.clone());
+    assert!(canvas::apply_board(
+        &mut conn,
+        &board.id,
+        &[canvas::CanvasOp::UpsertItem { item: item_a }],
+    )
+    .is_err());
+}
+
+#[test]
+fn delete_board_and_delete_view_clean_fts_and_canvas_orphans() {
+    let (mut conn, ws) = setup();
+    let board = canvas::create_board(&conn, &ws.id, "UniqueSearchBoardTitle").unwrap();
+    conn.execute(
+        "INSERT INTO canvas_thread_item (id, scope_kind, scope_id, kind, author_kind, body, created_at, updated_at)
+         VALUES (?1, 'board', ?2, 'comment', 'user', 'hi', 't', 't')",
+        params![new_id(), board.id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO canvas_review_state (scope_kind, scope_id, item_id, status, updated_at)
+         VALUES ('board', ?1, '', 'requested', 't')",
+        [&board.id],
+    )
+    .unwrap();
+    canvas::delete_board(&conn, &board.id).unwrap();
+    let fts_hits: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM search_fts WHERE search_fts MATCH 'UniqueSearchBoardTitle'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let thread_left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&board.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let state_left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+            [&board.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((fts_hits, thread_left, state_left), (0, 0, 0));
+
+    let db = new_db(&mut conn, &ws);
+    let view = create_view(
+        &mut conn,
+        ViewCreate {
+            database_id: db.database.id.clone(),
+            name: Some("CanvasView".into()),
+            view_type: "canvas".into(),
+            config: None,
+        },
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO canvas_thread_item (id, scope_kind, scope_id, kind, author_kind, body, created_at, updated_at)
+         VALUES (?1, 'view', ?2, 'comment', 'user', 'hi', 't', 't')",
+        params![new_id(), view.id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO canvas_review_state (scope_kind, scope_id, item_id, status, updated_at)
+         VALUES ('view', ?1, '', 'requested', 't')",
+        [&view.id],
+    )
+    .unwrap();
+    delete_view(&mut conn, &view.id).unwrap();
+    let v_thread_left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_thread_item WHERE scope_kind = 'view' AND scope_id = ?1",
+            [&view.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let v_state_left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM canvas_review_state WHERE scope_kind = 'view' AND scope_id = ?1",
+            [&view.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!((v_thread_left, v_state_left), (0, 0));
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { EmojiPicker } from "../../components/LazyEmojiPicker";
 import { Icon } from "../../components/Icon";
 import { anchorOf, Popover, type Anchor } from "../../components/Popover";
+import { READ_ONLY } from "../../lib/access";
 import { attachmentUrl, thumbUrl } from "../../lib/attachments";
 import { ipc, toAppError } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
@@ -14,6 +15,7 @@ import { GRADIENTS, LINE_ICONS, gradientCss, parseCover, parseIcon, setAppearanc
 export function PageCover({ page }: { page: Page }) {
   const cover = parseCover(page.cover);
   const show = useAppearanceUi((s) => s.show);
+  const isReadOnly = READ_ONLY || page.locked;
   if (!cover) return null;
   return (
     <div className="page-cover" data-context-page={page.id}>
@@ -30,15 +32,17 @@ export function PageCover({ page }: { page: Page }) {
           }}
         />
       )}
-      <div className="cover-actions">
-        <button className="cover-btn" onClick={() => show("cover")}>
-          <Icon name="image" size={14} />
-          Change cover
-        </button>
-        <button className="cover-btn" aria-label="Remove cover" title="Remove cover" onClick={() => void setAppearance(page, { cover: null })}>
-          <Icon name="close" size={14} />
-        </button>
-      </div>
+      {!isReadOnly && (
+        <div className="cover-actions">
+          <button className="cover-btn" onClick={() => show("cover")}>
+            <Icon name="image" size={14} />
+            Change cover
+          </button>
+          <button className="cover-btn" aria-label="Remove cover" title="Remove cover" onClick={() => void setAppearance(page, { cover: null })}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -52,6 +56,7 @@ export function PageIconRow({ page }: { page: Page }) {
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const hasIcon = !!parseIcon(page.icon);
   const hasCover = !!parseCover(page.cover);
+  const isReadOnly = READ_ONLY || page.locked;
 
   // Re-anchor every time a picker opens, so a scrolled page does not leave it floating elsewhere.
   useEffect(() => {
@@ -62,25 +67,33 @@ export function PageIconRow({ page }: { page: Page }) {
   return (
     <div className={`page-icon-row${hasCover && hasIcon ? " over-cover" : ""}`} ref={row}>
       {hasIcon ? (
-        <button className="page-icon" aria-label="Change page icon" title="Change icon" onClick={() => request("icon")}>
-          <PageGlyph page={page} size={52} />
-        </button>
+        isReadOnly ? (
+          <div className="page-icon page-icon-static">
+            <PageGlyph page={page} size={52} />
+          </div>
+        ) : (
+          <button className="page-icon" aria-label="Change page icon" title="Change icon" onClick={() => request("icon")}>
+            <PageGlyph page={page} size={52} />
+          </button>
+        )
       ) : null}
-      <div className="page-affordances">
-        {!hasIcon && (
-          <button className="afford" onClick={() => request("icon")}>
-            <Icon name="smile" size={14} />
-            Add icon
-          </button>
-        )}
-        {!hasCover && (
-          <button className="afford" onClick={() => request("cover")}>
-            <Icon name="image" size={14} />
-            Add cover
-          </button>
-        )}
-      </div>
-      {open && anchor && (
+      {!isReadOnly && (
+        <div className="page-affordances">
+          {!hasIcon && (
+            <button className="afford" onClick={() => request("icon")}>
+              <Icon name="smile" size={14} />
+              Add icon
+            </button>
+          )}
+          {!hasCover && (
+            <button className="afford" onClick={() => request("cover")}>
+              <Icon name="image" size={14} />
+              Add cover
+            </button>
+          )}
+        </div>
+      )}
+      {!isReadOnly && open && anchor && (
         <Popover anchor={anchor} onClose={hide} label={open === "icon" ? "Choose an icon" : "Choose a cover"} className="picker">
           {open === "icon" ? <IconPicker page={page} onDone={hide} /> : <CoverPicker page={page} onDone={hide} />}
         </Popover>

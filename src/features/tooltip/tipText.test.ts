@@ -30,4 +30,16 @@ describe("placeTip", () => {
     expect(placeTip({ left: 0, top: 300, width: 20, height: 28 }, tip, view).x).toBe(6);
     expect(placeTip({ left: 790, top: 300, width: 20, height: 28 }, tip, view).x).toBe(694);
   });
+  it("places below when preferred and room exists, falling back above with fallbackGap near the bottom", () => {
+    expect(placeTip({ left: 300, top: 500, width: 40, height: 28 }, tip, view, { prefer: "below", fallbackGap: 52 })).toEqual({
+      x: 270,
+      y: 536,
+      side: "below",
+    });
+    expect(placeTip({ left: 300, top: 565, width: 40, height: 28 }, tip, view, { prefer: "below", fallbackGap: 52 })).toEqual({
+      x: 270,
+      y: 477,
+      side: "above",
+    });
+  });
 });

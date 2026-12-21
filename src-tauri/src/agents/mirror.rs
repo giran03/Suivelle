@@ -857,12 +857,18 @@ fn run_once(app: &tauri::AppHandle, db: &Db, pass: u64) {
                 .unwrap_or(0);
         }
         let _ = save(&conn, &ws, &cfg);
+        let db_ids = match &inbound {
+            Ok(i) if i.applied + i.proposed > 0 => {
+                crate::databases::service::database_ids_for_pages(&conn, &i.page_ids)
+            }
+            _ => Vec::new(),
+        };
         drop(conn);
         if let Ok(i) = inbound {
             if i.applied + i.proposed > 0 {
                 let _ = app.emit(
                     "agent-activity",
-                    serde_json::json!({ "agentName": "Mirror folder", "tool": "mirror", "pageIds": i.page_ids, "proposalStatus": if i.proposed > 0 { Some("pending") } else { None } }),
+                    serde_json::json!({ "agentName": "Mirror folder", "tool": "mirror", "pageIds": i.page_ids, "databaseIds": db_ids, "proposalStatus": if i.proposed > 0 { Some("pending") } else { None } }),
                 );
             }
         }

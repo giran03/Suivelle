@@ -262,7 +262,6 @@ export function ImageBlock({
             role="button"
             tabIndex={0}
             aria-label={`View ${name}`}
-            title="Double-click to view image"
             loading="lazy"
             style={
               p.crop
@@ -302,8 +301,6 @@ export function ImageBlock({
         {!broken && (
           <div
             className="image-toolbar"
-            // Suppress the media wrapper's filename tooltip between controls.
-            title=""
             role="toolbar"
             aria-label="Image controls"
             onMouseDown={(e) => e.stopPropagation()}

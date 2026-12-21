@@ -385,6 +385,11 @@ pub fn write_blocks(
     new: Vec<Blk>,
     mode: WriteMode,
 ) -> AppResult<usize> {
+    if page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before editing.".into(),
+        ));
+    }
     let rows = repo::block::list(tx, &page.id)?;
     let by_id: HashMap<&str, &Block> = rows.iter().map(|r| (r.id.as_str(), r)).collect();
     let mut top: Vec<&Block> = rows
@@ -550,6 +555,11 @@ pub fn resolve_pending(tx: &Connection, page: &Page) -> AppResult<usize> {
 
 /// Replaces a page's aliases.
 pub fn set_aliases(tx: &Connection, page: &Page, aliases: &[String]) -> AppResult<()> {
+    if page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before editing.".into(),
+        ));
+    }
     if aliases.len() > 20 {
         return Err(AppError::Validation(
             "a page can have up to 20 aliases".into(),

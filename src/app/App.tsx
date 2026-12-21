@@ -1,7 +1,10 @@
 import { installInputRouter } from "../features/shortcuts/runtime";
+import { resolve } from "../features/shortcuts/bindings";
+import { useShortcuts } from "../features/shortcuts/store";
+import { useActiveEditor } from "../stores/activeEditor";
 import { COMMANDS } from "../features/palette/commands";
 import { useFilesDialog } from "../features/files/store";
-import { UpdatesRoot } from "../features/updates/Updates";
+const UpdatesRoot = lazy(() => import("../features/updates/Updates").then((m) => ({ default: m.UpdatesRoot })));
 import { isPreparing, useUpdates } from "../features/updates/store";
 import { READ_ONLY, READ_ONLY_COMMANDS } from "../lib/access";
 import { safeModeReason } from "../lib/safeMode";
@@ -18,6 +21,7 @@ import { installDragScroll } from "../lib/dragScroll";
 import { SplitFrame } from "../features/split/SplitFrame";
 import { installReminderToasts } from "../features/explore/events";
 import { installAgentEvents } from "../features/agents/events";
+import { useAgentSessions } from "../features/agents/sessionStore";
 import { useAgents } from "../features/agents/store";
 import { installTrayRecent } from "../features/session/trayRecent";
 import { installDeepLinks } from "../features/session/deepLinks";
@@ -25,7 +29,7 @@ import { registerFlusher } from "../features/editor/flushRegistry";
 import { AppContextMenu } from "../components/AppContextMenu";
 import { Titlebar } from "../components/Titlebar";
 import { Toast } from "../components/Toast";
-import { Palette } from "../features/palette/Palette";
+const Palette = lazy(() => import("../features/palette/Palette").then((m) => ({ default: m.Palette })));
 import { useBackupsDialog } from "../features/backup/store";
 import { useHistoryPanel } from "../features/history/store";
 import { usePalette } from "../features/palette/store";
@@ -33,6 +37,9 @@ import { Sidebar } from "../features/pages/Sidebar";
 import { Topbar } from "../features/pages/Topbar";
 const TrashView = lazy(() => import("../features/pages/TrashView").then((m) => ({ default: m.TrashView })));
 const WorkspaceCanvas = lazy(() => import("../features/canvas/WorkspaceCanvas").then((m) => ({ default: m.WorkspaceCanvas })));
+const PageCollabRail = lazy(() => import("../features/agents/PageCollabRail").then((m) => ({ default: m.PageCollabRail })));
+const SendToCanvasModal = lazy(() => import("../features/canvas/SendToCanvasModal").then((m) => ({ default: m.SendToCanvasModal })));
+import { useSendToCanvas } from "../features/canvas/sendToCanvasStore";
 import { BrandMark } from "../components/BrandMark";
 import { Icon } from "../components/Icon";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -43,8 +50,13 @@ import { PageCover, PageIconRow } from "../features/pages/PageHeader";
 import { SidebarResizer } from "../features/pages/SidebarResizer";
 import { installSessionPersistence } from "../features/session/persist";
 import { installFileDropGuard } from "../features/session/fileDropGuard";
-import { ShortcutSheet } from "../features/shortcuts/ShortcutSheet";
+import { installModalScrollGuard } from "../lib/dialog";
+const ShortcutSheet = lazy(() => import("../features/shortcuts/ShortcutSheet").then((m) => ({ default: m.ShortcutSheet })));
+const PageTransferDialog = lazy(() => import("../features/pages/PageTransferDialog").then((m) => ({ default: m.PageTransferDialog })));
+import { usePageTransfer } from "../features/pages/pageTransferStore";
 import { useSettingsDialog } from "../features/settings/store";
+import { useAgentsWizard } from "../features/agents/agentsWizardStore";
+import { hasCompletedOnboarding, useStartupWizard } from "../features/onboarding/wizardStore";
 import { useQuickCapture } from "../features/capture/store";
 const QuickCapture = lazy(() => import("../features/capture/QuickCapture").then((m) => ({ default: m.QuickCapture })));
 import { ipc, toAppError } from "../lib/ipc";
@@ -58,10 +70,10 @@ import { useAppIcon } from "../lib/appIcon";
 import { useAppearance } from "../lib/appearance";
 import { useThemes } from "../features/settings/themes";
 import { usePreferences } from "../stores/preferences";
+import { useSaveStatus } from "../stores/saveStatus";
 import { sidebarHidden, sidebarRail, useLayout } from "../stores/layout";
 import { useWorkspace } from "../stores/workspace";
 import { Loading } from "../components/Loading";
-import { PageTransferDialog, usePageTransfer } from "../features/pages/PageTransferDialog";
 
 // The editor (TipTap, KaTeX, syntax highlighting) is the heavy part; load it after the shell is up.
 const RecordProperties = lazy(() => import("../features/database/RecordProperties").then((m) => ({ default: m.RecordProperties })));
@@ -69,6 +81,8 @@ const Editor = lazy(() => import("../features/editor/Editor").then((m) => ({ def
 const TabBar = lazy(() => import("../features/tabs/TabBar").then((m) => ({ default: m.TabBar })));
 
 const SettingsDialog = lazy(() => import("../features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const AgentsStartupWizardHost = lazy(() => import("../features/agents/AgentsStartupWizard").then((m) => ({ default: m.AgentsStartupWizardHost })));
+const StartupWizard = lazy(() => import("../features/onboarding/StartupWizard").then((m) => ({ default: m.StartupWizard })));
 const WorkspaceDialog = lazy(() => import("../features/workspaces/WorkspaceDialog").then((m) => ({ default: m.WorkspaceDialog })));
 const MediaPasteDialog = lazy(() => import("../features/editor/MediaPasteDialog"));
 const CalendarComposer = lazy(() => import("../features/calendar/CalendarComposer").then((m) => ({ default: m.CalendarComposer })));
@@ -109,27 +123,72 @@ function OnDemand({ open, children }: { open: boolean; children: React.ReactNode
 /** True while focus is somewhere the user types, where single-key shortcuts must not fire. */
 
 
-function PageTitle() {
+export function PageSaveDot() {
+  const status = useSaveStatus((s) => s.status);
+  const detail = useSaveStatus((s) => s.detail);
+  const retry = useSaveStatus((s) => s.retry);
+
+  if (status === "error") {
+    const label = detail ? `Save failed: ${detail}. Click to retry` : "Save failed. Click to retry";
+    return (
+      <button
+        type="button"
+        className="page-save-dot error"
+        role="status"
+        aria-label={label}
+        title={label}
+        onClick={() => retry?.()}
+      >
+        <span className="page-save-dot-pip" aria-hidden="true" />
+        <span>Save failed · Retry</span>
+      </button>
+    );
+  }
+
+  const label = status === "saving" ? "Saving changes" : status === "saved" ? "All changes saved" : "Up to date";
+  const title = status === "saving" ? "Saving…" : status === "saved" ? "Saved" : undefined;
+
+  return (
+    <span
+      className={`page-save-dot ${status}`}
+      role={status === "idle" ? undefined : "status"}
+      aria-label={status === "idle" ? undefined : label}
+      title={title}
+    />
+  );
+}
+
+export function PageTitle() {
   const page = useWorkspace((s) => s.selectedPage);
   const renamePage = useWorkspace((s) => s.renamePage);
   const [title, setTitle] = useState("");
   const timer = useRef<number | undefined>(undefined);
+  const inputRef = useRef<HTMLInputElement>(null);
   const id = page?.id;
   const draft = useRef(title);
   draft.current = title;
 
   useEffect(() => setTitle(page?.title ?? ""), [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    if (document.activeElement !== inputRef.current) {
+      setTitle(page?.title ?? "");
+    }
+  }, [page?.title]);
+  useEffect(() => {
     const unregister = registerFlusher(async () => {
       window.clearTimeout(timer.current);
-      if (id && draft.current !== useWorkspace.getState().selectedPage?.title) await renamePage(id, draft.current, { strict: true });
+      const current = useWorkspace.getState().selectedPage;
+      if (id && !READ_ONLY && !current?.locked && draft.current !== current?.title) {
+        await renamePage(id, draft.current, { strict: true });
+      }
     });
     return () => { window.clearTimeout(timer.current); unregister(); };
   }, [id, renamePage]);
   if (!page) return null;
 
+  const isReadOnly = READ_ONLY || page.locked;
   const commit = (t: string) => {
-    if (READ_ONLY) return;
+    if (isReadOnly) return;
     window.clearTimeout(timer.current);
     if (t !== page.title) void renamePage(page.id, t);
   };
@@ -139,27 +198,31 @@ function PageTitle() {
     <PageCover page={page} />
     <div className="page-title" data-context-page={page.id}>
       <PageIconRow page={page} />
-      <input
-        readOnly={READ_ONLY}
-        value={title}
-        placeholder="Untitled"
-        aria-label="Page title"
-        maxLength={500}
-        onChange={(e) => {
-          setTitle(e.target.value);
-          window.clearTimeout(timer.current);
-          const v = e.target.value;
-          timer.current = window.setTimeout(() => commit(v), 500);
-        }}
-        onBlur={() => commit(title)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(title);
-            document.querySelector<HTMLElement>(".doc")?.focus();
-          }
-        }}
-      />
+      <div className="page-title-row">
+        <input
+          ref={inputRef}
+          readOnly={isReadOnly}
+          value={title}
+          placeholder="Untitled"
+          aria-label="Page title"
+          maxLength={500}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            window.clearTimeout(timer.current);
+            const v = e.target.value;
+            timer.current = window.setTimeout(() => commit(v), 500);
+          }}
+          onBlur={() => commit(title)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commit(title);
+              document.querySelector<HTMLElement>(".doc")?.focus();
+            }
+          }}
+        />
+        <PageSaveDot />
+      </div>
     </div>
     </>
   );
@@ -170,15 +233,20 @@ function Content() {
   const newPageBinding = useShortcut("new-page");
   const view = useWorkspace((s) => s.view);
   const selectedPageId = useWorkspace((s) => s.selectedPageId);
-  const kind = useWorkspace((s) => s.selectedPage?.kind ?? "page");
+  const selectedPage = useWorkspace((s) => s.selectedPage);
+  const kind = selectedPage?.kind ?? "page";
   const hasPages = useWorkspace((s) => (s.children.root?.length ?? 0) > 0);
   const ready = useWorkspace((s) => s.ready);
   const createPage = useWorkspace((s) => s.createPage);
   const epoch = useWorkspace((s) => s.editorEpoch);
+  const showCollabRail = useAgents((s) => s.hasActiveAgents || s.pending > 0);
+  const hasPageGrant = useAgentSessions((s) => !!selectedPageId && s.grants.some((g) => g.targetId === selectedPageId));
 
   if (view === "trash") return <Suspense fallback={<Loading label="Loading trash…" />}><TrashView /></Suspense>;
   if (view === "node-map") return <Suspense fallback={<Loading label="Loading map…" />}><NodeMap /></Suspense>;
-  if (view === "canvas") return <Suspense fallback={<Loading label="Loading canvas…" />}><WorkspaceCanvas /></Suspense>;
+  if (selectedPageId && selectedPage && kind === "canvas") {
+    return <Suspense fallback={<Loading label="Loading canvas…" />}><WorkspaceCanvas key={selectedPageId} page={selectedPage} /></Suspense>;
+  }
   if (selectedPageId && kind === "dashboard") {
     return (
       <>
@@ -201,6 +269,7 @@ function Content() {
         <PageTitle />
         <Suspense fallback={<Loading label="Loading editor…" />}>
           {kind === "record" && <RecordProperties key={`props-${selectedPageId}`} pageId={selectedPageId} />}
+          {(showCollabRail || hasPageGrant) && <PageCollabRail key={`collab-${selectedPageId}`} pageId={selectedPageId} />}
           <Editor key={`${selectedPageId}:${epoch}`} pageId={selectedPageId} />
         </Suspense>
       </>
@@ -279,6 +348,8 @@ export function App() {
   const previewOpen = usePreviewCard((s) => s.pageId !== null);
   const updatePreparing = useUpdates((s) => isPreparing(s.phase));
   const SettingsDialogOpen = useSettingsDialog((s) => s.open);
+  const AgentsWizardOpen = useAgentsWizard((s) => s.open);
+  const StartupWizardOpen = useStartupWizard((s) => s.open);
   const BackupsDialogOpen = useBackupsDialog((s) => s.open);
   const ReviewDialogOpen = useAgents((s) => s.open);
   const WorkspaceDialogOpen = useWorkspaceDialog((s) => s.open);
@@ -290,24 +361,33 @@ export function App() {
   const HistoryPanelOpen = useHistoryPanel((s) => s.open);
   const TemplateGalleryOpen = useTemplateGallery((s) => s.open);
   const FilesDialogOpen = useFilesDialog((s) => s.open);
+  const SendToCanvasOpen = useSendToCanvas((s) => s.page !== null);
+  const PaletteOpen = usePalette((s) => s.open);
   const FindBarOpen = useFindBar((s) => s.open);
 
   const workspaceId = useWorkspace((s) => s.workspace?.id);
+  const ready = useWorkspace((s) => s.ready);
   const workspaceBusy = useWorkspace((s) => s.workspaceBusy);
   const init = useWorkspace((s) => s.init);
+  useEffect(() => {
+    if (ready && !READ_ONLY && !hasCompletedOnboarding()) {
+      useStartupWizard.getState().show({ firstRun: true });
+    }
+  }, [ready]);
   const legacyTheme = useWorkspace((s) => s.settings.theme);
-  const workspaceReady = useWorkspace((s) => s.ready);
   const appTheme = usePreferences((s) => s.theme);
   const previewMode = useThemes((s) => s.previewMode);
   const theme = previewMode ?? appTheme ?? legacyTheme;
   const error = useWorkspace((s) => s.error);
+  const view = useWorkspace((s) => s.view);
   const clearError = useWorkspace((s) => s.clearError);
-  const isDatabase = useWorkspace((s) => s.view === "canvas" || s.view === "node-map" || (s.view === "page" && (s.selectedPage?.kind === "database" || s.selectedPage?.kind === "dashboard")));
+  const visibleError = error && !(view === "page" && error === "canvas not found") ? error : null;
+  const isDatabase = useWorkspace((s) => s.view === "canvas" || s.view === "node-map" || (s.view === "page" && (s.selectedPage?.kind === "database" || s.selectedPage?.kind === "dashboard" || s.selectedPage?.kind === "canvas")));
 
   useEffect(() => void init(), [init]);
   useEffect(() => {
-    if (workspaceReady) usePreferences.getState().adoptTheme(legacyTheme);
-  }, [workspaceReady, legacyTheme]);
+    if (ready) usePreferences.getState().adoptTheme(legacyTheme);
+  }, [ready, legacyTheme]);
   useEffect(() => {
     usePalette.getState().hide();
     useHistoryPanel.getState().hide();
@@ -318,6 +398,7 @@ export function App() {
   }, [workspaceId]);
   useEffect(() => installSessionPersistence(), []);
   useEffect(() => installFileDropGuard(), []);
+  useEffect(() => installModalScrollGuard(), []);
   useEffect(() => installTabs(), []);
   useEffect(() => { const a = installSplit(); const b = installDockHint(); const c = installNativeKeyBlock();
     // Hold the middle button anywhere in a page and drag to scroll it, with easing and momentum.
@@ -337,6 +418,7 @@ export function App() {
       .catch(() => undefined); // not running inside the desktop app
   }, []);
   const sidebarWidth = useLayout((s) => s.width);
+  const selectedPageId = useWorkspace((s) => s.selectedPageId);
   const collapsed = useLayout(sidebarHidden);
   const rail = useLayout(sidebarRail);
   const compact = useLayout((s) => s.compact);
@@ -395,8 +477,22 @@ export function App() {
       "previous-tab": () => { if (useTabs.getState().ids.length < 2) return false; void cycleTab(-1); },
       "close-tab": () => { const s = useWorkspace.getState(); if (!s.selectedPageId || useTabs.getState().ids.length < 2) return false; void closeTab(s.selectedPageId); },
     }, () => !isPreparing(useUpdates.getState().phase) && !useWorkspace.getState().workspaceBusy);
+    const onFindFallback = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || useShortcuts.getState().recording) return;
+      if (isPreparing(useUpdates.getState().phase) || useWorkspace.getState().workspaceBusy) return;
+      if (document.querySelector("dialog[open], [data-popover]")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('[role="menu"], .grid-scroll')) return;
+      if (!useActiveEditor.getState().editor) return;
+      if (resolve(e, "editor", useShortcuts.getState().overrides)?.id === "find") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        useFindBar.getState().show();
+      }
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => { stop(); window.removeEventListener("keydown", onKey, true); };
+    window.addEventListener("keydown", onFindFallback);
+    return () => { stop(); window.removeEventListener("keydown", onKey, true); window.removeEventListener("keydown", onFindFallback); };
   }, []);
 
   return (
@@ -422,13 +518,13 @@ export function App() {
         <div className="page-panes">
         <SplitFrame>
         <div className="main-scroll" data-fill={isDatabase ? "" : undefined}>
-          {error && (
+          {visibleError && (
             <div className="error" role="alert">
-              <span>{error}</span>
-              <button onClick={() => { clearError(); if (!workspaceReady) void init(); }}>{workspaceReady ? "Dismiss" : "Try again"}</button>
+              <span>{visibleError}</span>
+              <button onClick={() => { clearError(); if (!ready) void init(); }}>{ready ? "Dismiss" : "Try again"}</button>
             </div>
           )}
-          <ErrorBoundary label="This view could not be shown.">
+          <ErrorBoundary label="This view could not be shown." resetKey={`${view}:${selectedPageId ?? ""}`}>
             <Suspense fallback={<Loading label="Loading page…" />}><Content /></Suspense>
           </ErrorBoundary>
         </div>
@@ -438,16 +534,19 @@ export function App() {
         <Toast />
       </main>
       <AppContextMenu />
-      <Palette />
+      <OnDemand open={PaletteOpen}><Palette /></OnDemand>
       <OnDemand open={CalendarComposerOpen}><CalendarComposer /></OnDemand>
       <OnDemand open={TemplateGalleryOpen}><TemplateGallery /></OnDemand>
       <OnDemand open={BackupsDialogOpen}><BackupsDialog /></OnDemand>
       <OnDemand open={ReviewDialogOpen}><ReviewDialog /></OnDemand>
-      <PageTransferDialog />
+      <Suspense fallback={null}><PageTransferDialog /></Suspense>
+      <OnDemand open={SendToCanvasOpen}><SendToCanvasModal /></OnDemand>
       <OnDemand open={TransferDialogOpen}><TransferDialog /></OnDemand>
       <OnDemand open={HistoryPanelOpen}><HistoryPanel /></OnDemand>
-      <ShortcutSheet />
+      <Suspense fallback={null}><ShortcutSheet /></Suspense>
       <OnDemand open={SettingsDialogOpen}><SettingsDialog /></OnDemand>
+      <OnDemand open={AgentsWizardOpen}><AgentsStartupWizardHost /></OnDemand>
+      <OnDemand open={StartupWizardOpen}><StartupWizard /></OnDemand>
       <OnDemand open={FilesDialogOpen}><FilesDialog /></OnDemand>
       <OnDemand open={captureOpen}><QuickCapture /></OnDemand>
       <OnDemand open={previewOpen}><PagePreviewCard /></OnDemand>
@@ -456,7 +555,7 @@ export function App() {
     <OnDemand open={MediaPasteDialogOpen}><MediaPasteDialog /></OnDemand>
     <OnDemand open={outlineOpen}><OutlinePanel /></OnDemand>
     <OnDemand open={exploreOpen}><ExploreDialog /></OnDemand>
-    <UpdatesRoot />
+    <Suspense fallback={null}><UpdatesRoot /></Suspense>
     {workspaceBusy && <div className="workspace-pending" role="status"><Loading variant="orbit" label="Saving changes and preparing workspace…" /></div>}
     </div>
   );

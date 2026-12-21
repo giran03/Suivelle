@@ -50,3 +50,40 @@ export function syncDialog(d: HTMLDialogElement, open: boolean): void {
     closeDialog(d);
   }
 }
+
+/**
+ * Prevents background page scrolling, wheel-zoom, touch-scroll, and stray clicks/shortcuts
+ * while any modal `<dialog>` is open in the top layer.
+ */
+export function installModalScrollGuard(): () => void {
+  const hasOpenModal = () => document.querySelector("dialog[open]") !== null;
+  const insideOpenModal = (target: EventTarget | null) =>
+    target instanceof Element && target.closest("dialog[open]") !== null;
+
+  const blockOutside = (e: Event) => {
+    if (!hasOpenModal()) return;
+    if (!insideOpenModal(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const blockKeydown = (e: KeyboardEvent) => {
+    if (!hasOpenModal() || e.key === "Escape") return;
+    if (!insideOpenModal(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  window.addEventListener("wheel", blockOutside, { passive: false, capture: true });
+  window.addEventListener("touchmove", blockOutside, { passive: false, capture: true });
+  window.addEventListener("contextmenu", blockOutside, { capture: true });
+  window.addEventListener("keydown", blockKeydown, { capture: true });
+  return () => {
+    window.removeEventListener("wheel", blockOutside, true);
+    window.removeEventListener("touchmove", blockOutside, true);
+    window.removeEventListener("contextmenu", blockOutside, true);
+    window.removeEventListener("keydown", blockKeydown, true);
+  };
+}

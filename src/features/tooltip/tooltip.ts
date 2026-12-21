@@ -130,7 +130,17 @@ export function installTooltips(): () => void {
     tip.style.transition = wasShowing ? "" : "none";
 
     const r = next.el.getBoundingClientRect();
-    const spot = placeTip({ left: r.left, top: r.top, width: r.width, height: r.height }, { width, height }, { width: window.innerWidth, height: window.innerHeight });
+    const host = next.el.closest<HTMLElement>("[data-tooltip-side]");
+    const rawPrefer = host?.getAttribute("data-tooltip-side");
+    const prefer = rawPrefer === "above" || rawPrefer === "below" ? rawPrefer : undefined;
+    const rawGap = Number(host?.getAttribute("data-tooltip-fallback-gap") ?? 0);
+    const fallbackGap = Number.isFinite(rawGap) && rawGap > 0 ? rawGap : 0;
+    const spot = placeTip(
+      { left: r.left, top: r.top, width: r.width, height: r.height },
+      { width, height },
+      { width: window.innerWidth, height: window.innerHeight },
+      prefer ? { prefer, fallbackGap } : undefined,
+    );
     tip.setAttribute("data-side", spot.side);
     tip.style.width = `${width}px`;
     tip.style.setProperty("--tt-x", `${spot.x}px`);

@@ -94,12 +94,25 @@ export function EditorContextMenu({ editor }: { editor: Editor }) {
         const shown = block.node.attrs.showName === true;
         items.push({ label: shown ? "Hide name (show as tooltip)" : "Show name below", separated: true, onSelect: () => { editor.view.dispatch(editor.state.tr.setNodeAttribute(block.pos, "showName", !shown)); } });
       }
-      if (block && MEDIA_KINDS.some((kind) => kind === block.node.type.name) && block.node.attrs.attachmentId) {
-        items.push({ label: "Save a copy…", separated: block.node.type.name === "file", onSelect: () => void ipc.attachmentSaveAs(block.node.attrs.attachmentId as string).catch((error) => useWorkspace.getState().setError(toAppError(error).message)) });
+      if (block && MEDIA_KINDS.some((kind) => kind === block.node.type.name) && (block.node.attrs.attachmentId || block.node.attrs.hash)) {
+        items.push({
+          label: "Save a copy…",
+          separated: block.node.type.name === "file",
+          onSelect: () => {
+            const id = block.node.attrs.attachmentId as string | undefined;
+            const hash = block.node.attrs.hash as string | undefined;
+            const name = (block.node.attrs.name as string | undefined) ?? block.node.type.name;
+            const req = id ? ipc.attachmentSaveAs(id) : ipc.attachmentSaveHashAs(hash!, name);
+            void req.catch((error) => useWorkspace.getState().setError(toAppError(error).message));
+          },
+        });
       }
       if (block && editor.isEditable) {
-        const actions = blockItems(editor, block).filter(action => !items.some(item => item.label === action.label)); actions[0].separated = true;
-        items.push(...actions);
+        const actions = blockItems(editor, block).filter(action => !items.some(item => item.label === action.label));
+        if (actions.length) {
+          actions[0].separated = true;
+          items.push(...actions);
+        }
       }
       items.push(...imageActions.filter(action => !items.some(item => item.label === action.label)));
       setMenu({ x: event.clientX, y: event.clientY, items });

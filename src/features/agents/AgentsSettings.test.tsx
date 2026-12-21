@@ -11,8 +11,12 @@ const ipc = vi.hoisted(() => ({
   agentsUsageClear: vi.fn(),
   reaWorkflowStatus: vi.fn(),
   agentsSaveSettings: vi.fn(),
+  agentSessionList: vi.fn(),
+  agentSessionRevoke: vi.fn(),
+  agentSessionRevokeAll: vi.fn(),
 }));
 vi.mock("../../lib/ipc", () => ({ ipc, toAppError: (e: unknown) => ({ code: "x", message: String(e) }) }));
+vi.mock("../../lib/dialog", () => ({ syncDialog: () => undefined }));
 vi.mock("../../stores/workspace", () => {
   const state = { workspaces: [{ id: "ws1", name: "Lab" }], workspace: { id: "ws1", name: "Lab" }, selectedPage: null };
   return { useWorkspace: Object.assign((pick: (s: typeof state) => unknown) => pick(state), { getState: () => state }) };
@@ -96,6 +100,9 @@ beforeEach(() => {
     recent: [],
   });
   ipc.reaWorkflowStatus.mockResolvedValue({ bundledVersion: "1.0.0", installedVersion: null, installed: false, current: false, path: "", backups: [] });
+  ipc.agentSessionList.mockResolvedValue([]);
+  ipc.agentSessionRevoke.mockResolvedValue(true);
+  ipc.agentSessionRevokeAll.mockResolvedValue(0);
 });
 
 afterEach(async () => {
@@ -103,26 +110,16 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-it("renders per-agent sub-tabs and switches between individual agents and All", async () => {
+it("renders unified Connect apps and Agents list without nested level-3 sub-tabs", async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<AgentsSettings active />));
 
-  const agentsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes("Agents"))!;
+  const agentsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes("Connected Agents"))!;
   await act(async () => agentsTab.click());
 
-  const subtabs = [...host.querySelectorAll<HTMLButtonElement>(".agx-subtabs [role='tab']")];
-  expect(subtabs.map((b) => b.textContent)).toEqual(["Claude Code", "Codex", "Zed", "All (3)"]);
-  expect(subtabs[0].getAttribute("aria-selected")).toBe("true");
-  expect(host.textContent).toContain("Claude Code role");
-  expect(host.textContent).not.toContain("Codex role");
-
-  await act(async () => subtabs[1].click());
-  expect(host.textContent).toContain("Codex role");
-  expect(host.textContent).not.toContain("Claude Code role");
-
-  await act(async () => subtabs[3].click());
+  expect(host.querySelector(".agx-subtabs")).toBeNull();
   expect(host.textContent).toContain("Claude Code role");
   expect(host.textContent).toContain("Codex role");
 });

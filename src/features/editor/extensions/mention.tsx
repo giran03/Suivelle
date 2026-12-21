@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { Icon } from "../../../components/Icon";
 import { ipc } from "../../../lib/ipc";
 import { useWorkspace } from "../../../stores/workspace";
+import { usePreferences } from "../../../stores/preferences";
 
 export interface MentionItem {
   id: string;
@@ -74,7 +75,8 @@ function MentionView({ node }: NodeViewProps) {
         // A click follows the link (Shift+click opens it beside this page); the caret is placed
         // beside the chip with the arrow keys.
         if (!follow) return;
-        if (e.shiftKey) usePeek.getState().show(pageId);
+        const defaultPeek = usePreferences.getState().openLinksIn === "peek";
+        if (e.shiftKey ? !defaultPeek : defaultPeek) usePeek.getState().show(pageId);
         else void useWorkspace.getState().openPage(pageId);
       }}
     >
@@ -117,7 +119,7 @@ function pagePicker(editor: Editor, pluginKey: PluginKey, char: string) {
         onKeyDown: ({ event, view }) => {
           const { items, index, choose } = useMentionMenu.getState();
           if (event.key === "Escape") {
-            exitSuggestion(view, key);
+            exitSuggestion(view, pluginKey);
             return true;
           }
           if (!items.length) return false;

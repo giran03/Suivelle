@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { usePreferences } from "../../stores/preferences";
 export interface CalendarLink {
   pageId: string;
   blockId: string | null;
@@ -114,7 +115,9 @@ export function calendarConfig(input: Record<string, unknown>): CalendarConfig {
       DateTime.now().setZone(input.timezone).isValid
         ? input.timezone
         : localZone(),
-    weekStart: input.weekStart === 0 ? 0 : 1,
+    weekStart: input.weekStart === 0 || input.weekStart === 1
+      ? input.weekStart
+      : (usePreferences.getState().weekStart === "sunday" ? 0 : 1),
     weekends: input.weekends !== false,
     isCollection: input.isCollection === true,
     calendarId: typeof input.calendarId === "string" ? input.calendarId : null,

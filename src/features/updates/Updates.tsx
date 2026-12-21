@@ -44,7 +44,16 @@ export function UpdatesSection() {
     <section className="updates-section" aria-labelledby="updates-title">
       <h3 id="updates-title" ref={heading} tabIndex={-1}>Updates</h3>
       <div className={`update-card${tone === "neutral" ? "" : ` ${tone}`}`}>
-        <span className={`update-glyph${phase === "checking" ? " spin" : ""}`}><Icon name={glyph} size={22} /></span>
+        <span className={`update-glyph${phase === "checking" ? " spin" : ""}`}>
+          {phase === "checking" ? (
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <path d="M21 3v6h-6" />
+            </svg>
+          ) : (
+            <Icon name={glyph} size={22} />
+          )}
+        </span>
         <div className="update-text" role="status" aria-live="polite">
           <div className="update-title">{snapshot?.unsupported ? "Manual updates for this installation" : status}</div>
           <div className="update-detail">Version {snapshot?.installed.version ?? "…"}{snapshot?.lastCheck ? ` · last checked ${new Date(snapshot.lastCheck).toLocaleString()}` : ""}</div>
@@ -76,7 +85,7 @@ export function UpdatesSection() {
         {snapshot.ready && <p className="set-hint">Suivelle will save your changes, make a safety backup, and close to update. You can keep working until you're ready.</p>}
       </div>}
       {snapshot?.installationFailed && <p className="set-hint update-explanation">The previous update did not complete. This copy is still running version {snapshot.installed.version}. Check for updates to retry.</p>}
-      {snapshot?.recoveryBackup && <p className="set-hint update-explanation">Recovery backup: {snapshot.recoveryBackup}. Find it in Data and safety → Backups.</p>}
+      {snapshot?.recoveryBackup && <p className="set-hint update-explanation">Recovery backup: {snapshot.recoveryBackup}. Find it in Data and backups → Backups.</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="update-actions">
         {READ_ONLY ? <a className="btn ghost" href="https://github.com/giran03/Suivelle/releases" target="_blank" rel="noopener noreferrer">GitHub releases <Icon name="forward" /></a> : <button className="btn ghost" onClick={() => void invoke("update_open_releases").catch((e) => useUpdates.setState({ error: toAppError(e).message }))}>GitHub releases <Icon name="forward" /></button>}

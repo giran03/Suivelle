@@ -28,7 +28,7 @@ beforeEach(async () => {
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<SettingsDialog />));
-  await act(async () => host.querySelector<HTMLButtonElement>('#settings-tab-about')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('#settings-tab-updates')!.click());
 });
 afterEach(async () => {
   await act(async () => root.unmount());

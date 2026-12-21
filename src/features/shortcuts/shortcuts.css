@@ -34,8 +34,9 @@
    right, row actions that appear on hover or focus.
    ========================================================================== */
 .shortcut-settings { gap: calc(10px * var(--density)); }
-.shortcut-filters { flex-wrap: nowrap; }
-.shortcut-filters input { flex: 1 1 auto; }
+.shortcut-filters { flex-wrap: wrap; }
+.shortcut-filters input { flex: 1 1 180px; }
+.shortcut-scope-select { flex: 0 1 auto; }
 .shortcut-bar-actions { display: flex; flex: none; gap: 6px; }
 .shortcut-cats { display: flex; flex-wrap: wrap; gap: 6px; }
 .shortcut-cat-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text-muted); font-size: 0.75rem; line-height: 1.2; transition: background-color var(--t-fast) ease-out, border-color var(--t-fast) ease-out, color var(--t-fast) ease-out; }

@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../components/Icon";
 import { useSlash } from "./extensions/slash";
 import { editorDom } from "./editorDom";
@@ -11,7 +12,7 @@ export function KindIcon({ kind }: { kind: BlockKind }) {
 
 /** Slash menu: a combobox-style listbox under the caret. Keyboard handling lives in the suggestion plugin. */
 export function SlashMenu({ editor }: { editor: Editor }) {
-  const open = useSlash((s) => s.open);
+  const open = useSlash((s) => s.open && (s.editor === null || s.editor === editor));
   const items = useSlash((s) => s.items);
   const index = useSlash((s) => s.index);
   const query = useSlash((s) => s.query);
@@ -56,7 +57,7 @@ export function SlashMenu({ editor }: { editor: Editor }) {
 
   // Group headings only make sense in catalog order, not in ranked search results.
   const grouped = !query.trim();
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="menu slash-menu"
@@ -85,6 +86,7 @@ export function SlashMenu({ editor }: { editor: Editor }) {
           </div>
         ))}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

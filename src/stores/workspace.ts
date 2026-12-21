@@ -2,6 +2,7 @@ import { rememberedWorkspace, rememberWorkspace, rememberedPage, rememberPage, o
 import { create } from "zustand";
 import { usePreferences } from "./preferences";
 import { flushAllEditors } from "../features/editor/flushRegistry";
+import { newId } from "../lib/ids";
 import * as hist from "../lib/history";
 import { ipc, toAppError } from "../lib/ipc";
 import type { Page, PageTitle, Settings, ThemeSetting, Workspace } from "../types";
@@ -93,10 +94,13 @@ interface State {
   dataEpoch: number;
   bumpData: () => void;
   createDashboard: (parentId: string | null) => Promise<void>;
+  createCanvas: (parentId: string | null, title?: string) => Promise<Page | null>;
+  convertPageKind: (id: string, kind: "page" | "canvas") => Promise<void>;
   /** Builds a template's databases and opens the page that holds them. Resolves to an error message, or null. */
   createFromTemplate: (template: string, sampleData: boolean) => Promise<string | null>;
   renamePage: (id: string, title: string, opts?: { strict?: boolean }) => Promise<void>;
   toggleFavorite: (page: Page) => Promise<void>;
+  toggleLocked: (page: Page) => Promise<void>;
   trashPage: (page: Page) => Promise<void>;
   restorePage: (id: string, opts?: { open?: boolean }) => Promise<void>;
   deletePermanently: (id: string) => Promise<void>;
@@ -164,11 +168,30 @@ export const useWorkspace = create<State>((set, get) => {
   let selectionSeq = 0;
   let treeSeq = 0;
   let initialization: Promise<void> | null = null;
-  const applyWorkspace = (workspace: Workspace) => {
+  const applyWorkspace = (workspace: Workspace, extra?: Partial<State>) => {
     selectionSeq++;
     treeSeq++;
-    set({ treeExpanding: false });
-    set({ workspace, settings: parseSettings(workspace.settingsJson), children: {}, expanded: {}, favorites: [], trash: [], view: "page", selectedPageId: null, selectedPage: null, ancestors: [], history: hist.emptyHistory, pageTitles: {}, focusTarget: null, toast: null, error: null, ready: true, editorEpoch: get().editorEpoch + 1 });
+    set({
+      treeExpanding: false,
+      workspace,
+      settings: parseSettings(workspace.settingsJson),
+      children: {},
+      expanded: {},
+      favorites: [],
+      trash: [],
+      view: "page",
+      selectedPageId: null,
+      selectedPage: null,
+      ancestors: [],
+      history: hist.emptyHistory,
+      pageTitles: {},
+      focusTarget: null,
+      toast: null,
+      error: null,
+      ready: true,
+      editorEpoch: get().editorEpoch + 1,
+      ...extra,
+    });
     rememberWorkspace(workspace.id);
   };
   const activate = async (id: string, pageId?: string) => {
@@ -181,16 +204,28 @@ export const useWorkspace = create<State>((set, get) => {
       try { const context = await loadSelectionContext(wanted); if (context.page.workspaceId === id && !context.page.deletedAt) { page = context.page; ancestors = context.ancestors; } }
       catch { /* A removed page falls back to the first root. */ }
     }
-    if (!page && roots[0]) { const context = await loadSelectionContext(roots[0].id); page = context.page; ancestors = context.ancestors; }
-    const lists = await Promise.all(ancestors.map((a) => ipc.pageListChildren(id, a.id)));
-    applyWorkspace(workspace);
-    set({ children: { root: roots, ...Object.fromEntries(ancestors.map((a, i) => [a.id, lists[i]])) }, favorites, selectedPage: page, selectedPageId: page?.id ?? null, ancestors, expanded: Object.fromEntries(ancestors.map((a) => [a.id, true])), history: page ? hist.push(hist.emptyHistory, page.id) : hist.emptyHistory });
+    if (!page && roots[0]) {
+      try { const context = await loadSelectionContext(roots[0].id); page = context.page; ancestors = context.ancestors; }
+      catch { /* Still show the sidebar tree even if the first root page fails to load. */ }
+    }
+    const lists = await Promise.all(ancestors.map((a) => ipc.pageListChildren(id, a.id).catch(() => [] as Page[])));
+    applyWorkspace(workspace, {
+      children: { root: roots, ...Object.fromEntries(ancestors.map((a, i) => [a.id, lists[i]])) },
+      favorites,
+      selectedPage: page,
+      selectedPageId: page?.id ?? null,
+      ancestors,
+      expanded: Object.fromEntries(ancestors.map((a) => [a.id, true])),
+      history: page ? hist.push(hist.emptyHistory, page.id) : hist.emptyHistory,
+    });
     rememberPage(id, page?.id ?? null);
   };
   const leave = async () => {
     await flushAllEditors(true);
     const page = get().selectedPage;
-    if (page && page.kind !== "database" && page.kind !== "dashboard") await ipc.historyCheckpoint(page.id);
+    if (page && page.kind !== "database" && page.kind !== "dashboard") {
+      await ipc.historyCheckpoint(page.id).catch(() => undefined);
+    }
   };
   const transition = async (fn: () => Promise<void>) => {
     if (get().workspaceBusy) throw new Error("A workspace operation is already in progress.");
@@ -417,7 +452,9 @@ export const useWorkspace = create<State>((set, get) => {
           view: "page",
           history: early || opts?.fromHistory ? s.history : hist.push(s.history, id),
         }));
-        if (ancestors.length) await reloadTree();
+        const parentKey = ancestors[ancestors.length - 1]?.id ?? "root";
+        const missingInTree = !get().children[parentKey]?.some((p) => p.id === id);
+        if (ancestors.length || missingInTree) await reloadTree();
         // Feeds the recent pages list; failing to record a visit must never block opening.
         void ipc.pageTouch(id).catch(() => undefined);
       }),
@@ -497,6 +534,19 @@ export const useWorkspace = create<State>((set, get) => {
           selectedPage: s.selectedPage?.id === page.id ? { ...s.selectedPage, favorite: updated.favorite } : s.selectedPage,
         }));
         await reloadTree();
+      }),
+
+    toggleLocked: (page) =>
+      guard(async () => {
+        const updated = await ipc.pageUpdate({ id: page.id, locked: !page.locked });
+        if (get().workspace?.id !== updated.workspaceId) return;
+        const patch = (p: Page) => (p.id === page.id ? { ...p, locked: updated.locked, revision: updated.revision } : p);
+        set((s) => ({
+          children: Object.fromEntries(Object.entries(s.children).map(([k, v]) => [k, v.map(patch)])),
+          favorites: s.favorites.map(patch),
+          ancestors: s.ancestors.map(patch),
+          selectedPage: s.selectedPage?.id === page.id ? { ...s.selectedPage, locked: updated.locked, revision: updated.revision } : s.selectedPage,
+        }));
       }),
 
     trashPage: (page) =>
@@ -680,6 +730,64 @@ export const useWorkspace = create<State>((set, get) => {
         if (parentId) set((s) => ({ expanded: { ...s.expanded, [parentId]: true } }));
         await reloadTree();
         await get().selectPage(created.page.id);
+      }),
+
+    createCanvas: async (parentId, title) => {
+      const ws = get().workspace;
+      if (!ws) return null;
+      let created: Page | null = null;
+      await guard(async () => {
+        const page = await ipc.pageCreateCanvas(ws.id, parentId, title ?? "");
+        if (get().workspace?.id !== ws.id) return;
+        created = page;
+        if (parentId) set((s) => ({ expanded: { ...s.expanded, [parentId]: true } }));
+        await reloadTree();
+        await get().selectPage(page.id);
+      });
+      return created;
+    },
+
+    convertPageKind: (id, kind) =>
+      guard(async () => {
+        await flushAllEditors(true);
+        const updated = await ipc.pageSetKind(id, kind);
+        if (get().workspace?.id !== updated.workspaceId) return;
+        if (kind === "canvas") {
+          try {
+            const data = await ipc.canvasBoardLoad(id);
+            if (data.items.length === 0) {
+              await ipc.canvasBoardApply(id, [
+                {
+                  op: "upsert_item",
+                  item: {
+                    id: newId(),
+                    kind: "page",
+                    recordId: null,
+                    pageId: id,
+                    text: "",
+                    attachmentHash: null,
+                    x: 0,
+                    y: 0,
+                    w: 560,
+                    h: 620,
+                    z: 1,
+                    color: null,
+                  },
+                },
+              ]);
+            }
+          } catch {
+            // Board still opens even if initial card seeding fails.
+          }
+        }
+        const patch = (p: Page) => (p.id === id ? { ...p, kind: updated.kind, updatedAt: updated.updatedAt } : p);
+        set((s) => ({
+          children: Object.fromEntries(Object.entries(s.children).map(([k, v]) => [k, v.map(patch)])),
+          favorites: s.favorites.map(patch),
+          ancestors: s.ancestors.map(patch),
+          selectedPage: s.selectedPage?.id === id ? { ...s.selectedPage, kind: updated.kind, updatedAt: updated.updatedAt } : s.selectedPage,
+        }));
+        pushToast(kind === "canvas" ? "Opened in canvas" : "Opened as page");
       }),
 
     createFromTemplate: async (template, sampleData) => {

@@ -20,12 +20,13 @@ const BUDGETS = [
   { name: "WorkspaceCanvas", match: (file) => /^WorkspaceCanvas-.*\.js$/.test(file), max: 30 * kB },
   { name: "canvas engine", match: (file) => /^useCanvas-.*\.js$/.test(file), max: 80 * kB },
   { name: "DatabaseView", match: (file) => /^DatabaseView-.*\.js$/.test(file), max: 240 * kB },
+  { name: "InkStudio", match: (file) => /^InkStudio-.*\.js$/.test(file), max: 50 * kB },
   { name: "MapCanvas", match: (file) => /^MapCanvas-.*\.js$/.test(file), max: 600 * kB },
   { name: "NodeMap", match: (file) => /^NodeMap-.*\.js$/.test(file), max: 45 * kB },
 ];
-// Includes the calendar views, recurrence/import support, and date/time pickers.
+// Includes the calendar views, recurrence/import support, date/time pickers, lazy Kanban review/ink studio, and 0.2.1 canvas v2/ink/find/onboarding/general settings chunks.
 // Three.js and the map layout worker are lazy-loaded; preserve the startup budget.
-const TOTAL_JS_MAX = 3_800 * kB;
+const TOTAL_JS_MAX = 4_080 * kB;
 
 const html = readFileSync(join(dist, "index.html"), "utf8");
 const entry = html.match(/<script[^>]+src="\/?assets\/([^"]+\.js)"/)?.[1];

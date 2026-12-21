@@ -88,17 +88,20 @@ export function useCanvas(viewId: string, scope: "view" | "board" = "view") {
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<CanvasOp[]>([]);
   const timer = useRef(0);
+  const flushingCount = useRef(0);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const alive = useRef(true);
+  const loadGen = useRef(0);
 
   const load = useCallback(async () => {
+    const gen = ++loadGen.current;
     try {
       const d = scope === "board" ? await ipc.canvasBoardLoad(viewId) : await ipc.canvasLoad(viewId);
-      if (!alive.current) return;
+      if (!alive.current || gen !== loadGen.current) return;
       dataRef.current = d;
       setData(d);
     } catch (e) {
-      if (alive.current) setError(toAppError(e).message);
+      if (alive.current && gen === loadGen.current) setError(toAppError(e).message);
     }
   }, [viewId, scope]);
 
@@ -107,6 +110,7 @@ export function useCanvas(viewId: string, scope: "view" | "board" = "view") {
     const ops = coalesce(pending.current);
     pending.current = [];
     if (!ops.length) return chain.current;
+    flushingCount.current += 1;
     chain.current = chain.current.then(async () => {
       try {
         await (scope === "board" ? ipc.canvasBoardApply(viewId, ops) : ipc.canvasApply(viewId, ops));
@@ -114,6 +118,8 @@ export function useCanvas(viewId: string, scope: "view" | "board" = "view") {
         if (!alive.current) return;
         setError(toAppError(e).message);
         await load();
+      } finally {
+        flushingCount.current = Math.max(0, flushingCount.current - 1);
       }
     });
     return chain.current;
@@ -127,11 +133,20 @@ export function useCanvas(viewId: string, scope: "view" | "board" = "view") {
     setData(null);
     setError(null);
     void load();
+    const onCanvasChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ boardIds?: string[]; viewIds?: string[] }>).detail;
+      const list = scope === "board" ? detail?.boardIds : detail?.viewIds;
+      if (!list?.includes(viewId)) return;
+      if (pending.current.length === 0 && flushingCount.current === 0) void load();
+    };
+    window.addEventListener("suivelle:canvas-changed", onCanvasChanged);
     return () => {
       alive.current = false;
+      loadGen.current += 1;
+      window.removeEventListener("suivelle:canvas-changed", onCanvasChanged);
       void flush();
     };
-  }, [load, flush]);
+  }, [load, flush, scope, viewId]);
 
   const apply = useCallback(
     (ops: CanvasOp[]) => {

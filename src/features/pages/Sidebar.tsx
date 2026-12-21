@@ -1,7 +1,7 @@
-import { CanvasesSection } from "../canvas/CanvasesSection";
 import { useNodeMap } from "../node-map/store";
 import { useAgents } from "../agents/store";
 import { dropPagesOnBoard } from "../canvas/store";
+import { useSendToCanvas } from "../canvas/sendToCanvasStore";
 import { key } from "../shortcuts/bindings";
 import { usePeek } from "../peek/store";
 import { clearDockHint, dropOnSplit, updateDockHint } from "../split/dropOnSplit";
@@ -21,7 +21,7 @@ import { useBackupsDialog } from "../backup/store";
 import { READ_ONLY } from "../../lib/access";
 import { useSlidingIndicator } from "../../lib/useSlidingIndicator";
 import { useTransferDialog } from "../transfer/store";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { copyPageLink } from "./pageMenu";
 import { IconSwap } from "../../components/Swap";
@@ -31,7 +31,7 @@ import { workspaceOptions } from "../workspaces/model";
 import { dropZone, isInSubtree, resolveDrop, type DropZone } from "../../lib/dnd";
 import { ipc } from "../../lib/ipc";
 import { useSettingsDialog } from "../settings/store";
-import { sidebarRail, useLayout } from "../../stores/layout";
+import { SIDEBAR_NARROW_FOOTER_WIDTH, sidebarRail, useLayout } from "../../stores/layout";
 import { useWorkspace } from "../../stores/workspace";
 import { dropPagesOnEditor, lastPointer } from "../editor/pageDropBridge";
 import { PageGlyph } from "./PageGlyph";
@@ -43,7 +43,7 @@ import { Collapse } from "../../components/Collapse";
 import { canPasteInto, copyPages, cutPages, movePagesTo, pastePages, usePageClipboard } from "./pageClipboard";
 import { duplicatePages, favoritePages, openInTabs, trashPages } from "./pageBatch";
 import { clearSelection, clickPage, pickedRoots, usePageSelection, usePicked } from "./pageSelection";
-import { usePageTransfer } from "./PageTransferDialog";
+import { usePageTransfer } from "./pageTransferStore";
 import { PagesToolbar } from "./PagesToolbar";
 import { useShortcutScope } from "../shortcuts/runtime";
 import { copyHierarchyPages, pasteHierarchyPages } from "./pageClipboard";
@@ -146,6 +146,7 @@ function PageTree({ roots }: { roots: Page[] }) {
     }
   };
   walk(roots);
+
   return (
     <Tree name="pages" label="All pages" keys={keys}>
       {roots.map((p, i) => (
@@ -163,7 +164,8 @@ function Recents() {
   const view = useWorkspace((s) => s.view);
   const open = useLayout((s) => s.recentOpen);
   const favorites = useWorkspace((s) => s.favorites);
-  const [recent, setPages] = useState<Page[]>([]);
+  const [recentState, setRecentState] = useState<{ workspaceId: string | undefined; pages: Page[] }>({ workspaceId: undefined, pages: [] });
+  const recent = recentState.workspaceId === workspaceId ? recentState.pages : [];
   // Favorites already sit one section above, so listing them again only adds noise.
   const pages = recent.filter((p) => !favorites.some((f) => f.id === p.id));
 
@@ -174,16 +176,18 @@ function Recents() {
     const timer = window.setTimeout(() => {
       ipc
         .pageListRecent(workspaceId, 11)
-        .then((list) => alive && setPages(list.filter((p) => p.id !== selectedPageId).slice(0, 10)))
+        .then((list) => alive && setRecentState({ workspaceId, pages: list.filter((p) => p.id !== selectedPageId).slice(0, 10) }))
         .catch(() => undefined);
     }, 500);
-    return () => {
+
+  return () => {
       alive = false;
       window.clearTimeout(timer);
     };
   }, [workspaceId, selectedPageId]);
 
   if (pages.length === 0) return null;
+
   return (
     <section className="sidebar-recents">
       <h2>
@@ -222,7 +226,8 @@ function RailPageButton({
   onAuxClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onContextMenu: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const drag = useDraggable({ id: page.id });
+  const drag = useDraggable({ id: page.id, disabled: READ_ONLY });
+
   return (
     <button
       ref={drag.setNodeRef}
@@ -243,6 +248,7 @@ function RailPageButton({
 }
 
 export function Sidebar() {
+  const sidebarRef = useRef<HTMLElement>(null);
   const navigation = useRef<HTMLElement>(null);
   useShortcutScope(navigation, "pages", {
     "page-copy": () => { if (READ_ONLY) return false; return copyHierarchyPages(); },
@@ -250,6 +256,28 @@ export function Sidebar() {
   });
   const rail = useLayout(sidebarRail);
   const compact = useLayout((s) => s.compact);
+  const narrowSavedWidth = useLayout((s) => s.width !== null && s.width <= SIDEBAR_NARROW_FOOTER_WIDTH);
+  const [measuredNarrow, setMeasuredNarrow] = useState<boolean | null>(null);
+  useEffect(() => {
+    const el = sidebarRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = (w: number) => {
+      const next = w > 0 ? w <= SIDEBAR_NARROW_FOOTER_WIDTH : null;
+      setMeasuredNarrow((prev) => (prev === next ? prev : next));
+    };
+    update(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const borderWidth = entry.borderBoxSize?.[0]?.inlineSize ?? el.getBoundingClientRect().width;
+      update(borderWidth);
+    });
+    ro.observe(el);
+
+  return () => ro.disconnect();
+  }, []);
+  const narrowFooter = !rail && (measuredNarrow ?? (!compact && narrowSavedWidth));
+  const mergeTools = rail || narrowFooter;
   const sidebarAction = compact ? "Close navigation" : rail ? "Expand sidebar" : "Collapse sidebar";
   const settingsShortcut = useShortcut("settings");
   const sidebarShortcut = useShortcut("sidebar");
@@ -260,19 +288,21 @@ export function Sidebar() {
   const agentsPending = useAgents((s) => s.pending);
   const hasActiveAgents = useAgents((s) => s.hasActiveAgents);
   const selectedPageId = useWorkspace((s) => s.selectedPageId);
-  const expanded = useWorkspace((s) => s.expanded);
-  const childrenMap = useWorkspace((s) => s.children);
+  const recentOpen = useLayout((s) => s.recentOpen);
   const navIndicator = useSlidingIndicator(
     navigation,
     rail ? '.rail-page[aria-current="page"]' : ".node.selected",
-    [view, selectedPageId, favorites, roots, expanded, childrenMap],
-    rail
+    [workspace?.id, view, selectedPageId, favorites, roots, recentOpen],
+    `${rail}:${workspace?.id ?? ""}`
   );
   const pickedIds = usePageSelection((s) => s.ids);
   const { createPage, showTrash, toggleFavorite } = useWorkspace.getState();
 
   const [menu, setMenu] = useState<{ x: number; y: number; page: Page } | null>(null);
   const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    setToolsMenu(null);
+  }, [mergeTools, rail]);
   const [dropTarget, setDropTarget] = useState<Drop | null>(null);
   const [dragging, setDragging] = useState<Page | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -369,11 +399,15 @@ export function Sidebar() {
   };
 
   /** Right-clicking a page outside the picked ones drops the selection first; the menu is then for that page alone. */
-  const showMenu = (x: number, y: number, page: Page) => {
+  const showMenu = useCallback((x: number, y: number, page: Page) => {
     const ids = usePageSelection.getState().ids;
     if (ids.length && !ids.includes(page.id)) clearSelection();
     setMenu({ x, y, page });
-  };
+  }, []);
+  const openRowMenu = useCallback((e: { clientX: number; clientY: number }, page: Page) => {
+    showMenu(e.clientX, e.clientY, page);
+  }, [showMenu]);
+  const treeCtxValue = useMemo(() => ({ dropTarget, openMenu: openRowMenu }), [dropTarget, openRowMenu]);
 
   /** The menu for several picked pages: what can be done to all of them at once. */
   const multiItems = (): MenuItem[] => {
@@ -412,6 +446,10 @@ export function Sidebar() {
       { label: "Save as template", shortcut: "save-template", disabled: page.kind !== "page", onSelect: () => void saveAsTemplate(page) },
       { label: "Copy link", shortcut: "copy-link", onSelect: () => void copyPageLink(page.id) },
       { label: "Add page inside", shortcut: "new-subpage", disabled: page.kind === "database" || page.kind === "dashboard", onSelect: () => void createPage(page.id) },
+      ...(!page.locked && (page.kind === "page" || page.kind === "canvas")
+        ? [{ label: page.kind === "canvas" ? "Open as page" : "Open in canvas", onSelect: () => void useWorkspace.getState().convertPageKind(page.id, page.kind === "canvas" ? "page" : "canvas") }]
+        : []),
+      ...(page.kind !== "canvas" && !READ_ONLY ? [{ label: "Send to canvas…", onSelect: () => useSendToCanvas.getState().show(page) }] : []),
       { label: page.favorite ? "Remove from favorites" : "Add to favorites", shortcut: page.favorite ? "unfavorite" : "favorite", onSelect: () => void toggleFavorite(page) },
       { label: "Move to workspace…", separated: true, disabled: page.kind !== "page", onSelect: () => usePageTransfer.getState().show([page], "move") },
       { label: "Copy to workspace…", disabled: page.kind !== "page", onSelect: () => usePageTransfer.getState().show([page], "copy") },
@@ -449,8 +487,28 @@ export function Sidebar() {
     </DragOverlay>
   );
 
+  const openToolsMenu = useMemo(
+    () =>
+      toolsMenu
+        ? [
+            { label: "Node Map", onSelect: () => useNodeMap.getState().show() },
+            ...(hasActiveAgents || agentsPending > 0
+              ? [{ label: agentsPending > 0 ? `Agents inbox (${agentsPending})` : "Agents inbox", onSelect: () => useAgents.getState().show("review") }]
+              : []),
+            { label: "Trash", separated: true, onSelect: () => void showTrash() },
+            { label: "Backups", onSelect: () => useBackupsDialog.getState().show() },
+            { label: "Import and export", onSelect: () => useTransferDialog.getState().show() },
+            ...(rail
+              ? [{ label: "Settings", shortcut: "settings", separated: true, onSelect: () => useSettingsDialog.getState().show() }]
+              : []),
+          ]
+        : [],
+    [toolsMenu, hasActiveAgents, agentsPending, showTrash, rail],
+  );
+  const openPageMenu = useMemo(() => (menu ? menuItems(menu.page) : []), [menu]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
-    <aside id="workspace-sidebar" className="sidebar" aria-label="Workspace navigation" data-density={workspaceOptions(workspace).sidebarDensity}>
+    <aside ref={sidebarRef} id="workspace-sidebar" className="sidebar" aria-label="Workspace navigation" data-density={workspaceOptions(workspace).sidebarDensity}>
       <div className="ws-row">
         <WorkspaceSwitcher iconOnly={rail} />
         <button type="button" className="icon-btn sidebar-collapse" aria-label={sidebarAction} aria-controls="workspace-sidebar" aria-expanded={!rail} aria-keyshortcuts={sidebarShortcut.aria} title={`${sidebarAction}${sidebarShortcut.label ? ` (${sidebarShortcut.label})` : ""}`} onClick={() => useLayout.getState().toggleSidebar()}>
@@ -486,7 +544,8 @@ export function Sidebar() {
             <Tree name="favorites" label="Favorites" keys={favorites.map((p) => p.id)}>
               {favorites.map((p, i) => {
                 const current = view === "page" && selectedPageId === p.id;
-                return (
+
+  return (
                   <TreeItem
                     key={p.id}
                     itemKey={p.id}
@@ -521,13 +580,10 @@ export function Sidebar() {
         )}
 
         <Recents />
-        <CanvasesSection />
 
         <section>
           <PagesToolbar />
-          <Ctx.Provider
-            value={{ dropTarget, openMenu: (e, page) => showMenu(e.clientX, e.clientY, page) }}
-          >
+          <Ctx.Provider value={treeCtxValue}>
             <DndContext
               sensors={sensors}
               collisionDetection={pointerWithin}
@@ -553,24 +609,31 @@ export function Sidebar() {
       </nav>}
 
       <footer role="toolbar" aria-label="Workspace tools" aria-orientation={rail ? "vertical" : "horizontal"}>
-        {rail ? (
-          <button
-            type="button"
-            className="foot-icon agents-launch rail-tools-btn"
-            aria-label={agentsPending > 0 ? `Workspace tools (${agentsPending} waiting in inbox)` : "Workspace tools"}
-            title="Workspace tools"
-            aria-haspopup="menu"
-            aria-expanded={toolsMenu !== null}
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              setToolsMenu((prev) => (prev ? null : { x: rect.right + 6, y: rect.top }));
-            }}
-          >
-            <svg viewBox="0 0 16 16" width="16" height="16" className="app-icon" aria-hidden="true">
-              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-            {agentsPending > 0 && <span className="agx-badge" aria-hidden="true">{agentsPending}</span>}
-          </button>
+        {mergeTools ? (
+          <>
+            <button
+              type="button"
+              className="foot-icon agents-launch rail-tools-btn"
+              aria-label={agentsPending > 0 ? `Workspace tools (${agentsPending} waiting in inbox)` : "Workspace tools"}
+              title="Workspace tools"
+              aria-haspopup="menu"
+              aria-expanded={toolsMenu !== null}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setToolsMenu((prev) => (prev ? null : rail ? { x: rect.right + 6, y: rect.top } : { x: rect.left, y: rect.top - 6 }));
+              }}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" className="app-icon" aria-hidden="true">
+                <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+              {agentsPending > 0 && <span className="agx-badge" aria-hidden="true">{agentsPending}</span>}
+            </button>
+            {!rail && (
+              <button type="button" className="foot-icon" aria-label="Settings" title={`Settings${settingsShortcut.label ? ` (${settingsShortcut.label})` : ""}`} onClick={() => useSettingsDialog.getState().show()}>
+                <Icon name="gear" />
+              </button>
+            )}
+          </>
         ) : (
           <>
             <button type="button" className={`foot-icon${view === "node-map" ? " active" : ""}`} title="Node Map" aria-label="Node Map" aria-pressed={view === "node-map"} onClick={() => useNodeMap.getState().show()}>
@@ -608,20 +671,12 @@ export function Sidebar() {
         <ContextMenu
           x={toolsMenu.x}
           y={toolsMenu.y}
-          items={[
-            { label: "Node Map", onSelect: () => useNodeMap.getState().show() },
-            ...(hasActiveAgents || agentsPending > 0
-              ? [{ label: agentsPending > 0 ? `Agents inbox (${agentsPending})` : "Agents inbox", onSelect: () => useAgents.getState().show("review") }]
-              : []),
-            { label: "Trash", separated: true, onSelect: () => void showTrash() },
-            { label: "Backups", onSelect: () => useBackupsDialog.getState().show() },
-            { label: "Import and export", onSelect: () => useTransferDialog.getState().show() },
-            { label: "Settings", shortcut: "settings", separated: true, onSelect: () => useSettingsDialog.getState().show() },
-          ]}
+          placement={rail ? "below" : "above"}
+          items={openToolsMenu}
           onClose={() => setToolsMenu(null)}
         />
       )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.page)} onClose={() => setMenu(null)} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={openPageMenu} onClose={() => setMenu(null)} />}
     </aside>
   );
 }

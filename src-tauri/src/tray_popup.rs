@@ -160,6 +160,9 @@ pub fn tray_set_appearance(app: AppHandle, appearance: TrayAppearance) -> AppRes
     };
     app.state::<TrayAppearanceState>().set(clamped.clone());
     if let Some(path) = appearance_file(&app) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
         if let Ok(json) = serde_json::to_string(&clamped) {
             let _ = std::fs::write(path, json);
         }
@@ -254,6 +257,33 @@ fn corner_y(icon: Rect, card_h: f64, icon_cy: f64, area_cy: f64) -> f64 {
     } else {
         icon.y
     }
+}
+
+/// Where the card's top-left corner goes (physical pixels) so its anchor corner sits right at
+/// the tip of the cursor (`cursor`) and grows into the roomier side of the monitor.
+pub fn place_card_at_cursor(
+    cursor: (f64, f64),
+    card: (f64, f64),
+    monitor: Rect,
+    margin: f64,
+) -> (f64, f64) {
+    let (cx, cy) = cursor;
+    let (cw, ch) = card;
+    let (mcx, mcy) = monitor.center();
+    let x = if cx >= mcx || cx + cw + margin > monitor.right() {
+        cx - cw
+    } else {
+        cx
+    };
+    let y = if cy >= mcy || cy + ch + margin > monitor.bottom() {
+        cy - ch
+    } else {
+        cy
+    };
+    (
+        clamp(x, monitor.x + margin, monitor.right() - cw - margin),
+        clamp(y, monitor.y + margin, monitor.bottom() - ch - margin),
+    )
 }
 
 /// Opens (or closes) the native tray menu next to the tray icon.
@@ -392,5 +422,51 @@ mod tests {
         assert_eq!(card_height(0, 1.0), 2.0 * 7.0 + 64.0 + 9.0);
         assert!(card_height(2, 1.35) > card_height(2, 1.0));
         assert!(card_height(2, 0.72) < card_height(2, 1.0));
+    }
+
+    #[test]
+    fn overflow_flyout_and_autohide_never_overlap_icon() {
+        // Icon inside work area (e.g. Windows 11 tray overflow flyout near bottom-right).
+        let flyout_icon = Rect {
+            x: 1750.0,
+            y: 860.0,
+            w: 32.0,
+            h: 32.0,
+        };
+        let at = place_card(flyout_icon, CARD, AREA, 6.0, 8.0);
+        assert!(!overlaps(card_rect(at), flyout_icon));
+        assert_eq!(at.1, flyout_icon.y - CARD.1 - 6.0);
+
+        // Icon inside work area near top.
+        let top_icon = Rect {
+            x: 1750.0,
+            y: 40.0,
+            w: 32.0,
+            h: 32.0,
+        };
+        let at_top = place_card(top_icon, CARD, AREA, 6.0, 8.0);
+        assert!(!overlaps(card_rect(at_top), top_icon));
+        assert_eq!(at_top.1, top_icon.bottom() + 6.0);
+    }
+
+    #[test]
+    fn cursor_tip_anchors_corner_on_each_quadrant() {
+        let monitor = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1080.0,
+        };
+        // Bottom-right taskbar: bottom-right corner of card sits at cursor tip.
+        let br = place_card_at_cursor((1810.0, 1055.0), CARD, monitor, 8.0);
+        assert_eq!(br, (1810.0 - CARD.0, 1055.0 - CARD.1));
+
+        // Top-left quadrant: top-left corner of card sits at cursor tip.
+        let tl = place_card_at_cursor((120.0, 24.0), CARD, monitor, 8.0);
+        assert_eq!(tl, (120.0, 24.0));
+
+        // Near right edge on top: grows left so it doesn't clip.
+        let tr = place_card_at_cursor((1890.0, 24.0), CARD, monitor, 8.0);
+        assert_eq!(tr, (1890.0 - CARD.0, 24.0));
     }
 }

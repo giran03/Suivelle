@@ -241,7 +241,19 @@ How memory recall and context packs behave:
   others wrote (`search`, `page_read`, `memory_recall`, `context_pack`), in the server
   instructions and in `whoami`.
 - **tasks**: `task_next` (claims for 30 minutes), `task_heartbeat`, `task_complete`, `task_fail`,
-  `task_list`, `task_create`, `todos`, `todo_promote`.
+  `task_list`, `task_create`, `todos`, `todo_promote`, `card_collab`.
+  - `card_collab` (`action`: `note | question | feedback | decision | attach | request | wait | get | read_asset`):
+    adds notes or structured questions with quick-reply options to Kanban cards, attaches media up to
+    15 MB (via `base64` or `local_path` inside `agent.asset_roots` / enabled mirror folders),
+    requests review and waits (non-blocking 500ms poll up to 600s, queuing a `"Continue: …"` task
+    if the session ends before a decision arrives), and reads back feedback or stored assets up to
+    4 MB (`read_asset`, e.g. user sketches and image redlines).
+  - `canvas_collab` (`action`: `guide | list_boards | create_board | rename_board | get_board | get_updates | add_items | update_item | batch_update | arrange | auto_fit | fit_frame | archive_item | restore_item | list_archived | draw | clear_ink | connect | remove_edge | attach_asset | comment | resolve_thread | question | request_review | wait | get_feedback | read_asset`):
+    collaborates on workspace canvas boards and database canvas views (with permanent workspace access or a per-session link) with on-demand `guide` (layout, style, gallery/masonry, files, draw, edges, scenarios, collab), one-shot rich board creation (items, questions, edges), incremental `get_updates` delta cursors, non-overlapping auto-placement, masonry gallery packing, native ink drawing & smart edges, media attachments up to 256 MB, interactive question cards, spatial pin comments, thread resolution, review requests, smart `wait` (waking on review decisions, question answers, user replies, or canvas sketches/edits with `"Continue: …"` fallback), soft-archive & restore, and smart `read_asset` (image downscaling + UTF-8 text).
+  - `page_collab` (`action`: `read | update | patch_section | attach_asset | note | question | request_review | wait | get_feedback | read_asset | open_as_canvas`):
+    interactive collaboration on any regular page, including targeted Markdown section patching, asset uploads up to 15 MB, inline structured Q&A, wait/resume waking on user input, and one-click promotion to an interactive canvas board.
+  - **Per-session links** (`session_open`, `session_status`, `session_close`):
+    always available to every connected agent. Users can mint an opaque, single-claim, in-memory link (`suivelle://session/svs_…`) from any Canvas board or Page (even in a workspace the agent cannot permanently access). Access is bound to that live MCP connection only, supports `collaborate_direct`, `collaborate_propose`, or `read_only` modes (with optional embedded-page access on canvas boards), and is revoked immediately on `session_close`, disconnect, TTL expiry, or UI revocation.
 - **janitor**: `janitor_report`.
 
 Pages as Markdown: mentions are `[Title](suivelle://page/<id>)`; `[[Title]]`, `[[Title|label]]`

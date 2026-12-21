@@ -87,7 +87,8 @@ function RecordCardBody({ row, preview, props, onOpen }: { row: RecordRow; previ
   const shown = props.filter((p) => !isEmptyValue(row.values[p.id])).slice(0, MAX_CARD_PROPS);
   return (
     <>
-      <div className="cv-card-head">
+      <div className="cv-card-head" title="Drag to move">
+        <span className="cv-item-grip" aria-hidden="true"><Icon name="grip" size={14} /></span>
         <span className="cv-card-title">{row.title || <span className="cell-placeholder">Untitled</span>}</span>
         <button type="button" className="icon-btn cv-open" aria-label={`Open ${row.title || "Untitled"}`} onClick={onOpen}>
           <Icon name="page" size={14} />

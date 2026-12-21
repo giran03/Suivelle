@@ -502,5 +502,61 @@
   "lineSpacing": {
     "name": "format_line_spacing",
     "codepoint": 57920
+  },
+  "eraser": {
+    "name": "ink_eraser",
+    "codepoint": 59088
+  },
+  "lasso": {
+    "name": "lasso_select",
+    "codepoint": 60163
+  },
+  "group": {
+    "name": "stack_group",
+    "codepoint": 62297
+  },
+  "ungroup": {
+    "name": "ungroup",
+    "codepoint": 63281
+  },
+  "lock": {
+    "name": "lock",
+    "codepoint": 59545
+  },
+  "unlock": {
+    "name": "lock_open",
+    "codepoint": 59544
+  },
+  "edgeStraight": {
+    "name": "line_end_arrow",
+    "codepoint": 63517
+  },
+  "edgeCurved": {
+    "name": "line_curve",
+    "codepoint": 63319
+  },
+  "edgeElbow": {
+    "name": "polyline",
+    "codepoint": 60347
+  },
+  "edgeDashed": {
+    "name": "line_style",
+    "codepoint": 59673
+  },
+  "fountainPen": {
+    "name": "ink_pen",
+    "codepoint": 59091
+  },
+  "highlighter": {
+    "name": "ink_highlighter",
+    "codepoint": 59089
+  },
+  "penOnly": {
+    "name": "do_not_touch",
+    "codepoint": 61872
+  },
+  "clearInk": {
+    "name": "delete_sweep",
+    "codepoint": 57708
   }
 }

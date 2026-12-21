@@ -209,6 +209,7 @@ const READ_COMMANDS = new Set([
   "shell_get_behavior", "formula_preview", "export_shape",
   "maintenance_health", "diagnostics_report", "backup_mirror_get", "app_safe_mode",
   "reminder_list", "tag_list", "tag_pages", "link_graph", "node_map_snapshot",
+  "card_review_get", "canvas_review_get", "canvas_archived_list", "agent_asset_roots_get",
   ...AGENT_READ_COMMANDS,
 ]);
 
@@ -306,6 +307,15 @@ function dispatch(cmd: string, a: any): unknown {
     }
     case "canvas_apply": return null;
     case "canvas_board_apply": return null;
+    case "canvas_board_settings_set": return { id: BOARD_ID, workspaceId: db.workspaces[0].id, name: "Studio map", settingsJson: "{}", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+    case "canvas_archived_list": return [];
+    case "canvas_item_restore": return null;
+    case "canvas_review_get": return { boardState: null, itemStates: [], threads: [] };
+    case "canvas_thread_add":
+    case "canvas_thread_resolve":
+    case "canvas_question_answer":
+    case "canvas_review_decide":
+      return null;
     case "canvas_board_list": return [{ id: BOARD_ID, workspaceId: db.workspaces[0].id, name: "Studio map", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }];
     case "canvas_board_load": {
       // A sample whiteboard: a handful of real pages as cards, a note and arrows between neighbours.
@@ -378,6 +388,7 @@ function dispatch(cmd: string, a: any): unknown {
     case "group_counts": return groupCounts(a.input);
     case "chart_data": return chartData(a.input);
     case "record_previews": return [];
+    case "board_set_order": return null;
     case "record_get": {
       const r = db.records.find((x) => x.pageId === a.pageId || x.id === a.pageId);
       if (!r) return err("not_found", "Record not found.");
@@ -471,6 +482,23 @@ function dispatch(cmd: string, a: any): unknown {
     case "shell_set_behavior": return a.behavior;
     case "formula_preview": return { resultType: null, error: null, samples: [], properties: [] };
     case "backup_set_auto": return db.workspaces;
+    case "card_review_get":
+      return {
+        pageId: a.pageId,
+        state: {
+          pageId: a.pageId,
+          status: "none",
+          summary: "",
+          decisionNote: null,
+          requestedByAgentId: null,
+          requestedByAgentName: null,
+          decidedAt: null,
+          updatedAt: "",
+          agentWaiting: false,
+        },
+        items: [],
+      };
+    case "agent_asset_roots_get": return [];
     default:
       console.warn("[showcase mock] unhandled command:", cmd, a);
       return null;

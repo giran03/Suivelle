@@ -254,6 +254,15 @@ pub fn op_name(op: &Op) -> &'static str {
     }
 }
 
+fn check_unlocked(page: &Page) -> AppResult<()> {
+    if page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before editing.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn apply_one(
     tx: &Connection,
     actor: &Actor,
@@ -321,6 +330,7 @@ fn apply_one(
             base_hash,
         } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             if page.kind == "database" {
                 return Err(AppError::Validation(
                     "A database's page holds its table; change its records instead.".into(),
@@ -345,6 +355,7 @@ fn apply_one(
         Op::RenamePage { page_id, title } => {
             validate_title(title)?;
             let mut page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             if page.title != title.trim() {
                 rec.touch(tx, &page.id, "renamed")?;
                 page.title = title.trim().to_string();
@@ -355,6 +366,7 @@ fn apply_one(
         }
         Op::MovePage { page_id, parent } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             if page.kind == "record" {
                 return Err(AppError::Validation(
                     "Records stay inside their database.".into(),
@@ -391,6 +403,7 @@ fn apply_one(
         }
         Op::TrashPage { page_id } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             rec.touch(tx, &page.id, "trashed")?;
             repo::page::soft_delete_tree(tx, &page.id, &now())?;
         }
@@ -446,6 +459,7 @@ fn apply_one(
         }
         Op::SetValues { page_id, values } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             let record_id = record_of(tx, &page.id)?;
             let before = load_rows(tx, std::slice::from_ref(&record_id))?
                 .into_iter()
@@ -484,6 +498,7 @@ fn apply_one(
         }
         Op::SetAliases { page_id, aliases } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
             rec.touch(tx, &page.id, "aliases")?;
             content::set_aliases(tx, &page, aliases)?;
         }

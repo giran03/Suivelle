@@ -1,13 +1,15 @@
 import { BackupMirror, HealthSection } from "./HealthSection";
+import { DevSection } from "./DevSection";
 import { DiagnosticsButton } from "../../components/DiagnosticsButton";
 import { ShortcutSettings } from "../shortcuts/ShortcutSettings";
-import { AgentsSettings } from "../agents/AgentsSettings";
-import { useEffect, useRef, useState } from "react";
+import { AgentsSettings, MirrorSection, type AgentSettingsTab } from "../agents/AgentsSettings";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ipc, toAppError } from "../../lib/ipc";
 import { BrandMark } from "../../components/BrandMark";
 import { Icon, type IconName } from "../../components/Icon";
-import { CHOICES, parseUiScale, UI_SCALE_MIN, UI_SCALE_MAX, usePreferences, type ChoiceKey, type ShellChoices } from "../../stores/preferences";
+import { CHOICES, parseUiScale, UI_SCALE_MIN, UI_SCALE_MAX, usePreferences, type ChoiceKey, type DateFormatPreference, type OpenLinksInPreference, type ShellChoices, type TimeFormatPreference, type WeekStartPreference } from "../../stores/preferences";
 import { useWorkspace } from "../../stores/workspace";
+import { useWorkspaceDialog } from "../workspaces/store";
 import type { ThemeSetting } from "../../types";
 import { useBackupsDialog } from "../backup/store";
 import { useFilesDialog } from "../files/store";
@@ -16,38 +18,34 @@ import { installDragScroll } from "../../lib/dragScroll";
 import { useSlidingIndicator } from "../../lib/useSlidingIndicator";
 import "./settings.css";
 import { UpdatesSection } from "../updates/Updates";
+import { useUpdates } from "../updates/store";
 import { ThemeEditor } from "./ThemeEditor";
 import { useThemes } from "./themes";
 import { radioKeys } from "./radioKeys";
 import { READ_ONLY } from "../../lib/access";
 import { seedGettingStarted } from "../onboarding/gettingStarted";
-import { PageNote, SettingsSection } from "./SettingsSection";
+import { useStartupWizard } from "../onboarding/wizardStore";
+import { ConfirmButton, PageNote, SettingsSection, Switch } from "./SettingsSection";
+import { normalizeSettingsPage, useSettingsDialog, type CanonicalSettingsPageId } from "./store";
+import { searchSettings, type SettingsSearchItem } from "./searchIndex";
 
-const PAGES: { id: string; title: string; icon: IconName }[] = [
+export { useSettingsDialog } from "./store";
+
+const PAGES: { id: CanonicalSettingsPageId; title: string; icon: IconName; groupStart?: boolean }[] = [
+  { id: "general", title: "General", icon: "monitor" },
   { id: "appearance", title: "Appearance", icon: "sun" },
-  { id: "layout", title: "Layout and motion", icon: "dashboard" },
-  { id: "editor", title: "Editor", icon: "text" },
-  { id: "window", title: "Window and startup", icon: "monitor" },
-  { id: "keyboard", title: "Shortcuts and input", icon: "keyboard" },
-  { id: "data", title: "Data and backups", icon: "layers" },
+  { id: "interface", title: "Interface", icon: "dashboard" },
+  { id: "editor", title: "Editor & Canvas", icon: "text" },
+  { id: "keyboard", title: "Shortcuts & Input", icon: "keyboard" },
+  { id: "data", title: "Data & Backups", icon: "layers", groupStart: true },
   { id: "agents", title: "Agents", icon: "agent" },
-  { id: "updates", title: "Updates", icon: "download" },
-  { id: "about", title: "About", icon: "note" },
+  { id: "updates", title: "Updates & About", icon: "download", groupStart: true },
+  ...(import.meta.env.DEV ? [{ id: "dev" as const, title: "Developer", icon: "code" as IconName, groupStart: true }] : []),
 ];
 
 function SettingsPage({ id, active, children }: { id: string; active: string; children: React.ReactNode }) {
   return <section className="set-panel" data-settings-page={id} id={`settings-panel-${id}`} role="tabpanel" aria-labelledby={`settings-tab-${id}`} hidden={id !== active} tabIndex={0}>{children}</section>;
 }
-
-function DiscardPrompt({ children, onContinue }: { children: React.ReactNode; onContinue: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (ref.current) syncDialog(ref.current, true); }, []);
-  return <dialog ref={ref} className="palette set-discard" role="alertdialog" aria-labelledby="theme-discard-title" onCancel={(e) => { e.preventDefault(); e.stopPropagation(); onContinue(); }}>{children}</dialog>;
-}
-
-import { useSettingsDialog } from "./store";
-export { useSettingsDialog } from "./store";
-
 
 declare const __APP_VERSION__: string;
 const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
@@ -57,7 +55,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
   return (
     <div className="seg" role="radiogroup" aria-label={label} onKeyDown={radioKeys}>
       {options.map(([id, text, icon]) => (
-        <button key={id} role="radio" tabIndex={tabStop === id ? 0 : -1} aria-checked={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
+        <button type="button" key={id} role="radio" tabIndex={tabStop === id ? 0 : -1} aria-checked={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
           {icon && <Icon name={icon} />}{text}
         </button>
       ))}
@@ -65,11 +63,11 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
   );
 }
 
-function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Row({ title, hint, badge, children }: { title: string; hint?: string; badge?: string; children: React.ReactNode }) {
   return (
     <div className="set-row">
       <div className="set-text">
-        <div className="set-title">{title}</div>
+        <div className="set-title">{title}{badge && <span className="set-scope-badge">{badge}</span>}</div>
         {hint && <div className="set-hint">{hint}</div>}
       </div>
       <div className="set-control">{children}</div>
@@ -121,15 +119,6 @@ function InterfaceSizeRow() {
   </Row>;
 }
 
-function Switch({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="switch">
-      <input type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.target.checked)} />
-      <span className="switch-track" aria-hidden="true" />
-    </label>
-  );
-}
-
 function WindowCornersRow() {
   const style = usePreferences((s) => s.windowCorners);
   const setStyle = usePreferences((s) => s.setWindowCorners);
@@ -157,7 +146,7 @@ function TrafficLightPositionRow() {
 }
 
 /** Starting with the computer, the tray icon, and what closing or minimizing the window does. */
-function WindowSection() {
+function StartupAndTraySections() {
   const shell = usePreferences((s) => s.shell);
   const setShell = usePreferences((s) => s.setShell);
   const [error, setError] = useState<string | null>(null);
@@ -178,9 +167,7 @@ function WindowSection() {
   const trayForced = shell.closeToTray || shell.minimizeToTray;
 
   return (
-    <section>
-      <h3>Window and startup</h3>
-      <PageNote>What Suivelle does when Windows starts, and what the window buttons do.</PageNote>
+    <>
       <SettingsSection title="Startup" icon="play" hint="Opening with your computer.">
         <Row title="Start with Windows" hint="Open Suivelle when you sign in.">
           <Switch label="Start with Windows" checked={shell.launchAtStartup} onChange={(on) => change({ launchAtStartup: on })} />
@@ -205,12 +192,13 @@ function WindowSection() {
           {error}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
 function SettingsBody() {
-  const workspaceId = useWorkspace((s) => s.workspace?.id);
+  const workspace = useWorkspace((s) => s.workspace);
+  const workspaceId = workspace?.id;
   const [creatingStarter, setCreatingStarter] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
   const legacyTheme = useWorkspace((s) => s.settings.theme);
@@ -218,23 +206,57 @@ function SettingsBody() {
   const autoBackup = useWorkspace((s) => s.settings.autoBackup);
   const setTheme = usePreferences((s) => s.setTheme);
   const setAutoBackup = useWorkspace((s) => s.setAutoBackup);
+  const spellcheck = usePreferences((s) => s.spellcheck);
+  const weekStart = usePreferences((s) => s.weekStart);
+  const dateFormat = usePreferences((s) => s.dateFormat);
+  const timeFormat = usePreferences((s) => s.timeFormat);
+  const openLinksIn = usePreferences((s) => s.openLinksIn);
   const initialSection = useSettingsDialog((s) => s.section);
-  const [page, setPage] = useState<string>(initialSection ?? "appearance");
+  const [page, setPage] = useState<CanonicalSettingsPageId>(() => normalizeSettingsPage(initialSection));
+  const [agentSubtab, setAgentSubtab] = useState<AgentSettingsTab | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ page: string; title: string; element: HTMLElement }[]>([]);
+  const [activeResult, setActiveResult] = useState(0);
   const committed = useThemes((s) => s.config);
-  const [draft, setDraft] = useState(committed);
-  const [draftMode, setDraftMode] = useState<ThemeSetting | null>(null);
-  const [preview, setPreview] = useState(true);
-  const [confirmClose, setConfirmClose] = useState(false);
+  const initialAppearanceRef = useRef({ config: committed, theme });
   const [saveError, setSaveError] = useState<string | null>(null);
-  const afterClose = useRef<(() => void) | undefined>(undefined);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
+  const updateAvailable = useUpdates((s) => Boolean(s.snapshot?.ready || s.snapshot?.available));
   const content = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLDivElement>(null);
   const [horizontalTabs, setHorizontalTabs] = useState(false);
   const tabIndicator = useSlidingIndicator(nav, '[role="tab"][aria-selected="true"]', [page, horizontalTabs], horizontalTabs);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(committed) || draftMode !== null;
+
+  const results = useMemo(() => searchSettings(query), [query]);
+  useEffect(() => { setActiveResult(0); }, [query]);
+
   const close = (after?: () => void) => useSettingsDialog.getState().requestClose(after);
+
+  const appearanceChanged =
+    JSON.stringify(committed) !== JSON.stringify(initialAppearanceRef.current.config) ||
+    theme !== initialAppearanceRef.current.theme;
+
+  const commitAppearance = (nextConfig: typeof committed, nextMode?: ThemeSetting) => {
+    setRevertNotice(null);
+    try {
+      useThemes.getState().apply(nextConfig);
+      if (nextMode) setTheme(nextMode);
+      setSaveError(null);
+    } catch {
+      setSaveError("Could not save the theme on this device. Export your theme, or try again.");
+    }
+  };
+
+  const revertAppearance = () => {
+    try {
+      useThemes.getState().apply(initialAppearanceRef.current.config);
+      setTheme(initialAppearanceRef.current.theme);
+      setSaveError(null);
+      setRevertNotice("Reverted theme changes from this session.");
+    } catch {
+      setSaveError("Could not revert the theme on this device.");
+    }
+  };
+
   const addGettingStarted = async () => {
     if (!workspaceId || READ_ONLY || creatingStarter) return;
     setCreatingStarter(true);
@@ -252,56 +274,91 @@ function SettingsBody() {
       setCreatingStarter(false);
     }
   };
-  const finish = () => { useThemes.getState().setPreview(null); useSettingsDialog.getState().finishClose(afterClose.current); };
-  const apply = () => {
-    const invalid = content.current?.querySelector<HTMLInputElement>(".theme-color-control input[aria-invalid='true']");
-    if (invalid) {
-      setSaveError("Correct the invalid hex color before applying your theme."); setPage("appearance"); setQuery("");
-      const details = invalid.closest("details"); if (details) details.open = true;
-      requestAnimationFrame(() => invalid.focus()); return false;
-    }
-    try { useThemes.getState().apply(draft); if (draftMode) setTheme(draftMode); setDraftMode(null); setSaveError(null); return true; }
-    catch { setSaveError("Could not save the theme on this device. Export your theme, or try Apply again."); return false; }
-  };
-  useEffect(() => { if (initialSection) setPage(initialSection); }, [initialSection]);
+
+  useEffect(() => {
+    if (initialSection) setPage(normalizeSettingsPage(initialSection));
+  }, [initialSection]);
+
   useEffect(() => {
     const shell = nav.current?.closest(".set-shell");
     if (!shell || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => setHorizontalTabs(entry.contentRect.width <= 700));
-    observer.observe(shell); return () => observer.disconnect();
+    observer.observe(shell);
+    return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    useThemes.getState().setPreview(dirty && preview ? draft : null, draftMode);
-  }, [draft, draftMode, dirty, preview]);
-  useEffect(() => () => useThemes.getState().setPreview(null), []);
-  useEffect(() => {
-    useSettingsDialog.setState({ closeGuard: dirty ? (after) => { afterClose.current = after; setConfirmClose(true); } : null });
-    return () => useSettingsDialog.setState({ closeGuard: null });
-  }, [dirty]);
-  useEffect(() => {
-    if (!query.trim()) { setResults([]); return; }
-    const terms = query.trim().toLowerCase().split(/\s+/);
-    const matches: typeof results = [];
-    content.current?.querySelectorAll<HTMLElement>(".set-row, .theme-color-row, .set-panel h3").forEach((element) => {
-      if (!terms.every((term) => element.textContent?.toLowerCase().includes(term))) return;
-      const owner = element.closest<HTMLElement>("[data-settings-page]")?.dataset.settingsPage;
-      const title = element.querySelector(".set-title, label")?.textContent ?? element.textContent;
-      if (owner && title) matches.push({ page: owner, title, element });
+
+  const jumpToResult = (result: SettingsSearchItem) => {
+    setPage(result.page);
+    if (result.subtab) setAgentSubtab(result.subtab);
+    setQuery("");
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const panel = content.current?.querySelector<HTMLElement>(`[data-settings-page="${result.page}"]`);
+        const target = result.selector ? panel?.querySelector<HTMLElement>(result.selector) ?? panel : panel;
+        if (!target) return;
+        const details = target.closest("details");
+        if (details) details.open = true;
+        target.scrollIntoView({ block: "center" });
+        target.classList.add("set-search-flash");
+        window.setTimeout(() => target.classList.remove("set-search-flash"), 1400);
+        const focusable = target.matches("input, button, select, [tabindex]") ? target : target.querySelector<HTMLElement>("input, button, select, [tabindex]");
+        focusable?.focus();
+      });
     });
-    setResults(matches.slice(0, 20));
-  }, [query]);
+  };
 
   return (
     <>
       <div className="set-head">
         <h2>Settings</h2>
-        <button className="icon-btn" aria-label="Close settings" onClick={() => close()}>
-          <Icon name="close" />
-        </button>
+        <div className="set-head-actions">
+          {workspace && (
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() => close(() => useWorkspaceDialog.getState().show("manage"))}
+            >
+              Workspace settings ({workspace.name}) →
+            </button>
+          )}
+          <button type="button" className="icon-btn" aria-label="Close settings" onClick={() => close()}>
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
       <div className="set-shell">
         <aside className="set-nav">
-          <label className="set-search"><Icon name="search" /><input aria-label="Search settings" placeholder="Search settings" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+          <div className="set-search">
+            <Icon name="search" />
+            <input
+              aria-label="Search settings"
+              placeholder="Search settings"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (!query.trim()) return;
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuery("");
+                } else if (e.key === "ArrowDown" && results.length) {
+                  e.preventDefault();
+                  setActiveResult((i) => (i + 1) % results.length);
+                } else if (e.key === "ArrowUp" && results.length) {
+                  e.preventDefault();
+                  setActiveResult((i) => (i - 1 + results.length) % results.length);
+                } else if (e.key === "Enter" && results[activeResult]) {
+                  e.preventDefault();
+                  jumpToResult(results[activeResult]);
+                }
+              }}
+            />
+            {query && (
+              <button type="button" className="set-search-clear" aria-label="Clear search" onClick={() => setQuery("")}>
+                <Icon name="close" size={13} />
+              </button>
+            )}
+          </div>
           <div ref={nav} role="tablist" aria-label="Settings pages" aria-orientation={horizontalTabs ? "horizontal" : "vertical"} onKeyDown={(e) => {
             const keys = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"];
             if (!keys.includes(e.key)) return;
@@ -311,153 +368,339 @@ function SettingsBody() {
             setPage(PAGES[next].id); document.getElementById(`settings-tab-${PAGES[next].id}`)?.focus();
           }}>
             <span className={`set-nav-indicator${tabIndicator.animate ? " anim" : ""}`} aria-hidden="true" style={tabIndicator.style} />
-            {PAGES.map((item) => <button type="button" role="tab" id={`settings-tab-${item.id}`} aria-controls={`settings-panel-${item.id}`} aria-selected={page === item.id} tabIndex={page === item.id ? 0 : -1} key={item.id} onClick={() => { setPage(item.id); setQuery(""); }}><Icon name={item.icon} />{item.title}</button>)}
-          </div>
-          <p className="set-nav-note">Your workspace.<br />Your way.</p>
-        </aside>
-      <div className="set-body" ref={content}>
-        {query.trim() && <div className="set-search-results" role="region" aria-label="Settings search results"><h3>Search results</h3><p className="set-hint" role="status">{results.length ? `${results.length} matching settings` : "No settings match. Try theme, font, tray, or backup."}</p>{results.map((result, i) => <button className="set-search-result" key={i} onClick={() => { setPage(result.page); setQuery(""); requestAnimationFrame(() => { const details = result.element.closest("details"); if (details) details.open = true; result.element.scrollIntoView({ block: "center" }); (result.element.querySelector<HTMLElement>("input, button, select") ?? result.element).focus(); }); }}><span>{result.title}</span><small>{PAGES.find((item) => item.id === result.page)?.title}</small></button>)}</div>}
-        <SettingsPage id="appearance" active={query.trim() ? "search" : page}>
-          <h3>Appearance</h3>
-          <PageNote>Colors and themes for the whole app. Changes preview live; Apply saves them.</PageNote>
-          <SettingsSection title="Mode" icon="sun" hint="Light, dark, or follow Windows.">
-            <Row title="Theme mode" hint="For the whole application. System follows your Windows setting.">
-              <Segmented<ThemeSetting>
-                label="Theme"
-                value={preview && draftMode ? draftMode : theme}
-                options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]}
-                onChange={setDraftMode}
-              />
-            </Row>
-          </SettingsSection>
-          <ThemeEditor config={draft} onChange={(config, mode) => { setDraft(config); if (mode) setDraftMode(mode); }} preview={preview} onPreview={setPreview} />
-        </SettingsPage>
-        <SettingsPage id="layout" active={query.trim() ? "search" : page}>
-          <h3>Layout and motion</h3>
-          <PageNote>How the app is shaped, sized and animated. Each group below changes one thing.</PageNote>
-          <SettingsSection title="Shape and lines" icon="corner-soft" hint="How round things are and how visible borders are.">
-            <ChoiceRow k="corners" />
-            <ChoiceRow k="lines" />
-          </SettingsSection>
-          <SettingsSection title="Window frame" icon="monitor" hint="The window itself and its buttons.">
-            <WindowCornersRow />
-            <WindowButtonsRow />
-            <TrafficLightPositionRow />
-          </SettingsSection>
-          <SettingsSection title="Icons" icon="star" hint="The symbols used on every button and menu.">
-            <ChoiceRow k="iconStyle" />
-            <ChoiceRow k="iconWeight" />
-            <ChoiceRow k="iconFill" />
-          </SettingsSection>
-          <SettingsSection title="Size and spacing" icon="densityNormal" hint="How much room things take.">
-            <ChoiceRow k="density" />
-            <InterfaceSizeRow />
-          </SettingsSection>
-          <SettingsSection title="Motion" icon="bolt" hint="Animations follow your Windows setting unless you change it here.">
-            <ChoiceRow k="motion" />
-          </SettingsSection>
-          <div className="set-reset"><button className="btn ghost" onClick={() => { for (const key of ["corners", "lines", "iconStyle", "iconWeight", "iconFill", "density", "uiScale", "motion"] as const) usePreferences.getState().set(key, CHOICES[key].fallback); usePreferences.getState().setWindowCorners("soft"); usePreferences.getState().setWindowControls("macos"); usePreferences.getState().setWindowControlsSide("right"); }}>Restore default layout</button></div>
-        </SettingsPage>
-
-        <SettingsPage id="editor" active={query.trim() ? "search" : page}>
-          <h3>Editor</h3>
-          <PageNote>How pages read. The sample follows every change.</PageNote>
-          <div className="set-preview doc-sample" aria-hidden="true">
-            <strong>A page reads like this</strong>
-            <p>Notes, plans and wikis share one calm column. Change the size, width, spacing or typeface below and this sample follows.</p>
-            <p>A second paragraph shows the space between blocks.</p>
-          </div>
-          <SettingsSection title="Text" icon="text" hint="The size and typeface of page text.">
-            <ChoiceRow k="textSize" />
-            <ChoiceRow k="pageFont" />
-          </SettingsSection>
-          <SettingsSection title="Page layout" icon="alignLeft" hint="How wide the column is and how airy it feels.">
-            <ChoiceRow k="pageWidth" />
-            <ChoiceRow k="pageSpacing" />
-          </SettingsSection>
-          <div className="set-reset">
-            <button className="btn ghost" onClick={() => { for (const key of ["textSize", "pageWidth", "pageSpacing", "pageFont"] as const) usePreferences.getState().set(key, CHOICES[key].fallback); }}>
-              Restore default reading settings
-            </button>
-          </div>
-        </SettingsPage>
-
-        <SettingsPage id="window" active={query.trim() ? "search" : page}><WindowSection /></SettingsPage>
-
-        <SettingsPage id="data" active={query.trim() ? "search" : page}>
-          <h3>Data and backups</h3>
-          <PageNote>Where your data lives and how it is kept safe. Everything stays on this computer.</PageNote>
-          <SettingsSection title="Backups" icon="restore" hint="Verified copies you can restore from.">
-            <Row title="Back up automatically" hint="A verified copy is kept every day.">
-              <label className="switch">
-                <input type="checkbox" checked={autoBackup} onChange={(e) => void setAutoBackup(e.target.checked)} aria-label="Back up automatically" />
-                <span className="switch-track" aria-hidden="true" />
-              </label>
-            </Row>
-            <Row title="Second copy" hint="Also save each automatic backup to another folder, such as an external drive. If it is unavailable, backups continue here.">
-              <BackupMirror />
-            </Row>
-            <Row title="Backups" hint="Create, check or restore a backup.">
-              <button className="btn" onClick={() => { close(() => useBackupsDialog.getState().show()); }}>Open backups…</button>
-            </Row>
-          </SettingsSection>
-          <SettingsSection title="Files" icon="layers" hint="Images and attachments stored with this workspace.">
-            <Row title="Files" hint="See every file in this workspace and clear out the ones nothing uses.">
-              <button className="btn" onClick={() => { close(() => useFilesDialog.getState().show()); }}>Manage files…</button>
-            </Row>
-          </SettingsSection>
-          <section className="set-section">
-            <header className="set-section-head">
-              <h4 className="set-section-title"><Icon name="chart" size={15} /><span>Storage health</span></h4>
-              <p className="set-section-hint">Everything stored on this computer, across all workspaces.</p>
-            </header>
-            <div className="set-card set-card-padded">
-          <HealthSection active={page === "data" && !query.trim()} />
-            </div>
-          </section>
-        </SettingsPage>
-
-        <SettingsPage id="agents" active={query.trim() ? "search" : page}>
-          <h3>Agents</h3>
-          <AgentsSettings active={page === "agents" && !query.trim()} />
-        </SettingsPage>
-
-        <SettingsPage id="keyboard" active={query.trim() ? "search" : page}>
-          <h3>Shortcuts and input</h3>
-          <ShortcutSettings active={page === "keyboard" && !query.trim()} />
-        </SettingsPage>
-
-        <SettingsPage id="updates" active={query.trim() ? "search" : page}><UpdatesSection /></SettingsPage>
-        <SettingsPage id="about" active={query.trim() ? "search" : page}>
-          <h3>About</h3>
-          <div className="set-about">
-            <BrandMark size={56} />
-            <div>
-              <div className="set-about-name">Suivelle</div>
-              <div className="set-about-tag">A universe for your thoughts.</div>
-              <div className="set-hint">{VERSION ? `Version ${VERSION}. ` : ""}Your notes and data stay on this computer.</div>
-            </div>
-          </div>
-          <SettingsSection title="Help" icon="note" hint="A starting point, and what to send if something breaks.">
-            <Row title="Getting started" hint="Add a fresh copy of the introductory checklist to your current workspace.">
-              <button type="button" className="btn" disabled={!workspaceId || READ_ONLY || creatingStarter} onClick={() => void addGettingStarted()}>
-                {creatingStarter ? "Creating…" : "Add Getting started page"}
+            {PAGES.map((item) => (
+              <button
+                type="button"
+                role="tab"
+                id={`settings-tab-${item.id}`}
+                aria-controls={`settings-panel-${item.id}`}
+                aria-selected={page === item.id}
+                tabIndex={page === item.id ? 0 : -1}
+                key={item.id}
+                className={item.groupStart ? "set-tab-group-start" : undefined}
+                onClick={() => { setPage(item.id); setQuery(""); }}
+              >
+                <Icon name={item.icon} />
+                <span>{item.title}</span>
+                {item.id === "updates" && updateAvailable && <span className="set-tab-dot" aria-label="Update available" />}
               </button>
-            </Row>
-            <Row title="Diagnostic report" hint="Versions, storage sizes and the recent log, to attach to a bug report. It never includes your notes.">
-              <DiagnosticsButton />
-            </Row>
-          </SettingsSection>
-          {starterError && <p className="field-error" role="alert">{starterError}</p>}
-        </SettingsPage>
+            ))}
+          </div>
+        </aside>
+        <div className="set-body" ref={content}>
+          {query.trim() && (
+            <div className="set-search-results" role="region" aria-label="Settings search results">
+              <h3>Search results</h3>
+              <p className="set-hint" role="status">
+                {results.length ? `${results.length} matching settings` : "No settings match. Try theme, font, tray, mirror, or backup."}
+              </p>
+              {results.map((result, i) => (
+                <button
+                  type="button"
+                  className={`set-search-result${i === activeResult ? " active" : ""}`}
+                  key={result.id}
+                  onMouseEnter={() => setActiveResult(i)}
+                  onClick={() => jumpToResult(result)}
+                >
+                  <span>
+                    <strong>{result.title}</strong>
+                    <span className="set-search-result-hint">{result.hint}</span>
+                  </span>
+                  <small>
+                    {result.scope === "workspace" ? "This workspace · " : ""}
+                    {PAGES.find((item) => item.id === result.page)?.title}
+                  </small>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <SettingsPage id="general" active={query.trim() ? "search" : page}>
+            <h3>General</h3>
+            <PageNote>Startup, system tray, date and time formatting, and default navigation.</PageNote>
+            <StartupAndTraySections />
+            <SettingsSection title="Date and time" icon="calendar" hint="How dates, timestamps, and new calendars display across your workspace.">
+              <Row title="Start of week" hint="Default first day of the week for new calendar blocks.">
+                <Segmented<WeekStartPreference>
+                  label="Start of week"
+                  value={weekStart}
+                  options={[["monday", "Monday"], ["sunday", "Sunday"]]}
+                  onChange={(v) => usePreferences.getState().setWeekStart(v)}
+                />
+              </Row>
+              <Row title="Date format" hint="Used in database date properties and timestamps.">
+                <Segmented<DateFormatPreference>
+                  label="Date format"
+                  value={dateFormat}
+                  options={[["short", "Oct 7, 2026"], ["iso", "2026-10-07"]]}
+                  onChange={(v) => usePreferences.getState().setDateFormat(v)}
+                />
+              </Row>
+              <Row title="Time format" hint="Used in database timestamps and scheduled times.">
+                <Segmented<TimeFormatPreference>
+                  label="Time format"
+                  value={timeFormat}
+                  options={[["24h", "24-hour"], ["12h", "12-hour"]]}
+                  onChange={(v) => usePreferences.getState().setTimeFormat(v)}
+                />
+              </Row>
+            </SettingsSection>
+            <SettingsSection title="Navigation" icon="forward" hint="How internal page links behave when clicked.">
+              <Row title="Internal page links" hint="Hold Shift while clicking to use the opposite mode.">
+                <Segmented<OpenLinksInPreference>
+                  label="Internal page links"
+                  value={openLinksIn}
+                  options={[["current", "Current view"], ["peek", "Peek preview"]]}
+                  onChange={(v) => usePreferences.getState().setOpenLinksIn(v)}
+                />
+              </Row>
+            </SettingsSection>
+            <div className="set-reset">
+              <ConfirmButton
+                label="Restore default general settings"
+                confirmLabel="Restore defaults"
+                onConfirm={() => {
+                  usePreferences.getState().setWeekStart("monday");
+                  usePreferences.getState().setDateFormat("short");
+                  usePreferences.getState().setTimeFormat("24h");
+                  usePreferences.getState().setOpenLinksIn("current");
+                }}
+              />
+            </div>
+          </SettingsPage>
+
+          <SettingsPage id="appearance" active={query.trim() ? "search" : page}>
+            <div className="set-page-head">
+              <div>
+                <h3>Appearance</h3>
+                <PageNote>Colors and themes for the whole app. Changes apply and save immediately.</PageNote>
+              </div>
+              {appearanceChanged && (
+                <button type="button" className="btn ghost small" onClick={revertAppearance}>
+                  Revert changes
+                </button>
+              )}
+            </div>
+            {saveError && <p className="field-error" role="alert">{saveError}</p>}
+            {revertNotice && <p className="set-hint" role="status">{revertNotice}</p>}
+            <SettingsSection title="Mode" icon="sun" hint="Light, dark, or follow Windows.">
+              <Row title="Theme mode" hint="For the whole application. System follows your Windows setting.">
+                <Segmented<ThemeSetting>
+                  label="Theme"
+                  value={theme}
+                  options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]}
+                  onChange={(nextMode) => commitAppearance(committed, nextMode)}
+                />
+              </Row>
+            </SettingsSection>
+            <ThemeEditor config={committed} onChange={(nextConfig, nextMode) => commitAppearance(nextConfig, nextMode)} />
+          </SettingsPage>
+
+          <SettingsPage id="interface" active={query.trim() ? "search" : page}>
+            <h3>Interface</h3>
+            <PageNote>How the app is shaped, sized, animated, and framed.</PageNote>
+            <SettingsSection title="Shape and lines" icon="corner-soft" hint="How round things are and how visible borders are.">
+              <ChoiceRow k="corners" />
+              <ChoiceRow k="lines" />
+            </SettingsSection>
+            <SettingsSection title="Icons" icon="star" hint="The symbols used on every button and menu.">
+              <ChoiceRow k="iconStyle" />
+              <ChoiceRow k="iconWeight" />
+              <ChoiceRow k="iconFill" />
+            </SettingsSection>
+            <SettingsSection title="Size and spacing" icon="densityNormal" hint="How much room things take.">
+              <ChoiceRow k="density" />
+              <InterfaceSizeRow />
+            </SettingsSection>
+            <SettingsSection title="Motion" icon="bolt" hint="Animations follow your Windows setting unless you change it here.">
+              <ChoiceRow k="motion" />
+            </SettingsSection>
+            <SettingsSection title="Window frame" icon="monitor" hint="The window itself and its titlebar buttons.">
+              <WindowCornersRow />
+              <WindowButtonsRow />
+              <TrafficLightPositionRow />
+            </SettingsSection>
+            <div className="set-reset">
+              <ConfirmButton
+                label="Restore default interface"
+                confirmLabel="Restore defaults"
+                onConfirm={() => {
+                  for (const key of ["corners", "lines", "iconStyle", "iconWeight", "iconFill", "density", "uiScale", "motion"] as const) {
+                    usePreferences.getState().set(key, CHOICES[key].fallback);
+                  }
+                  usePreferences.getState().setWindowCorners("soft");
+                  usePreferences.getState().setWindowControls("macos");
+                  usePreferences.getState().setWindowControlsSide("right");
+                }}
+              />
+            </div>
+          </SettingsPage>
+
+          <SettingsPage id="editor" active={query.trim() ? "search" : page}>
+            <h3>Editor &amp; Canvas</h3>
+            <PageNote>How pages read and behave. The sample follows every typography and layout change.</PageNote>
+            <div className="set-preview doc-sample" aria-hidden="true">
+              <strong>A page reads like this</strong>
+              <p>Notes, plans and wikis share one calm column. Change the size, width, spacing or typeface below and this sample follows.</p>
+              <p>A second paragraph shows the space between blocks.</p>
+            </div>
+            <SettingsSection title="Text" icon="text" hint="The size and typeface of page text.">
+              <ChoiceRow k="textSize" />
+              <ChoiceRow k="pageFont" />
+            </SettingsSection>
+            <SettingsSection title="Page layout" icon="alignLeft" hint="How wide the column is and how airy it feels.">
+              <ChoiceRow k="pageWidth" />
+              <ChoiceRow k="pageSpacing" />
+            </SettingsSection>
+            <SettingsSection title="Writing" icon="edit" hint="Checks and editing aids while you write.">
+              <Row title="Spellcheck" hint="Highlight misspelled words in pages and synced blocks.">
+                <Switch
+                  label="Spellcheck"
+                  checked={spellcheck}
+                  onChange={(on) => usePreferences.getState().setSpellcheck(on)}
+                />
+              </Row>
+            </SettingsSection>
+            <SettingsSection title="Canvas" icon="canvas" hint="How freeform canvas boards look and respond.">
+              <Row title="Double-click to create a sticky note" hint="Create a new sticky note when double-clicking empty space on a canvas board.">
+                <Switch
+                  label="Double-click to create a sticky note"
+                  checked={usePreferences((s) => s.canvasDoubleClickNote)}
+                  onChange={(on) => usePreferences.getState().setCanvasDoubleClickNote(on)}
+                />
+              </Row>
+              <Row title="Zoom-out skeletons and placeholders" hint="Simplify distant canvas items into placeholders and text skeletons when zoomed far out.">
+                <Switch
+                  label="Zoom-out skeletons and placeholders"
+                  checked={usePreferences((s) => s.canvasZoomPlaceholders)}
+                  onChange={(on) => usePreferences.getState().setCanvasZoomPlaceholders(on)}
+                />
+              </Row>
+            </SettingsSection>
+            <div className="set-reset">
+              <ConfirmButton
+                label="Restore default reading settings"
+                confirmLabel="Restore defaults"
+                onConfirm={() => {
+                  for (const key of ["textSize", "pageWidth", "pageSpacing", "pageFont"] as const) {
+                    usePreferences.getState().set(key, CHOICES[key].fallback);
+                  }
+                  usePreferences.getState().setSpellcheck(true);
+                  usePreferences.getState().setCanvasDoubleClickNote(false);
+                  usePreferences.getState().setCanvasZoomPlaceholders(false);
+                }}
+              />
+            </div>
+          </SettingsPage>
+
+          <SettingsPage id="keyboard" active={query.trim() ? "search" : page}>
+            <h3>Shortcuts &amp; Input</h3>
+            <ShortcutSettings active={page === "keyboard" && !query.trim()} />
+          </SettingsPage>
+
+          <SettingsPage id="data" active={query.trim() ? "search" : page}>
+            <h3>Data &amp; Backups</h3>
+            <PageNote>Where your data lives and how it is kept safe. Everything stays on this computer.</PageNote>
+            <SettingsSection
+              title="This workspace"
+              icon="layers"
+              badge={workspace ? `Workspace: ${workspace.name}` : "No workspace open"}
+              hint="Backups, attachments, and Markdown sync for the currently open workspace."
+            >
+              <Row title="Back up automatically" hint="A verified copy is kept every day.">
+                <Switch label="Back up automatically" checked={autoBackup} onChange={(on) => void setAutoBackup(on)} />
+              </Row>
+              <Row title="Files" hint="See every file in this workspace and clear out the ones nothing uses.">
+                <button type="button" className="btn" data-search-id="manage-files" onClick={() => { close(() => useFilesDialog.getState().show()); }}>Manage files…</button>
+              </Row>
+              <MirrorSection />
+            </SettingsSection>
+            <SettingsSection title="This device" icon="restore" badge="All workspaces" hint="Backup mirror, restore points, and local storage health.">
+              <Row title="Second copy" hint="Also save each automatic backup to another folder, such as an external drive. If it is unavailable, backups continue here.">
+                <BackupMirror />
+              </Row>
+              <Row title="Backups" hint="Create, check or restore a backup.">
+                <button type="button" className="btn" data-search-id="open-backups" onClick={() => { close(() => useBackupsDialog.getState().show()); }}>Open backups…</button>
+              </Row>
+              <Row title="Network & privacy" hint="Your notes and databases stay offline on this computer. Only update checks (GitHub) and the optional Jev memory filter (api.typesafe.ai) use the network.">
+                <span className="set-value" data-search-id="network-privacy">Offline-first</span>
+              </Row>
+            </SettingsSection>
+            <section className="set-section">
+              <header className="set-section-head">
+                <div className="set-section-title-row">
+                  <h4 className="set-section-title"><Icon name="chart" size={15} /><span>Storage health</span></h4>
+                  <span className="set-scope-badge">All workspaces</span>
+                </div>
+                <p className="set-section-hint">Everything stored on this computer, plus maintenance tools.</p>
+              </header>
+              <div className="set-rows set-rows-padded">
+                <HealthSection active={page === "data" && !query.trim()} />
+              </div>
+            </section>
+          </SettingsPage>
+
+          <SettingsPage id="agents" active={query.trim() ? "search" : page}>
+            <h3>Agents</h3>
+            <AgentsSettings
+              active={page === "agents" && !query.trim()}
+              requestedTab={agentSubtab}
+              onOpenData={() => setPage("data")}
+            />
+          </SettingsPage>
+
+          <SettingsPage id="updates" active={query.trim() ? "search" : page}>
+            <h3>Updates &amp; About</h3>
+            <div className="set-about">
+              <BrandMark size={56} />
+              <div>
+                <div className="set-about-name">Suivelle</div>
+                <div className="set-about-tag">A universe for your thoughts.</div>
+                <div className="set-hint">{VERSION ? `Version ${VERSION}. ` : ""}Your notes and data stay on this computer.</div>
+              </div>
+            </div>
+            <UpdatesSection />
+            <SettingsSection title="Help" icon="note" hint="A starting point, and what to send if something breaks.">
+              <Row title="Startup wizard" hint="Walk through appearance, key shortcuts, and optional local agent setup again.">
+                <button
+                  type="button"
+                  className="btn"
+                  data-search-id="startup-wizard"
+                  onClick={() => close(() => useStartupWizard.getState().show({ firstRun: false }))}
+                >
+                  Run startup wizard
+                </button>
+              </Row>
+              <Row
+                title="Getting started"
+                badge={workspace ? `Workspace: ${workspace.name}` : undefined}
+                hint="Add a fresh copy of the introductory checklist to your current workspace."
+              >
+                <button
+                  type="button"
+                  className="btn"
+                  data-search-id="getting-started"
+                  disabled={!workspaceId || READ_ONLY || creatingStarter}
+                  onClick={() => void addGettingStarted()}
+                >
+                  {creatingStarter ? "Creating…" : "Add Getting started page"}
+                </button>
+              </Row>
+              <Row title="Diagnostic report" hint="Versions, storage sizes and the recent log, to attach to a bug report. It never includes your notes.">
+                <span data-search-id="diagnostics"><DiagnosticsButton /></span>
+              </Row>
+            </SettingsSection>
+            {starterError && <p className="field-error" role="alert">{starterError}</p>}
+          </SettingsPage>
+
+          {import.meta.env.DEV && (
+            <SettingsPage id="dev" active={query.trim() ? "search" : page}>
+              <h3>Developer</h3>
+              <DevSection version={VERSION} />
+            </SettingsPage>
+          )}
+        </div>
       </div>
-      </div>
-      <footer className="set-footer">
-        <div><span role="status">{dirty ? "Theme preview · unsaved changes" : "Settings saved"}</span>{saveError && <p className="field-error" role="alert">{saveError}</p>}</div>
-        {dirty && <><button className="btn" onClick={() => { setDraft(committed); finish(); }}>Cancel</button><button className="btn primary" onClick={() => apply()}>Apply</button></>}
-        {!dirty && <button className="btn" onClick={() => close()}>Done</button>}
-      </footer>
-      {confirmClose && <DiscardPrompt onContinue={() => setConfirmClose(false)}><h3 id="theme-discard-title">Keep your theme changes?</h3><p>Apply saves your colors. Discard restores the saved theme.</p><div><button autoFocus className="btn" onClick={() => setConfirmClose(false)}>Continue editing</button><button className="btn" onClick={finish}>Discard</button><button className="btn primary" onClick={() => { if (apply()) finish(); else setConfirmClose(false); }}>Apply and close</button></div>{saveError && <p className="field-error" role="alert">{saveError}</p>}</DiscardPrompt>}
     </>
   );
 }
@@ -483,7 +726,7 @@ export function SettingsDialog() {
       onClose={(e) => { if (e.target === e.currentTarget) useSettingsDialog.getState().hide(); }}
       onCancel={(e) => { if (e.target !== e.currentTarget) return; e.preventDefault(); useSettingsDialog.getState().requestClose(); }}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) useSettingsDialog.getState().hide();
+        if (e.target === e.currentTarget) useSettingsDialog.getState().requestClose();
       }}
     >
       {open && <SettingsBody />}

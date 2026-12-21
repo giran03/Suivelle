@@ -278,6 +278,7 @@ pub fn create(conn: &mut Connection, input: DashboardCreate) -> AppResult<Dashbo
         )?,
         favorite: false,
         archived: false,
+        locked: false,
         deleted_at: None,
         revision: 1,
         created_at: stamp.clone(),

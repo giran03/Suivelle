@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { syncDialog } from "../lib/dialog";
-import { hexToHsv, hexToRgb, hsvToHex, normalizeHex, normalizeHexAlpha, hexOpacity, withOpacity, recentColors, rgbToHex } from "../lib/color";
+import { hexToHsv, hexToRgb, hsvToHex, normalizeHex, normalizeHexAlpha, hexOpacity, withOpacity, recentColors, rememberColor, rgbToHex } from "../lib/color";
 import "./color-picker.css";
 
 const PRESETS = ["#7C3AED", "#64748B", "#2563EB", "#16A34A", "#EA580C", "#DC2626", "#EC4899", "#14B8A6"];
@@ -46,9 +46,19 @@ export function ColorPicker({ initial, preview, onUse, onClose, allowOpacity = f
   const swatch = (hex: string) => <button type="button" key={hex} className="color-swatch" aria-label={`Use ${hex}`} aria-pressed={color === hex}
     style={{ background: hex, color: hexToRgb(hex).reduce((sum, n, i) => sum + n * [0.299, 0.587, 0.114][i], 0) > 150 ? "#111827" : "#FFFFFF" }}
     onClick={() => choose(hex)}>{color === hex && <Icon name="check" size={14} />}</button>;
+  const commit = () => {
+    rememberColor(color);
+    setRecents(recentColors());
+    onUse(color);
+    onClose();
+  };
   return <dialog ref={dialog} className="palette color-picker" aria-labelledby="color-picker-title"
+    onPointerDown={(e) => e.stopPropagation()}
+    onMouseDown={(e) => e.stopPropagation()}
+    onWheel={(e) => e.stopPropagation()}
+    onDoubleClick={(e) => e.stopPropagation()}
     onCancel={(e) => { e.preventDefault(); onClose(); }}
-    onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); onClose(); } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); if (valid) { onUse(color); onClose(); } } }}>
+    onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); onClose(); } else if (e.key === "Enter" && e.target instanceof HTMLInputElement) { e.preventDefault(); if (valid) commit(); } }}>
     <header><h2 id="color-picker-title">{title}</h2><button type="button" className="icon-btn" aria-label="Close color picker" onClick={onClose}><Icon name="close" /></button></header>
     <div className="color-picker-body">
       <div className="color-preview">{preview?.(color) ?? (allowOpacity && <span className="color-alpha-preview" aria-hidden="true"><i style={{ background: color }} /></span>)}<span><strong>{color}</strong><small className="picker-muted">{hint}</small></span></div>
@@ -68,6 +78,6 @@ export function ColorPicker({ initial, preview, onUse, onClose, allowOpacity = f
       <div className="color-swatches"><span>Presets</span><div role="group" aria-label="Color presets">{PRESETS.map(swatch)}</div></div>
       <div className="color-swatches"><span>Recent colors</span>{recents.filter(hex => allowOpacity || normalizeHex(hex)).length ? <div role="group" aria-label="Recent colors">{recents.filter(hex => allowOpacity || normalizeHex(hex)).map(swatch)}</div> : <p className="picker-muted">Saved custom colors appear here.</p>}</div>
     </div>
-    <footer><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!valid} onClick={() => { onUse(color); onClose(); }}>Use color</button></footer>
+    <footer><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!valid} onClick={commit}>Use color</button></footer>
   </dialog>;
 }

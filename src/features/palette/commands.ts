@@ -13,7 +13,7 @@ import { useTransferDialog } from "../transfer/store";
 import { useTemplateGallery } from "../templates/store";
 import { useLayout } from "../../stores/layout";
 import { useAppearanceUi } from "../pages/pageAppearance";
-import { useShortcutSheet } from "../shortcuts/ShortcutSheet";
+import { useShortcutSheet } from "../shortcuts/sheetStore";
 import { useSettingsDialog } from "../settings/store";
 import { useFilesDialog } from "../files/store";
 import { useQuickCapture } from "../capture/store";
@@ -72,6 +72,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: "agents-activity", title: "Agents: activity and revert", keywords: "ai agents changes history revert undo changeset", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("activity")) },
   { id: "vault-health", title: "Vault health", keywords: "janitor broken links orphans duplicates tags cleanup tidy maintenance", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("health")) },
   { id: "graph", title: "Node Map", keywords: "3d 2d global workspaces graph map links connections network backlinks", run: () => useNodeMap.getState().show() },
+  { id: "new-canvas", title: "New canvas", keywords: "create add whiteboard board draw notes", run: () => st().createCanvas(null) },
   { id: "new-database", title: "New database", keywords: "create add table records tasks", run: () => st().createDatabase(null) },
   { id: "new-dashboard", title: "New dashboard", keywords: "create add charts widgets overview kpi report", run: () => st().createDashboard(null) },
   { id: "new-from-template", title: "New from template…", keywords: "project manager tasks tracker sprint milestone software bugs", run: () => useTemplateGallery.getState().show() },
@@ -79,8 +80,29 @@ export const COMMANDS: PaletteCommand[] = [
     id: "new-subpage",
     title: "New page inside this page",
     keywords: "create add subpage child nested",
-    when: () => hasPage() && st().selectedPage!.kind === "page",
+    when: () => hasPage() && (st().selectedPage!.kind === "page" || st().selectedPage!.kind === "canvas"),
     run: () => st().createPage(st().selectedPage!.id),
+  },
+  {
+    id: "convert-to-canvas",
+    title: "Open page in canvas",
+    keywords: "whiteboard board switch view",
+    when: () => hasPage() && !st().selectedPage!.locked && st().selectedPage!.kind === "page",
+    run: () => st().convertPageKind(st().selectedPage!.id, "canvas"),
+  },
+  {
+    id: "convert-to-page",
+    title: "Open canvas as page",
+    keywords: "document editor switch view",
+    when: () => hasPage() && !st().selectedPage!.locked && st().selectedPage!.kind === "canvas",
+    run: () => st().convertPageKind(st().selectedPage!.id, "page"),
+  },
+  {
+    id: "send-to-canvas",
+    title: "Send page to canvas…",
+    keywords: "add place whiteboard board",
+    when: () => hasPage() && st().selectedPage!.kind !== "canvas",
+    run: () => void import("../canvas/SendToCanvasModal").then((m) => m.useSendToCanvas.getState().show(st().selectedPage!)),
   },
   { id: "history", title: "Page history", keywords: "versions restore previous undo changes", when: () => hasPage() && ["page", "record"].includes(st().selectedPage!.kind), run: () => useHistoryPanel.getState().toggle() },
   { id: "import", title: "Import…", keywords: "markdown csv html text files folder archive notion obsidian", run: () => useTransferDialog.getState().show("import") },
@@ -124,8 +146,8 @@ export const COMMANDS: PaletteCommand[] = [
   { id: "sidebar", title: "Collapse or expand the sidebar", keywords: "toggle collapse panel navigation", shortcut: `${modKey}+\\`, run: () => useLayout.getState().toggleSidebar() },
   { id: "outline", title: "Show or hide the outline", keywords: "headings contents toc word count words characters reading time statistics", when: () => !!useActiveEditor.getState().editor, run: () => useOutline.getState().toggle() },
   { id: "focus", title: "Focus mode", keywords: "distraction free zen write hide sidebar toolbar", shortcut: `${modKey}+Shift+\\`, run: () => useLayout.getState().toggleFocus() },
-  { id: "page-icon", title: "Change page icon…", keywords: "emoji symbol picture avatar", when: hasPage, run: () => useAppearanceUi.getState().show("icon") },
-  { id: "page-cover", title: "Change page cover…", keywords: "banner header image gradient picture", when: hasPage, run: () => useAppearanceUi.getState().show("cover") },
+  { id: "page-icon", title: "Change page icon…", keywords: "emoji symbol picture avatar", when: () => hasPage() && !st().selectedPage!.locked, run: () => useAppearanceUi.getState().show("icon") },
+  { id: "page-cover", title: "Change page cover…", keywords: "banner header image gradient picture", when: () => hasPage() && !st().selectedPage!.locked, run: () => useAppearanceUi.getState().show("cover") },
   { id: "trash", title: "Open trash", keywords: "deleted restore bin", run: () => st().showTrash() },
   { id: "reopen-tab", title: "Reopen closed tab", keywords: "undo close tab restore recent", run: async () => { if (!(await reopenClosedTab())) st().notify("No closed tab to reopen."); } },
   { id: "back", title: "Go back", keywords: "previous history", shortcut: "Alt+←", when: () => canBack(st().history), run: () => st().goBack() },
@@ -156,6 +178,19 @@ export const COMMANDS: PaletteCommand[] = [
       } catch {
         st().setError("Could not copy to the clipboard.");
       }
+    },
+  },
+  {
+    id: "share-with-agent-session",
+    title: "Share with agent (this session)",
+    keywords: "ai agent session link share board canvas page collaborate mcp",
+    when: hasPage,
+    run: async () => {
+      const page = st().selectedPage;
+      if (!page) return;
+      const targetKind = page.kind === "canvas" ? "board" : "page";
+      const { copyAgentSessionLink } = await import("../agents/ShareWithAgentPopover");
+      await copyAgentSessionLink(targetKind, page.id, page.title || undefined);
     },
   },
   { id: "theme-light", title: "Switch to light theme", keywords: "appearance color mode", run: () => st().setTheme("light") },

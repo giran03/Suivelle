@@ -1,0 +1,385 @@
+/* Interactive startup wizard */
+.wiz-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  margin: auto;
+}
+
+.wiz {
+  display: flex;
+  flex-direction: column;
+  min-height: 410px;
+  color: var(--text-primary);
+}
+
+.wiz-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wiz-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wiz-step-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--t-menu, 180ms) var(--ease-smooth-out, var(--ease-out)), color var(--t-menu, 180ms) var(--ease-smooth-out, var(--ease-out));
+}
+
+.wiz-step-dot:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.wiz-step-dot.on {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.wiz-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  transition: background var(--t-menu, 180ms) var(--ease-smooth-out, var(--ease-out)), transform var(--t-menu, 180ms) var(--ease-smooth-out, var(--ease-out));
+}
+
+.wiz-step-dot.on .wiz-dot {
+  background: var(--accent-ui);
+  transform: scale(1.2);
+}
+
+.wiz-step-dot.done .wiz-dot {
+  background: var(--success);
+}
+
+@keyframes wiz-panel-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.wiz-body {
+  flex: 1;
+  padding: 22px 24px 18px;
+  overflow-y: auto;
+  animation: wiz-panel-in var(--duration-quick, 150ms) var(--ease-smooth-out, var(--ease-out));
+}
+
+.wiz-panel {
+  display: grid;
+  gap: 14px;
+}
+
+.wiz-welcome {
+  text-align: center;
+  justify-items: center;
+}
+
+.wiz-mark {
+  display: grid;
+  place-items: center;
+  margin-bottom: 2px;
+}
+
+.wiz-panel h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.wiz-lead {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.wiz-pillars {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  text-align: left;
+}
+
+.wiz-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+}
+
+.wiz-pillar .app-icon {
+  margin-top: 2px;
+  color: var(--accent-ui);
+  flex: none;
+}
+
+.wiz-pillar > div {
+  display: grid;
+  gap: 1px;
+}
+
+.wiz-pillar strong {
+  font-size: 0.84375rem;
+  font-weight: 600;
+}
+
+.wiz-pillar span {
+  font-size: 0.78125rem;
+  color: var(--text-secondary);
+}
+
+/* Sliding segmented control matching ShareWithAgentPopover */
+.wiz-control-group {
+  display: grid;
+  gap: 8px;
+}
+
+.wiz-kicker {
+  font-size: 0.78125rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.wiz-seg {
+  --seg-idx: 0;
+  --seg-count: 3;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--seg-count), minmax(0, 1fr));
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.wiz-seg-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--seg-count));
+  border: 1px solid color-mix(in srgb, var(--accent-ui) 45%, var(--border));
+  border-radius: calc(var(--r-md) - 2px);
+  background: var(--accent-soft);
+  pointer-events: none;
+  transform: translateX(calc(var(--seg-idx) * 100%));
+  transition: transform var(--duration-fast, 250ms) var(--ease-smooth-out, var(--ease-out));
+  will-change: transform;
+}
+
+.wiz-seg-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--r-md) - 2px);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--t-menu, 180ms) var(--ease-smooth-out, var(--ease-out));
+}
+
+.wiz-text-preview {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  font-size: var(--doc-size, 1rem);
+  line-height: 1.45;
+}
+
+.wiz-text-preview strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.wiz-text-preview p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.wiz-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.wiz-seg-btn.on {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.wiz-shortcuts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.wiz-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+}
+
+.wiz-shortcut-row > div {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.wiz-shortcut-row strong {
+  font-size: 0.84375rem;
+  font-weight: 600;
+}
+
+.wiz-shortcut-row span {
+  font-size: 0.78125rem;
+  color: var(--text-secondary);
+}
+
+.wiz-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.wiz-keys kbd {
+  min-width: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--background);
+  color: var(--text-primary);
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.wiz-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  cursor: pointer;
+}
+
+.wiz-check input {
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--accent-ui);
+  cursor: pointer;
+}
+
+.wiz-check > span {
+  display: grid;
+  gap: 2px;
+}
+
+.wiz-check strong {
+  font-size: 0.84375rem;
+  font-weight: 600;
+}
+
+.wiz-check small {
+  font-size: 0.78125rem;
+  color: var(--text-secondary);
+}
+
+.wiz-agent-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+}
+
+.wiz-agent-note .app-icon {
+  margin-top: 2px;
+  color: var(--accent-ui);
+  flex: none;
+}
+
+.wiz-agent-note strong {
+  display: block;
+  font-size: 0.84375rem;
+  font-weight: 600;
+}
+
+.wiz-agent-note p {
+  margin: 2px 0 0;
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.wiz-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.wiz-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wiz-body { animation: none; }
+  .wiz-seg-thumb,
+  .wiz-seg-btn,
+  .wiz-step-dot,
+  .wiz-dot { transition: none; }
+}

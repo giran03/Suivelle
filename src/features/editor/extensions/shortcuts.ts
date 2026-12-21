@@ -7,6 +7,8 @@ import { BlockRangeSelection } from "../blockSelection";
 import { duplicateSelectedBlocks, moveSelectedBlocks } from "../blockSelectionActions";
 import { copyPlainText, pastePlainText } from "../plainText";
 import { READ_ONLY } from "../../../lib/access";
+import { useActiveEditor } from "../../../stores/activeEditor";
+import { useFindBar } from "../../find/store";
 
 /** Register every editor (including nested synced blocks) without rebuilding its state. */
 export const RebindableShortcuts = Extension.create({
@@ -33,6 +35,7 @@ export const RebindableShortcuts = Extension.create({
         paragraph: run(() => editor.state.selection instanceof BlockRangeSelection ? turnSelectedBlocksInto(editor, "paragraph") : editor.commands.setParagraph()),
         "bullet-list": run(() => editor.state.selection instanceof BlockRangeSelection ? turnSelectedBlocksInto(editor, "bullet_list") : editor.commands.toggleBulletList()),
         "ordered-list": run(() => editor.state.selection instanceof BlockRangeSelection ? turnSelectedBlocksInto(editor, "numbered_list") : editor.commands.toggleOrderedList()),
+        find: () => { if (!useActiveEditor.getState().editor) return false; useFindBar.getState().show(); },
       });
       return { destroy: stop };
     } })];

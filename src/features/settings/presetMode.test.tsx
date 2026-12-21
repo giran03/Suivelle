@@ -20,7 +20,7 @@ beforeEach(async () => {
   localStorage.clear();
   usePreferences.setState({ ...preferences, theme: "dark" }, true);
   useThemes.setState({ config: emptyTheme(), preview: null, previewMode: null, profiles: [] });
-  useSettingsDialog.setState({ open: true, section: null, closeGuard: null });
+  useSettingsDialog.setState({ open: true, section: "appearance", closeGuard: null });
   host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<SettingsDialog />));
@@ -39,113 +39,79 @@ async function click(label: string) {
   await act(async () => button!.click());
 }
 
-it("selects the first preset and offers Apply as soon as the palette mode changes", async () => {
+it("applies the light or dark mode without overwriting custom palettes when toggling Palette to edit", async () => {
+  const customConfig = emptyTheme();
+  customConfig.palettes.light.background = "#ABCDEF";
+  useThemes.setState({ config: customConfig, preview: null, previewMode: null, profiles: [] });
+
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => root.render(<SettingsDialog />));
+
   await click("Light");
-  expect(selectedTheme()).toBe("Paper");
-  expect([...host.querySelectorAll("button")].some(b => b.textContent === "Apply")).toBe(true);
-  expect(usePreferences.getState().theme).toBe("dark");
-  expect(useThemes.getState().previewMode).toBe("light");
-  expect(host.querySelector('[aria-label="Theme"] [aria-checked="true"]')?.textContent).toBe("Light");
-  expect(localStorage.getItem("suivelle.preferences")).toBeNull();
-  expect(localStorage.getItem("suivelle.themes.v1")).toBeNull();
-  expect(useThemes.getState().config).toEqual(emptyTheme());
-  await click("Apply");
-  expect(useThemes.getState().previewMode).toBeNull();
-  await click("Dark");
-  expect(useThemes.getState().previewMode).toBe("dark");
-  expect(selectedTheme()).toBe("Midnight");
-  await click("Apply");
-  expect(useThemes.getState().config.palettes.dark).toEqual(PALETTE_PRESETS.dark[0].colors);
+  expect(useThemes.getState().config.palettes.light.background).toBe("#ABCDEF");
+  expect(usePreferences.getState().theme).toBe("light");
 });
 
-it("offers Apply after switching back to an already saved default palette", async () => {
-  await click("Light"); await click("Apply");
-  await click("Dark"); await click("Apply");
-  await act(async () => usePreferences.getState().setTheme("light"));
+it("filters the theme gallery to the active palette mode and tucks extra presets behind More themes", async () => {
+  expect(host.querySelector('[aria-label="Curated dark themes"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Curated light themes"]')).toBeNull();
+  expect(host.textContent).toContain("More dark themes");
   await click("Light");
-  expect([...host.querySelectorAll("button")].some(b => b.textContent === "Apply")).toBe(true);
-  await click("Apply");
-  expect([...host.querySelectorAll("button")].some(b => b.textContent === "Apply")).toBe(false);
+  expect(host.querySelector('[aria-label="Curated light themes"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Curated dark themes"]')).toBeNull();
 });
 
-it("applies a light preset with light mode and a dark preset with dark mode", async () => {
-  await click("Light"); await click("Paper");
-  expect(usePreferences.getState().theme).toBe("dark");
-  await click("Apply");
+it("applies presets immediately and lets the user revert session changes", async () => {
+  await click("Light");
+  await click("Paper");
   expect(usePreferences.getState().theme).toBe("light");
   expect(useThemes.getState().config.palettes.light).toEqual(PALETTE_PRESETS.light[0].colors);
-  await click("Dark"); await click("Forest"); await click("Apply");
-  expect(usePreferences.getState().theme).toBe("dark");
-});
+  expect(selectedTheme()).toBe("Paper");
 
-it("can activate an already saved preset without changing its colors", async () => {
-  await click("Light"); await click("Paper"); await click("Apply");
-  await act(async () => usePreferences.getState().setTheme("dark"));
-  await click("Paper"); await click("Apply");
-  expect(usePreferences.getState().theme).toBe("light");
-});
-
-it("cancels preset changes without changing the active mode or saved colors", async () => {
-  await click("Light"); await click("Daylight"); await click("Cancel");
+  await click("Revert changes");
   expect(usePreferences.getState().theme).toBe("dark");
   expect(useThemes.getState().config).toEqual(emptyTheme());
-  expect(useThemes.getState().previewMode).toBeNull();
 });
 
-it("restores the saved mode when app preview is turned off and resumes it when enabled", async () => {
-  await click("Light");
-  expect(useThemes.getState().previewMode).toBe("light");
-  const checkbox = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.parentElement?.textContent?.includes("Preview changes in the app"))!;
-  await act(async () => checkbox.click());
-  expect(useThemes.getState().previewMode).toBeNull();
-  expect(host.querySelector('[aria-label="Theme"] [aria-checked="true"]')?.textContent).toBe("Dark");
-  await act(async () => checkbox.click());
-  expect(useThemes.getState().previewMode).toBe("light");
-  expect(usePreferences.getState().theme).toBe("dark");
-});
-
-it("stages the main Theme mode control too, including System, until Apply", async () => {
+it("applies Theme mode changes immediately, including System", async () => {
   const mode = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Theme"] button')].find(button => button.textContent === label)!;
   await act(async () => mode("Light").click());
-  expect(useThemes.getState().previewMode).toBe("light");
-  expect(usePreferences.getState().theme).toBe("dark");
-  expect(localStorage.getItem("suivelle.preferences")).toBeNull();
+  expect(usePreferences.getState().theme).toBe("light");
   await act(async () => mode("System").click());
-  expect(useThemes.getState().previewMode).toBe("system");
-  expect(usePreferences.getState().theme).toBe("dark");
-  await click("Apply");
-  expect(useThemes.getState().previewMode).toBeNull();
   expect(usePreferences.getState().theme).toBe("system");
 });
 
-it("uses the palette mode when applying an individual custom color", async () => {
+it("applies an individual custom color immediately and collapses Fine-tune by default", async () => {
+  const details = host.querySelector<HTMLDetailsElement>(".theme-fine-tune")!;
+  expect(details.open).toBe(false);
   await click("Light");
-  const input = host.querySelector<HTMLInputElement>('#color-background')!;
+  const input = host.querySelector<HTMLInputElement>("#color-background")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "#ABCDEF");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Apply");
   expect(usePreferences.getState().theme).toBe("light");
   expect(useThemes.getState().config.palettes.light.background).toBe("#ABCDEF");
 });
 
-it("keeps the current mode if saving the palette fails", async () => {
-  await click("Light"); await click("Linen");
+it("reports storage errors cleanly when saving a palette fails", async () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
-  await click("Apply");
+  await click("Light");
+  await click("Linen");
   expect(usePreferences.getState().theme).toBe("dark");
   expect(useThemes.getState().config).toEqual(emptyTheme());
   expect(host.textContent).toContain("Could not save the theme");
 });
 
-it("exports the current draft through the native save command as an importable theme", async () => {
+it("exports the current theme through the native save command as an importable file", async () => {
   const save = vi.spyOn(ipc, "exportTheme").mockResolvedValue(true);
-  await click("Light"); await click("Paper"); await click("Export theme…");
+  await click("Light");
+  await click("Paper");
+  await click("Export theme…");
   const exported = parseThemeFile(save.mock.calls[0][0]);
   expect(exported.config.palettes.light).toEqual(PALETTE_PRESETS.light[0].colors);
   expect(host.textContent).toContain("Theme exported.");
-  expect(useThemes.getState().config).toEqual(emptyTheme());
 });
 
 it("reports export cancellation and disk errors without claiming success", async () => {
@@ -157,8 +123,7 @@ it("reports export cancellation and disk errors without claiming success", async
   expect(host.textContent).toContain("Could not export the theme: Disk is full");
 });
 
-it("keeps Settings open when the import file picker is canceled", async () => {
-  // Exercise the shared native event listener as well as React's dialog handlers.
+it("keeps Settings open when the import file picker is canceled and lets Escape dismiss Settings", async () => {
   const { syncDialog } = await vi.importActual<typeof import("../../lib/dialog")>("../../lib/dialog");
   const dialog = host.querySelector<HTMLDialogElement>('[aria-label="Settings"]')!;
   dialog.showModal = () => dialog.setAttribute("open", "");
@@ -167,15 +132,6 @@ it("keeps Settings open when the import file picker is canceled", async () => {
   await act(async () => input.dispatchEvent(new Event("cancel", { bubbles: true })));
   expect(useSettingsDialog.getState().open).toBe(true);
   expect(dialog.classList.contains("is-closing")).toBe(false);
-  expect(host.querySelector('[aria-label="Settings"]')).not.toBeNull();
-  await click("Light"); await click("Paper");
-  await act(async () => input.dispatchEvent(new Event("cancel", { bubbles: true })));
-  expect(useSettingsDialog.getState().open).toBe(true);
-  expect(host.textContent).not.toContain("Keep your theme changes?");
-});
-
-it("still lets Escape dismiss the Settings dialog itself", async () => {
-  const dialog = host.querySelector<HTMLDialogElement>('[aria-label="Settings"]')!;
   await act(async () => dialog.dispatchEvent(new Event("cancel", { cancelable: true })));
   expect(useSettingsDialog.getState().open).toBe(false);
 });
@@ -220,7 +176,7 @@ it("keeps the name available for retry when saving fails", async () => {
   expect(host.textContent).toContain("Storage is full");
 });
 
-it("imports under the file name, selects it, and exports both palettes without applying", async () => {
+it("imports under the file name, selects it, and applies both palettes", async () => {
   const config = emptyTheme();
   config.palettes.light.background = "#ABCDEF80";
   config.palettes.dark.background = "#123456";
@@ -231,7 +187,7 @@ it("imports under the file name, selects it, and exports both palettes without a
   expect(useThemes.getState().profiles[0]).toMatchObject({ name: "Ocean.blue", config });
   expect(host.querySelector<HTMLSelectElement>("#saved-theme")!.value).toBe(useThemes.getState().profiles[0].id);
   expect(host.querySelector<HTMLInputElement>("#theme-name")!.value).toBe("");
-  expect(useThemes.getState().config).toEqual(emptyTheme());
+  expect(useThemes.getState().config).toEqual(config);
   await click("Export theme…");
   expect(parseThemeFile(save.mock.calls[0][0])).toEqual({ name: "Ocean.blue", config });
   await click("Remove");
@@ -246,5 +202,4 @@ it("rejects invalid or oversized imports without changing the library or name fi
   await importFile("Huge.json", "{}", 128 * 1024 + 1);
   expect(host.textContent).toContain("smaller than 128 KB");
   expect(useThemes.getState().profiles).toEqual([]);
-  expect(useThemes.getState().preview).toBeNull();
 });

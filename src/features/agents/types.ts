@@ -243,8 +243,47 @@ export interface AgentActivity {
   agentName?: string;
   tool?: string;
   pageIds?: string[];
+  databaseIds?: string[];
+  boardIds?: string[];
+  viewIds?: string[];
   proposalId?: string | null;
   proposalStatus?: "applied" | "pending" | null;
+  boardCreated?: { id: string; name: string } | null;
+}
+
+export type SessionGrantAccess = "collaborate_direct" | "collaborate_propose" | "read_only";
+export type SessionGrantTargetKind = "board" | "view" | "page";
+
+export interface SessionGrantView {
+  id: string;
+  targetKind: SessionGrantTargetKind;
+  targetId: string;
+  workspaceId: string;
+  label: string;
+  includeEmbeddedPages: boolean;
+  access: SessionGrantAccess;
+  claimed: boolean;
+  agentId: string | null;
+  agentName: string | null;
+  createdAtMs: number;
+  expiresAtMs: number;
+  idleTimeoutSecs: number;
+  remainingSecs: number;
+  neverExpires?: boolean;
+}
+
+export interface CreateSessionGrantInput {
+  targetKind: SessionGrantTargetKind;
+  targetId: string;
+  includeEmbeddedPages?: boolean;
+  access?: SessionGrantAccess;
+  ttlSecs?: number;
+  idleSecs?: number;
+}
+
+export interface CreateSessionGrantResult {
+  grant: SessionGrantView;
+  link: string;
 }
 
 /** Agent apps on this computer (Settings > Agents > Connect apps). */

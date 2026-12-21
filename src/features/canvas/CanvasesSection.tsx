@@ -6,6 +6,7 @@ import { READ_ONLY } from "../../lib/access";
 import { useLayout } from "../../stores/layout";
 import { useWorkspace } from "../../stores/workspace";
 import type { CanvasBoard } from "../../types";
+import { copyAgentSessionLink } from "../agents/ShareWithAgentPopover";
 import "./canvas-boards.css";
 import { useBoards } from "./store";
 
@@ -31,6 +32,7 @@ export function CanvasesSection() {
     ...(READ_ONLY
       ? []
       : [
+          { label: "Copy agent session link", onSelect: () => void copyAgentSessionLink("board", board.id, board.name) },
           { label: "Rename", onSelect: () => setRenaming(board.id) },
           { label: "Duplicate", onSelect: () => void useBoards.getState().duplicate(board.id) },
           { label: "Delete canvas…", danger: true, separated: true, onSelect: () => setConfirming(board.id) },

@@ -58,9 +58,23 @@ fn install_deep_links(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Er
     app.manage(pending);
     let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
-        shell::show_window(&handle);
-        for url in event.urls() {
-            let _ = tauri::Emitter::emit(&handle, "open-link", url.as_str());
+        if !shell::is_parking()
+            && shell::is_webview_ready()
+            && handle.get_webview_window("main").is_some()
+        {
+            shell::show_window(&handle);
+            for url in event.urls() {
+                let _ = tauri::Emitter::emit(&handle, "open-link", url.as_str());
+            }
+        } else {
+            {
+                let pending = handle.state::<PendingLinks>();
+                let mut guard = pending.0.lock().unwrap_or_else(|e| e.into_inner());
+                for url in event.urls() {
+                    guard.push(url.to_string());
+                }
+            }
+            shell::show_window(&handle);
         }
     });
     Ok(())
@@ -69,6 +83,7 @@ fn install_deep_links(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Er
 /// The links that launched the app, handed over once.
 #[tauri::command]
 fn deep_link_take(state: tauri::State<'_, PendingLinks>) -> Vec<String> {
+    shell::mark_webview_ready();
     std::mem::take(&mut *state.0.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -257,6 +272,7 @@ pub fn run() {
             Some(vec![shell::AUTOSTART_ARG]),
         ))
         .manage(shell::ShellState::default())
+        .manage(shell::PendingTrayPage::default())
         .manage(tray_popup::TrayRecent::default())
         .manage(tray_popup::TrayAppearanceState::default())
         .on_window_event(shell::on_window_event)
@@ -269,44 +285,26 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            // Make the webview behave like an app: no browser menu (including embedded documents and
-            // media), and no browser shortcuts (print, save page, view source, reload, find, zoom and so on).
-            // Release builds only for the shortcuts, so developer tools stay reachable while developing.
-            #[cfg(windows)]
-            if let Some(window) = app.get_webview_window("main") {
-                window.with_webview(|webview| unsafe {
-                    let result = webview
-                        .controller()
-                        .CoreWebView2()
-                        .and_then(|view| view.Settings())
-                        .and_then(|settings| {
-                            settings.SetAreDefaultContextMenusEnabled(false)?;
-                            settings.SetIsZoomControlEnabled(false)?;
-                            #[cfg(not(debug_assertions))]
-                            {
-                                use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
-                                use windows_core::Interface;
-                                settings
-                                    .cast::<ICoreWebView2Settings3>()?
-                                    .SetAreBrowserAcceleratorKeysEnabled(false)?;
-                            }
-                            Ok(())
-                        });
-                    if let Err(error) = result {
-                        tracing::error!(%error, "could not apply the webview app-mode settings");
-                    }
-                })?;
-            }
             let data_dir = app.path().app_data_dir()?.join("data");
             init_logging(&data_dir.join("logs"));
+            tracing::info!("Suivelle starting up");
             let paths = backup::Paths::new(&data_dir);
             app.manage(backup::Paths::new(&data_dir));
             app.manage(commands::PendingRestore::default());
             app.manage(commands::ImportSessions::default());
-            updates::init(app.handle())?;
+            if let Err(e) = updates::init(app.handle()) {
+                tracing::error!(error = %e, "updates::init failed");
+                return Err(e.into());
+            }
             tray_popup::init_appearance(app.handle());
-            shell::init(app.handle())?;
-            install_deep_links(app)?;
+            if let Err(e) = shell::init(app.handle()) {
+                tracing::error!(error = %e, "shell::init failed");
+                return Err(e.into());
+            }
+            if let Err(e) = install_deep_links(app) {
+                tracing::error!(error = %e, "install_deep_links failed");
+                return Err(e);
+            }
             app.manage(files::AttachmentStore {
                 root: data_dir.join("attachments"),
             });
@@ -389,6 +387,8 @@ pub fn run() {
             commands::workspace_delete,
             commands::workspace_update_settings,
             commands::page_create,
+            commands::page_create_canvas,
+            commands::page_set_kind,
             commands::page_update,
             commands::page_move,
             commands::page_restore,
@@ -410,7 +410,9 @@ pub fn run() {
             commands::datafix::property_duplicate,
             shell::shell_set_behavior,
             shell::shell_get_behavior,
+            shell::shell_tray_park_ready,
             shell::tray_set_recent,
+            shell::tray_take_pending_page,
             tray_popup::tray_set_appearance,
             commands::content::attachment_list,
             commands::content::attachment_delete_unused,
@@ -451,6 +453,17 @@ pub fn run() {
             commands::agents::client_disconnect,
             commands::agents::subagents_scan,
             commands::agents::subagents_import,
+            commands::agents::card_review_get,
+            commands::agents::card_thread_add,
+            commands::agents::card_thread_resolve,
+            commands::agents::card_review_decide,
+            commands::agents::card_thread_promote_memory,
+            commands::agents::agent_asset_roots_get,
+            commands::agents::agent_asset_roots_set,
+            commands::agents::agent_session_create,
+            commands::agents::agent_session_list,
+            commands::agents::agent_session_revoke,
+            commands::agents::agent_session_revoke_all,
             commands::maintenance::maintenance_health,
             commands::maintenance::maintenance_sweep,
             commands::maintenance::maintenance_compact,
@@ -510,6 +523,7 @@ pub fn run() {
             commands::backup_restore,
             commands::record_duplicate,
             commands::view_update,
+            commands::board_set_order,
             commands::view_create,
             commands::view_delete,
             commands::view_duplicate,
@@ -521,7 +535,16 @@ pub fn run() {
             commands::canvas_board_duplicate,
             commands::canvas_board_delete,
             commands::canvas_board_load,
+            commands::canvas_board_item_count,
             commands::canvas_board_apply,
+            commands::canvas_board_settings_set,
+            commands::canvas_archived_list,
+            commands::canvas_item_restore,
+            commands::canvas_review_get,
+            commands::canvas_thread_add,
+            commands::canvas_thread_resolve,
+            commands::canvas_question_answer,
+            commands::canvas_review_decide,
             commands::block_delete,
             queries::workspace_get,
             queries::workspace_list,
@@ -560,22 +583,61 @@ pub fn run() {
             queries::backup_preview,
         ])
         .build(context)
-        .expect("error while building Suivelle")
+        .unwrap_or_else(|e| {
+            tracing::error!(error = %e, "error while building Suivelle");
+            #[cfg(windows)]
+            {
+                use std::os::windows::ffi::OsStrExt;
+                use windows::core::PCWSTR;
+                use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+                let title: Vec<u16> = std::ffi::OsStr::new("Suivelle")
+                    .encode_wide()
+                    .chain(Some(0))
+                    .collect();
+                let msg: Vec<u16> = std::ffi::OsStr::new(&format!(
+                    "Suivelle could not start:\n\n{e}"
+                ))
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+                unsafe {
+                    MessageBoxW(None, PCWSTR(msg.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR);
+                }
+            }
+            panic!("error while building Suivelle: {e}");
+        })
         .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                let writable = app.try_state::<SafeMode>().is_some_and(|m| m.0.is_none());
-                if let Some(db) = app.try_state::<database::Db>().filter(|_| writable) {
-                    if let Ok(conn) = db.0.lock() {
-                        database::close_cleanly(&conn);
+            match event {
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    if code.is_none() && shell::is_in_tray() {
+                        api.prevent_exit();
                     }
                 }
-                // Closing during background preparation is not a clean database session.
-                if let Some(marker) = app
-                    .try_state::<SessionMarker>()
-                    .filter(|_| app.try_state::<SafeMode>().is_some())
-                {
-                    let _ = std::fs::remove_file(&marker.0);
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen {
+                    has_visible_windows,
+                    ..
+                } => {
+                    if !has_visible_windows {
+                        shell::show_window(app);
+                    }
                 }
+                tauri::RunEvent::Exit => {
+                    let writable = app.try_state::<SafeMode>().is_some_and(|m| m.0.is_none());
+                    if let Some(db) = app.try_state::<database::Db>().filter(|_| writable) {
+                        if let Ok(conn) = db.0.lock() {
+                            database::close_cleanly(&conn);
+                        }
+                    }
+                    // Closing during background preparation is not a clean database session.
+                    if let Some(marker) = app
+                        .try_state::<SessionMarker>()
+                        .filter(|_| app.try_state::<SafeMode>().is_some())
+                    {
+                        let _ = std::fs::remove_file(&marker.0);
+                    }
+                }
+                _ => {}
             }
         });
 }

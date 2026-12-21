@@ -71,6 +71,16 @@ pub fn begin(
 
 /// Keeps a waiting session marked as present, and returns the decision once made.
 pub fn poll(conn: &Connection, agent: &Agent, id: &str) -> AppResult<Option<String>> {
+    poll_with_renew(conn, agent, id, true)
+}
+
+/// Polls for a proposal decision, renewing `waiting_until` only when `do_renew` is true.
+pub fn poll_with_renew(
+    conn: &Connection,
+    agent: &Agent,
+    id: &str,
+    do_renew: bool,
+) -> AppResult<Option<String>> {
     let p = own(conn, agent, id)?;
     if p.status != "pending" {
         conn.execute(
@@ -79,7 +89,9 @@ pub fn poll(conn: &Connection, agent: &Agent, id: &str) -> AppResult<Option<Stri
         )?;
         return Ok(Some(outcome(&p)));
     }
-    renew(conn, id)?;
+    if do_renew {
+        renew(conn, id)?;
+    }
     Ok(None)
 }
 

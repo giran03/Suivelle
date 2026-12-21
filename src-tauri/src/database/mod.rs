@@ -108,6 +108,31 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "agent_token_analytics",
         include_str!("../../migrations/0021_agent_token_analytics.sql"),
     ),
+    (
+        22,
+        "board_order",
+        include_str!("../../migrations/0022_board_order.sql"),
+    ),
+    (
+        23,
+        "card_review",
+        include_str!("../../migrations/0023_card_review.sql"),
+    ),
+    (
+        24,
+        "page_lock",
+        include_str!("../../migrations/0024_page_lock.sql"),
+    ),
+    (
+        25,
+        "canvas_v2",
+        include_str!("../../migrations/0025_canvas_v2.sql"),
+    ),
+    (
+        26,
+        "canvas_pages",
+        include_str!("../../migrations/0026_canvas_pages.sql"),
+    ),
 ];
 
 /// The schema version a fully migrated database has.
@@ -254,6 +279,21 @@ fn quick_check(conn: &Connection) -> AppResult<()> {
     Ok(())
 }
 
+struct ForeignKeysOff<'a>(&'a Connection);
+
+impl<'a> ForeignKeysOff<'a> {
+    fn new(conn: &'a Connection) -> AppResult<Self> {
+        conn.pragma_update(None, "foreign_keys", "OFF")?;
+        Ok(Self(conn))
+    }
+}
+
+impl Drop for ForeignKeysOff<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.pragma_update(None, "foreign_keys", "ON");
+    }
+}
+
 pub fn migrate(conn: &mut Connection) -> AppResult<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -271,8 +311,59 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
         return Err(AppError::Validation("This database was opened by a newer version of Suivelle. Install that version or restore a compatible backup before opening it.".into()));
     }
     for (version, name, sql) in MIGRATIONS.iter().filter(|m| m.0 > current) {
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
+        let needs_fk_off = matches!(*version, 25 | 26);
+        let _fk_guard = if needs_fk_off {
+            Some(ForeignKeysOff::new(conn)?)
+        } else {
+            None
+        };
+        let tx = conn.unchecked_transaction()?;
+        if *version == 25 {
+            let has_meta: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('db_canvas_item') WHERE name = 'meta_json')",
+                [],
+                |r| r.get(0),
+            )?;
+            let has_canvas_board: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_board')",
+                [],
+                |r| r.get(0),
+            )?;
+            if !has_meta && has_canvas_board {
+                tx.execute_batch(sql)?;
+            }
+        } else if *version == 26 {
+            let has_col: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('page') WHERE name = 'canvas_settings_json')",
+                [],
+                |r| r.get(0),
+            )?;
+            if !has_col {
+                tx.execute_batch(
+                    "ALTER TABLE page ADD COLUMN canvas_settings_json TEXT NOT NULL DEFAULT '{}';",
+                )?;
+            }
+            let has_canvas_board: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_board')",
+                [],
+                |r| r.get(0),
+            )?;
+            if has_canvas_board {
+                let has_settings_json: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('canvas_board') WHERE name = 'settings_json')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if has_settings_json {
+                    tx.execute_batch(sql)?;
+                } else {
+                    // A replay from <= v15 on an already-v26 DB recreates an empty pre-v25 canvas_board.
+                    tx.execute_batch("DROP TABLE IF EXISTS canvas_board;")?;
+                }
+            }
+        } else {
+            tx.execute_batch(sql)?;
+        }
         // Data a migration cannot derive in SQL alone.
         if *version == 11 {
             crate::search::index::backfill_tags(&tx)?;
@@ -319,6 +410,7 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
                 ("agent_audit", "jev_ms", "INTEGER NOT NULL DEFAULT 0"),
                 ("agent_audit", "jev_pruned", "INTEGER NOT NULL DEFAULT 0"),
             ],
+            24 => &[("page", "locked", "INTEGER NOT NULL DEFAULT 0")],
             _ => &[],
         };
         for (table, column, kind) in columns {
@@ -337,7 +429,20 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
             rusqlite::params![version, name, crate::domain::now()],
         )?;
+        if needs_fk_off {
+            let mut stmt = tx.prepare("PRAGMA foreign_key_check")?;
+            let mut rows = stmt.query([])?;
+            if let Some(row) = rows.next()? {
+                let table: String = row.get(0)?;
+                let rowid: i64 = row.get(1)?;
+                let parent: String = row.get(2)?;
+                return Err(AppError::Internal(format!(
+                    "migration {version} failed foreign_key_check: {table} (rowid {rowid}) -> {parent}"
+                )));
+            }
+        }
         tx.commit()?;
+        drop(_fk_guard);
         tracing::info!(version, name, "applied migration");
     }
     Ok(())
@@ -506,5 +611,141 @@ mod tests {
         assert_eq!(name, "kept");
         drop((conn, copy));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn page_lock_migration_defaults_existing_rows_to_false() {
+        let mut conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO workspace (id, name, created_at, updated_at) VALUES ('w', 'W', 't', 't');
+             INSERT INTO page (id, workspace_id, title, position, created_at, updated_at) VALUES ('p', 'w', 'Old', 0, 't', 't');
+             ALTER TABLE page DROP COLUMN locked;
+             DELETE FROM schema_migrations WHERE version >= 24;",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let page = crate::repositories::page::get(&conn, "p")
+            .unwrap()
+            .unwrap();
+        assert!(!page.locked);
+    }
+
+    #[test]
+    fn canvas_v2_and_pages_migration_preserves_seeded_v24_data_and_checks_fks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        configure(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                applied_at TEXT NOT NULL
+            )",
+        )
+        .unwrap();
+        for (version, name, sql) in MIGRATIONS.iter().filter(|m| m.0 <= 24) {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(sql).unwrap();
+            if *version == 17 {
+                let has: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('page') WHERE name = 'created_by')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                if !has {
+                    tx.execute_batch("ALTER TABLE page ADD COLUMN created_by TEXT;")
+                        .unwrap();
+                }
+            } else if *version == 24 {
+                let has: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('page') WHERE name = 'locked')",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                if !has {
+                    tx.execute_batch("ALTER TABLE page ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;")
+                        .unwrap();
+                }
+            }
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, 't')",
+                rusqlite::params![version, name],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        assert_eq!(schema_version(&conn).unwrap(), 24);
+
+        conn.execute_batch(
+            "INSERT INTO workspace (id, name, created_at, updated_at) VALUES ('w1', 'Work', 't', 't');
+             INSERT INTO page (id, workspace_id, title, position, created_at, updated_at, kind)
+                 VALUES ('p1', 'w1', 'Note', 0, 't', 't', 'page');
+             INSERT INTO page (id, workspace_id, title, position, created_at, updated_at, kind)
+                 VALUES ('dbp1', 'w1', 'DB', 1, 't', 't', 'database');
+             INSERT INTO page (id, workspace_id, parent_page_id, title, position, created_at, updated_at, kind)
+                 VALUES ('recp1', 'w1', 'dbp1', 'Rec', 0, 't', 't', 'record');
+             INSERT INTO db_database (id, workspace_id, page_id, created_at, updated_at) VALUES ('db1', 'w1', 'dbp1', 't', 't');
+             INSERT INTO db_view (id, database_id, name, type, position, created_at, updated_at)
+                 VALUES ('v1', 'db1', 'Canvas', 'canvas', 0, 't', 't');
+             INSERT INTO db_record (id, database_id, page_id, unique_id, created_at)
+                 VALUES ('r1', 'db1', 'recp1', 1, 't');
+             INSERT INTO canvas_board (id, workspace_id, name, created_at, updated_at)
+                 VALUES ('b1', 'w1', 'Board One', 't', 't');
+             INSERT INTO canvas_board_item (id, board_id, kind, page_id, text, x, y, w, h, z)
+                 VALUES ('bi1', 'b1', 'page', 'p1', '', 10, 20, 200, 100, 1),
+                        ('bi2', 'b1', 'note', NULL, 'hello', 300, 20, 200, 100, 2);
+             INSERT INTO canvas_board_edge (id, board_id, from_item, to_item, label)
+                 VALUES ('be1', 'b1', 'bi1', 'bi2', 'rel');
+             INSERT INTO db_canvas_item (id, view_id, kind, record_id, text, x, y, w, h, z)
+                 VALUES ('di1', 'v1', 'record', 'r1', '', 10, 20, 200, 100, 1),
+                        ('di2', 'v1', 'note', NULL, 'db note', 300, 20, 200, 100, 2);
+             INSERT INTO db_canvas_edge (id, view_id, from_item, to_item, label)
+                 VALUES ('de1', 'v1', 'di1', 'di2', 'link');",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), latest_version());
+
+        let fk_on: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        assert_eq!(fk_on, 1);
+
+        let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
+        let fk_rows = fk_stmt.query_map([], |_| Ok(())).unwrap().count();
+        assert_eq!(fk_rows, 0);
+
+        let board_table_exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'canvas_board')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!board_table_exists);
+
+        let (kind, title): (String, String) = conn
+            .query_row("SELECT kind, title FROM page WHERE id = 'b1'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(kind, "canvas");
+        assert_eq!(title, "Board One");
+
+        let bi_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM canvas_board_item WHERE board_id = 'b1'", [], |r| r.get(0))
+            .unwrap();
+        let be_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM canvas_board_edge WHERE board_id = 'b1'", [], |r| r.get(0))
+            .unwrap();
+        let di_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM db_canvas_item WHERE view_id = 'v1'", [], |r| r.get(0))
+            .unwrap();
+        let de_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM db_canvas_edge WHERE view_id = 'v1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!((bi_count, be_count, di_count, de_count), (2, 1, 2, 1));
     }
 }

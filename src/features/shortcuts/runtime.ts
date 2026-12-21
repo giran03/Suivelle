@@ -29,7 +29,7 @@ export function installInputRouter(workspace: Handlers, enabled: () => boolean) 
     const openModal = document.querySelector("dialog[open], [data-popover]");
     if (openModal && !modal) {
       // A menu or popover closes itself on a press outside it; swallowing that press here would leave it open.
-      if (!keyEvent && openModal.matches('[role="menu"], .popover')) return;
+      if (!keyEvent && openModal.matches('[role="menu"], .popover, [data-popover]')) return;
       event.preventDefault(); event.stopImmediatePropagation();
       return;
     }

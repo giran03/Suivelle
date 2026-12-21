@@ -7,13 +7,14 @@
 use super::service::load_view_by_id;
 use crate::domain::{new_id, now, validate_id, validate_name};
 use crate::errors::{AppError, AppResult};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const MAX_ITEMS: i64 = 1_000;
-pub const MAX_EDGES: i64 = 3_000;
-const MAX_TEXT: usize = 5_000;
+pub const MAX_ITEMS: i64 = 2_500;
+pub const MAX_EDGES: i64 = 6_000;
+const MAX_TEXT: usize = 10_000;
+const MAX_META_BYTES: usize = 65_536;
 const MAX_COORD: f64 = 1_000_000.0;
 const MIN_SIZE: f64 = 40.0;
 const MAX_SIZE: f64 = 4_000.0;
@@ -22,11 +23,19 @@ fn bad<T>(msg: impl Into<String>) -> AppResult<T> {
     Err(AppError::Validation(msg.into()))
 }
 
+fn default_json_obj() -> String {
+    "{}".to_string()
+}
+
+fn default_author_kind() -> String {
+    "user".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasItem {
     pub id: String,
-    /// `record` (views only), `page` (boards only), `note` or `image`.
+    /// `record` (views only), `page` (boards only), `note`, `question`, `image`, `asset`, `sketch`, `paper`, `frame`, `link`, or `ink`.
     pub kind: String,
     #[serde(default)]
     pub record_id: Option<String>,
@@ -44,6 +53,52 @@ pub struct CanvasItem {
     pub z: i64,
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default = "default_json_obj")]
+    pub meta_json: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub archived_at: Option<String>,
+    #[serde(default = "default_author_kind")]
+    pub author_kind: String,
+    #[serde(default)]
+    pub author_id: Option<String>,
+    #[serde(default)]
+    pub author_name: String,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+impl Default for CanvasItem {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: "note".to_string(),
+            record_id: None,
+            page_id: None,
+            text: String::new(),
+            attachment_hash: None,
+            x: 0.0,
+            y: 0.0,
+            w: 200.0,
+            h: 120.0,
+            z: 0,
+            color: None,
+            meta_json: default_json_obj(),
+            parent_id: None,
+            locked: false,
+            archived_at: None,
+            author_kind: default_author_kind(),
+            author_id: None,
+            author_name: String::new(),
+            created_at: None,
+            updated_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -54,6 +109,20 @@ pub struct CanvasEdge {
     pub to_item: String,
     #[serde(default)]
     pub label: String,
+    #[serde(default = "default_json_obj")]
+    pub style_json: String,
+}
+
+impl Default for CanvasEdge {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            from_item: String::new(),
+            to_item: String::new(),
+            label: String::new(),
+            style_json: default_json_obj(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -64,6 +133,7 @@ pub struct CanvasData {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum CanvasOp {
     UpsertItem { item: CanvasItem },
     DeleteItem { id: String },
@@ -78,6 +148,24 @@ fn finite_in(v: f64, lo: f64, hi: f64, what: &str) -> AppResult<f64> {
     Ok(v)
 }
 
+fn check_json_obj(raw: &str, what: &str) -> AppResult<()> {
+    if raw.len() > MAX_META_BYTES {
+        return bad(format!("{what} exceeds 64 KB"));
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(raw).map_err(|_| AppError::Validation(format!("invalid {what}")))?;
+    if !parsed.is_object() {
+        return bad(format!("{what} must be a JSON object"));
+    }
+    Ok(())
+}
+
+fn valid_hash(h: Option<&str>) -> bool {
+    h.is_some_and(|h| {
+        !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 fn check_item(i: &CanvasItem, scope: Scope) -> AppResult<()> {
     validate_id(&i.id, "canvas item")?;
     finite_in(i.x, -MAX_COORD, MAX_COORD, "x")?;
@@ -85,11 +173,18 @@ fn check_item(i: &CanvasItem, scope: Scope) -> AppResult<()> {
     finite_in(i.w, MIN_SIZE, MAX_SIZE, "width")?;
     finite_in(i.h, MIN_SIZE, MAX_SIZE, "height")?;
     if i.text.chars().count() > MAX_TEXT {
-        return bad("a note can hold at most 5,000 characters");
+        return bad(format!("a note can hold at most {MAX_TEXT} characters"));
     }
     if i.color.as_deref().is_some_and(|c| c.len() > 32) {
         return bad("invalid color");
     }
+    if let Some(pid) = i.parent_id.as_deref() {
+        validate_id(pid, "parent item")?;
+        if pid == i.id {
+            return bad("an item cannot be its own parent");
+        }
+    }
+    check_json_obj(&i.meta_json, "metaJson")?;
     match (i.kind.as_str(), scope) {
         ("record", Scope::View(_)) => match i.record_id.as_deref() {
             Some(r) => validate_id(r, "record"),
@@ -99,15 +194,12 @@ fn check_item(i: &CanvasItem, scope: Scope) -> AppResult<()> {
             Some(p) => validate_id(p, "page"),
             None => bad("a page card needs a page"),
         },
-        ("note", _) => Ok(()),
-        ("image", _) => {
-            let ok = i.attachment_hash.as_deref().is_some_and(|h| {
-                !h.is_empty() && h.len() <= 128 && h.bytes().all(|b| b.is_ascii_alphanumeric())
-            });
-            if ok {
+        ("note" | "question" | "frame" | "link" | "paper" | "ink", _) => Ok(()),
+        ("image" | "asset" | "sketch", _) => {
+            if valid_hash(i.attachment_hash.as_deref()) {
                 Ok(())
             } else {
-                bad("an image needs an attachment")
+                bad("an image or asset needs an attachment")
             }
         }
         _ => bad("unknown canvas item kind"),
@@ -164,7 +256,7 @@ fn canvas_view(conn: &Connection, view_id: &str) -> AppResult<super::DbView> {
 fn check_board(conn: &Connection, board_id: &str) -> AppResult<()> {
     validate_id(board_id, "board")?;
     let here: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM canvas_board WHERE id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM page WHERE id = ?1 AND kind = 'canvas' AND deleted_at IS NULL)",
         [board_id],
         |r| r.get(0),
     )?;
@@ -187,26 +279,59 @@ pub fn load_board(conn: &Connection, board_id: &str) -> AppResult<CanvasData> {
     load_scope(conn, Scope::Board(board_id))
 }
 
+/// Counts non-archived canvas items on a page's board (excluding the page's own default card),
+/// even when the page is currently viewed in normal `page` mode.
+pub fn count_board_items(conn: &Connection, board_id: &str) -> AppResult<u32> {
+    validate_id(board_id, "board")?;
+    let count: u32 = conn.query_row(
+        "SELECT COUNT(*)
+         FROM canvas_board_item i
+         LEFT JOIN page p ON p.id = i.page_id
+         WHERE i.board_id = ?1
+           AND i.archived_at IS NULL
+           AND NOT (i.kind = 'page' AND i.page_id = ?1)
+           AND (i.page_id IS NULL OR p.deleted_at IS NULL)",
+        [board_id],
+        |r| r.get(0),
+    )?;
+    Ok(count)
+}
+
 fn load_scope(conn: &Connection, scope: Scope) -> AppResult<CanvasData> {
+    load_scope_filtered(conn, scope, false)
+}
+
+pub fn load_scope_filtered(
+    conn: &Connection,
+    scope: Scope,
+    include_archived: bool,
+) -> AppResult<CanvasData> {
     let n = scope.names();
     let owner = scope.owner();
+    let archive_clause = if include_archived {
+        ""
+    } else {
+        " AND i.archived_at IS NULL"
+    };
     // Items whose record or page is in the trash stay stored but are not shown.
     let sql = match scope {
         Scope::View(_) => format!(
-            "SELECT i.id, i.kind, i.record_id, NULL, i.text, i.attachment_hash, i.x, i.y, i.w, i.h, i.z, i.color
+            "SELECT i.id, i.kind, i.record_id, NULL, i.text, i.attachment_hash, i.x, i.y, i.w, i.h, i.z, i.color,
+                    i.meta_json, i.parent_id, i.locked, i.archived_at, i.author_kind, i.author_id, i.author_name, i.created_at, i.updated_at
              FROM {items} i
              LEFT JOIN db_record r ON r.id = i.record_id
              LEFT JOIN page p ON p.id = r.page_id
-             WHERE i.{o} = ?1 AND (i.record_id IS NULL OR p.deleted_at IS NULL)
+             WHERE i.{o} = ?1{archive_clause} AND (i.record_id IS NULL OR p.deleted_at IS NULL)
              ORDER BY i.z, i.rowid",
             items = n.items,
             o = n.owner
         ),
         Scope::Board(_) => format!(
-            "SELECT i.id, i.kind, NULL, i.page_id, i.text, i.attachment_hash, i.x, i.y, i.w, i.h, i.z, i.color
+            "SELECT i.id, i.kind, NULL, i.page_id, i.text, i.attachment_hash, i.x, i.y, i.w, i.h, i.z, i.color,
+                    i.meta_json, i.parent_id, i.locked, i.archived_at, i.author_kind, i.author_id, i.author_name, i.created_at, i.updated_at
              FROM {items} i
              LEFT JOIN page p ON p.id = i.page_id
-             WHERE i.{o} = ?1 AND (i.page_id IS NULL OR p.deleted_at IS NULL)
+             WHERE i.{o} = ?1{archive_clause} AND (i.page_id IS NULL OR p.deleted_at IS NULL)
              ORDER BY i.z, i.rowid",
             items = n.items,
             o = n.owner
@@ -228,11 +353,20 @@ fn load_scope(conn: &Connection, scope: Scope) -> AppResult<CanvasData> {
                 h: r.get(9)?,
                 z: r.get(10)?,
                 color: r.get(11)?,
+                meta_json: r.get(12)?,
+                parent_id: r.get(13)?,
+                locked: r.get::<_, i64>(14)? != 0,
+                archived_at: r.get(15)?,
+                author_kind: r.get(16)?,
+                author_id: r.get(17)?,
+                author_name: r.get(18)?,
+                created_at: r.get(19)?,
+                updated_at: r.get(20)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut stmt = conn.prepare(&format!(
-        "SELECT id, from_item, to_item, label FROM {} WHERE {} = ?1 ORDER BY rowid",
+        "SELECT id, from_item, to_item, label, style_json FROM {} WHERE {} = ?1 ORDER BY rowid",
         n.edges, n.owner
     ))?;
     let edges = stmt
@@ -242,6 +376,7 @@ fn load_scope(conn: &Connection, scope: Scope) -> AppResult<CanvasData> {
                 from_item: r.get(1)?,
                 to_item: r.get(2)?,
                 label: r.get(3)?,
+                style_json: r.get(4)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -267,7 +402,7 @@ pub fn apply_board(conn: &mut Connection, board_id: &str, ops: &[CanvasOp]) -> A
     let tx = conn.transaction()?;
     apply_board_in(&tx, board_id, ops)?;
     tx.execute(
-        "UPDATE canvas_board SET updated_at = ?2 WHERE id = ?1",
+        "UPDATE page SET updated_at = ?2 WHERE id = ?1",
         params![board_id, now()],
     )?;
     tx.commit()?;
@@ -280,11 +415,80 @@ pub fn apply_board_in(tx: &Connection, board_id: &str, ops: &[CanvasOp]) -> AppR
     apply_scope(tx, Scope::Board(board_id), ops)
 }
 
+struct ScopeSql {
+    check_owner: &'static str,
+    item_exists: &'static str,
+    item_parent: &'static str,
+    upsert_item: &'static str,
+    delete_item: &'static str,
+    upsert_edge: &'static str,
+    delete_edge: &'static str,
+    count_items: &'static str,
+    count_edges: &'static str,
+}
+
+const VIEW_SQL: ScopeSql = ScopeSql {
+    check_owner: "SELECT EXISTS(SELECT 1 FROM db_record WHERE id = ?1 AND database_id = ?2)",
+    item_exists: "SELECT EXISTS(SELECT 1 FROM db_canvas_item WHERE id = ?1 AND view_id = ?2)",
+    item_parent: "SELECT parent_id FROM db_canvas_item WHERE id = ?1 AND view_id = ?2",
+    upsert_item: "INSERT INTO db_canvas_item (id, view_id, kind, record_id, text, attachment_hash, x, y, w, h, z, color,
+                          meta_json, parent_id, locked, archived_at, author_kind, author_id, author_name, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+     ON CONFLICT(id) DO UPDATE SET
+         text = excluded.text,
+         attachment_hash = excluded.attachment_hash,
+         x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h, z = excluded.z,
+         color = excluded.color,
+         meta_json = excluded.meta_json,
+         parent_id = excluded.parent_id,
+         locked = excluded.locked,
+         archived_at = excluded.archived_at,
+         updated_at = excluded.updated_at
+     WHERE db_canvas_item.view_id = excluded.view_id AND db_canvas_item.kind = excluded.kind",
+    delete_item: "DELETE FROM db_canvas_item WHERE id = ?1 AND view_id = ?2",
+    upsert_edge: "INSERT INTO db_canvas_edge (id, view_id, from_item, to_item, label, style_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(id) DO UPDATE SET label = excluded.label, from_item = excluded.from_item, to_item = excluded.to_item, style_json = excluded.style_json
+     WHERE db_canvas_edge.view_id = excluded.view_id",
+    delete_edge: "DELETE FROM db_canvas_edge WHERE id = ?1 AND view_id = ?2",
+    count_items: "SELECT COUNT(*) FROM db_canvas_item WHERE view_id = ?1",
+    count_edges: "SELECT COUNT(*) FROM db_canvas_edge WHERE view_id = ?1",
+};
+
+const BOARD_SQL: ScopeSql = ScopeSql {
+    check_owner: "SELECT EXISTS(SELECT 1 FROM page p JOIN page b ON b.workspace_id = p.workspace_id WHERE p.id = ?1 AND b.id = ?2)",
+    item_exists: "SELECT EXISTS(SELECT 1 FROM canvas_board_item WHERE id = ?1 AND board_id = ?2)",
+    item_parent: "SELECT parent_id FROM canvas_board_item WHERE id = ?1 AND board_id = ?2",
+    upsert_item: "INSERT INTO canvas_board_item (id, board_id, kind, page_id, text, attachment_hash, x, y, w, h, z, color,
+                          meta_json, parent_id, locked, archived_at, author_kind, author_id, author_name, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+     ON CONFLICT(id) DO UPDATE SET
+         text = excluded.text,
+         attachment_hash = excluded.attachment_hash,
+         x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h, z = excluded.z,
+         color = excluded.color,
+         meta_json = excluded.meta_json,
+         parent_id = excluded.parent_id,
+         locked = excluded.locked,
+         archived_at = excluded.archived_at,
+         updated_at = excluded.updated_at
+     WHERE canvas_board_item.board_id = excluded.board_id AND canvas_board_item.kind = excluded.kind",
+    delete_item: "DELETE FROM canvas_board_item WHERE id = ?1 AND board_id = ?2",
+    upsert_edge: "INSERT INTO canvas_board_edge (id, board_id, from_item, to_item, label, style_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+     ON CONFLICT(id) DO UPDATE SET label = excluded.label, from_item = excluded.from_item, to_item = excluded.to_item, style_json = excluded.style_json
+     WHERE canvas_board_edge.board_id = excluded.board_id",
+    delete_edge: "DELETE FROM canvas_board_edge WHERE id = ?1 AND board_id = ?2",
+    count_items: "SELECT COUNT(*) FROM canvas_board_item WHERE board_id = ?1",
+    count_edges: "SELECT COUNT(*) FROM canvas_board_edge WHERE board_id = ?1",
+};
+
 fn apply_scope(tx: &Connection, scope: Scope, ops: &[CanvasOp]) -> AppResult<()> {
     if ops.len() > 2_000 {
         return bad("too many canvas changes at once");
     }
-    let n = scope.names();
+    let sql = match scope {
+        Scope::View(_) => &VIEW_SQL,
+        Scope::Board(_) => &BOARD_SQL,
+    };
     let owner = scope.owner();
     let database_id = match scope {
         Scope::View(v) => Some(load_view_by_id(tx, v)?.database_id),
@@ -300,16 +504,12 @@ fn apply_scope(tx: &Connection, scope: Scope, ops: &[CanvasOp]) -> AppResult<()>
                 };
                 if let Some(card) = card {
                     let ok: bool = match &database_id {
-                        Some(db) => tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM db_record WHERE id = ?1 AND database_id = ?2)",
-                            params![card, db],
-                            |r| r.get(0),
-                        )?,
-                        None => tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM page p JOIN canvas_board b ON b.workspace_id = p.workspace_id WHERE p.id = ?1 AND b.id = ?2)",
-                            params![card, owner],
-                            |r| r.get(0),
-                        )?,
+                        Some(db) => tx
+                            .prepare_cached(sql.check_owner)?
+                            .query_row(params![card, db], |r| r.get(0))?,
+                        None => tx
+                            .prepare_cached(sql.check_owner)?
+                            .query_row(params![card, owner], |r| r.get(0))?,
                     };
                     if !ok {
                         return bad(match scope {
@@ -318,29 +518,64 @@ fn apply_scope(tx: &Connection, scope: Scope, ops: &[CanvasOp]) -> AppResult<()>
                         });
                     }
                 }
-                let changed = tx.execute(
-                    &format!(
-                        "INSERT INTO {items} (id, {o}, kind, {card}, text, attachment_hash, x, y, w, h, z, color)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-                         ON CONFLICT(id) DO UPDATE SET text = excluded.text, attachment_hash = excluded.attachment_hash,
-                             x = excluded.x, y = excluded.y, w = excluded.w, h = excluded.h, z = excluded.z, color = excluded.color
-                         WHERE {items}.{o} = excluded.{o} AND {items}.kind = excluded.kind",
-                        items = n.items,
-                        o = n.owner,
-                        card = n.card
-                    ),
-                    params![item.id, owner, item.kind, card, item.text, item.attachment_hash, item.x, item.y, item.w, item.h, item.z, item.color],
-                )?;
+                if let Some(pid) = item.parent_id.as_deref() {
+                    validate_id(pid, "parent canvas item")?;
+                    if pid == item.id {
+                        return bad("a canvas item cannot be its own parent");
+                    }
+                    let exists: bool = tx
+                        .prepare_cached(sql.item_exists)?
+                        .query_row(params![pid, owner], |r| r.get(0))?;
+                    if !exists {
+                        return bad("parent canvas item must exist on this canvas");
+                    }
+                    let mut cur = Some(pid.to_string());
+                    let mut seen = std::collections::HashSet::new();
+                    while let Some(c) = cur {
+                        if c == item.id || !seen.insert(c.clone()) {
+                            return bad("canvas item parent_id cannot form a cycle");
+                        }
+                        cur = tx
+                            .prepare_cached(sql.item_parent)?
+                            .query_row(params![c, owner], |r| r.get::<_, Option<String>>(0))
+                            .optional()?
+                            .flatten();
+                    }
+                }
+                let ts = now();
+                let created_at = item.created_at.as_deref().unwrap_or(&ts);
+                let updated_at = ts.as_str();
+                let changed = tx.prepare_cached(sql.upsert_item)?.execute(params![
+                    item.id,
+                    owner,
+                    item.kind,
+                    card,
+                    item.text,
+                    item.attachment_hash,
+                    item.x,
+                    item.y,
+                    item.w,
+                    item.h,
+                    item.z,
+                    item.color,
+                    item.meta_json,
+                    item.parent_id,
+                    if item.locked { 1 } else { 0 },
+                    item.archived_at,
+                    item.author_kind,
+                    item.author_id,
+                    item.author_name,
+                    created_at,
+                    updated_at
+                ])?;
                 if changed == 0 {
                     return bad("that canvas item belongs to another canvas");
                 }
             }
             CanvasOp::DeleteItem { id } => {
                 validate_id(id, "canvas item")?;
-                tx.execute(
-                    &format!("DELETE FROM {} WHERE id = ?1 AND {} = ?2", n.items, n.owner),
-                    params![id, owner],
-                )?;
+                tx.prepare_cached(sql.delete_item)?
+                    .execute(params![id, owner])?;
             }
             CanvasOp::UpsertEdge { edge } => {
                 validate_id(&edge.id, "canvas edge")?;
@@ -352,51 +587,39 @@ fn apply_scope(tx: &Connection, scope: Scope, ops: &[CanvasOp]) -> AppResult<()>
                 }
                 for end in [&edge.from_item, &edge.to_item] {
                     validate_id(end, "canvas item")?;
-                    let here: bool = tx.query_row(
-                        &format!(
-                            "SELECT EXISTS(SELECT 1 FROM {} WHERE id = ?1 AND {} = ?2)",
-                            n.items, n.owner
-                        ),
-                        params![end, owner],
-                        |r| r.get(0),
-                    )?;
+                    let here: bool = tx
+                        .prepare_cached(sql.item_exists)?
+                        .query_row(params![end, owner], |r| r.get(0))?;
                     if !here {
                         return bad("an arrow must connect items on this canvas");
                     }
                 }
-                let changed = tx.execute(
-                    &format!(
-                        "INSERT INTO {edges} (id, {o}, from_item, to_item, label) VALUES (?1, ?2, ?3, ?4, ?5)
-                         ON CONFLICT(id) DO UPDATE SET label = excluded.label, from_item = excluded.from_item, to_item = excluded.to_item
-                         WHERE {edges}.{o} = excluded.{o}",
-                        edges = n.edges,
-                        o = n.owner
-                    ),
-                    params![edge.id, owner, edge.from_item, edge.to_item, edge.label],
-                )?;
+                check_json_obj(&edge.style_json, "styleJson")?;
+                let changed = tx.prepare_cached(sql.upsert_edge)?.execute(params![
+                    edge.id,
+                    owner,
+                    edge.from_item,
+                    edge.to_item,
+                    edge.label,
+                    edge.style_json
+                ])?;
                 if changed == 0 {
                     return bad("that arrow belongs to another canvas");
                 }
             }
             CanvasOp::DeleteEdge { id } => {
                 validate_id(id, "canvas edge")?;
-                tx.execute(
-                    &format!("DELETE FROM {} WHERE id = ?1 AND {} = ?2", n.edges, n.owner),
-                    params![id, owner],
-                )?;
+                tx.prepare_cached(sql.delete_edge)?
+                    .execute(params![id, owner])?;
             }
         }
     }
-    let items: i64 = tx.query_row(
-        &format!("SELECT COUNT(*) FROM {} WHERE {} = ?1", n.items, n.owner),
-        [owner],
-        |r| r.get(0),
-    )?;
-    let edges: i64 = tx.query_row(
-        &format!("SELECT COUNT(*) FROM {} WHERE {} = ?1", n.edges, n.owner),
-        [owner],
-        |r| r.get(0),
-    )?;
+    let items: i64 = tx
+        .prepare_cached(sql.count_items)?
+        .query_row([owner], |r| r.get(0))?;
+    let edges: i64 = tx
+        .prepare_cached(sql.count_edges)?
+        .query_row([owner], |r| r.get(0))?;
     if items > MAX_ITEMS {
         return bad(format!("a canvas can hold at most {MAX_ITEMS} items"));
     }
@@ -416,6 +639,7 @@ pub struct CanvasBoard {
     pub id: String,
     pub workspace_id: String,
     pub name: String,
+    pub settings_json: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -425,24 +649,32 @@ fn board_row(r: &rusqlite::Row) -> rusqlite::Result<CanvasBoard> {
         id: r.get(0)?,
         workspace_id: r.get(1)?,
         name: r.get(2)?,
-        created_at: r.get(3)?,
-        updated_at: r.get(4)?,
+        settings_json: r.get(3)?,
+        created_at: r.get(4)?,
+        updated_at: r.get(5)?,
     })
 }
 
 pub fn list_boards(conn: &Connection, workspace_id: &str) -> AppResult<Vec<CanvasBoard>> {
     validate_id(workspace_id, "workspace")?;
-    let mut stmt = conn.prepare("SELECT id, workspace_id, name, created_at, updated_at FROM canvas_board WHERE workspace_id = ?1 ORDER BY created_at, rowid")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, workspace_id, title, canvas_settings_json, created_at, updated_at
+         FROM page
+         WHERE workspace_id = ?1 AND kind = 'canvas' AND deleted_at IS NULL
+         ORDER BY position, created_at, rowid",
+    )?;
     let rows = stmt
         .query_map([workspace_id], board_row)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
 
-fn board(conn: &Connection, id: &str) -> AppResult<CanvasBoard> {
+pub fn board(conn: &Connection, id: &str) -> AppResult<CanvasBoard> {
     validate_id(id, "board")?;
     conn.query_row(
-        "SELECT id, workspace_id, name, created_at, updated_at FROM canvas_board WHERE id = ?1",
+        "SELECT id, workspace_id, title, canvas_settings_json, created_at, updated_at
+         FROM page
+         WHERE id = ?1 AND kind = 'canvas' AND deleted_at IS NULL",
         [id],
         board_row,
     )
@@ -453,7 +685,19 @@ fn board(conn: &Connection, id: &str) -> AppResult<CanvasBoard> {
 }
 
 pub fn create_board(conn: &Connection, workspace_id: &str, name: &str) -> AppResult<CanvasBoard> {
+    create_board_in_parent(conn, workspace_id, None, name)
+}
+
+pub fn create_board_in_parent(
+    conn: &Connection,
+    workspace_id: &str,
+    parent_page_id: Option<&str>,
+    name: &str,
+) -> AppResult<CanvasBoard> {
     validate_id(workspace_id, "workspace")?;
+    if let Some(pid) = parent_page_id {
+        validate_id(pid, "parent page")?;
+    }
     let name = name.trim();
     let name = if name.is_empty() {
         "Untitled canvas"
@@ -462,7 +706,7 @@ pub fn create_board(conn: &Connection, workspace_id: &str, name: &str) -> AppRes
     };
     validate_name(name)?;
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM canvas_board WHERE workspace_id = ?1",
+        "SELECT COUNT(*) FROM page WHERE workspace_id = ?1 AND kind = 'canvas' AND deleted_at IS NULL",
         [workspace_id],
         |r| r.get(0),
     )?;
@@ -473,10 +717,27 @@ pub fn create_board(conn: &Connection, workspace_id: &str, name: &str) -> AppRes
     }
     let id = new_id();
     let at = now();
-    conn.execute(
-        "INSERT INTO canvas_board (id, workspace_id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![id, workspace_id, name, at],
-    )?;
+    let position = crate::repositories::page::next_position(conn, workspace_id, parent_page_id)?;
+    let page = crate::domain::Page {
+        id: id.clone(),
+        workspace_id: workspace_id.to_string(),
+        parent_page_id: parent_page_id.map(String::from),
+        title: name.to_string(),
+        icon: None,
+        cover: None,
+        position,
+        favorite: false,
+        archived: false,
+        locked: false,
+        deleted_at: None,
+        revision: 1,
+        created_at: at.clone(),
+        updated_at: at,
+        child_count: 0,
+        kind: "canvas".into(),
+    };
+    crate::repositories::page::insert(conn, &page)?;
+    crate::search::index::upsert_page(conn, &page)?;
     board(conn, &id)
 }
 
@@ -484,15 +745,68 @@ pub fn rename_board(conn: &Connection, id: &str, name: &str) -> AppResult<Canvas
     validate_name(name)?;
     board(conn, id)?;
     conn.execute(
-        "UPDATE canvas_board SET name = ?2, updated_at = ?3 WHERE id = ?1",
+        "UPDATE page SET title = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, name.trim(), now()],
     )?;
+    if let Some(p) = crate::repositories::page::get(conn, id)? {
+        crate::search::index::upsert_page(conn, &p)?;
+    }
     board(conn, id)
 }
 
 pub fn delete_board(conn: &Connection, id: &str) -> AppResult<()> {
     board(conn, id)?;
-    conn.execute("DELETE FROM canvas_board WHERE id = ?1", [id])?;
+    crate::search::index::remove_page(conn, id)?;
+    conn.execute(
+        "DELETE FROM canvas_thread_item WHERE scope_kind = 'board' AND scope_id = ?1",
+        [id],
+    )?;
+    conn.execute(
+        "DELETE FROM canvas_review_state WHERE scope_kind = 'board' AND scope_id = ?1",
+        [id],
+    )?;
+    conn.execute("DELETE FROM page WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn update_board_settings(
+    conn: &Connection,
+    id: &str,
+    settings_json: &str,
+) -> AppResult<CanvasBoard> {
+    check_json_obj(settings_json, "settingsJson")?;
+    board(conn, id)?;
+    conn.execute(
+        "UPDATE page SET canvas_settings_json = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, settings_json, now()],
+    )?;
+    board(conn, id)
+}
+
+/// Lists archived items on a canvas so they can be restored.
+pub fn list_archived(conn: &Connection, scope: Scope) -> AppResult<Vec<CanvasItem>> {
+    let data = load_scope_filtered(conn, scope, true)?;
+    Ok(data
+        .items
+        .into_iter()
+        .filter(|i| i.archived_at.is_some())
+        .collect())
+}
+
+/// Restores a soft-archived item on a canvas.
+pub fn restore_item(conn: &Connection, scope: Scope, item_id: &str) -> AppResult<()> {
+    validate_id(item_id, "canvas item")?;
+    let n = scope.names();
+    let changed = conn.execute(
+        &format!(
+            "UPDATE {} SET archived_at = NULL, updated_at = ?3 WHERE id = ?1 AND {} = ?2",
+            n.items, n.owner
+        ),
+        params![item_id, scope.owner(), now()],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound("canvas item".into()));
+    }
     Ok(())
 }
 
@@ -500,8 +814,11 @@ pub fn delete_board(conn: &Connection, id: &str) -> AppResult<()> {
 pub fn duplicate_board(conn: &Connection, id: &str) -> AppResult<CanvasBoard> {
     let src = board(conn, id)?;
     let copy = create_board(conn, &src.workspace_id, &format!("{} copy", src.name))?;
+    if src.settings_json != "{}" {
+        update_board_settings(conn, &copy.id, &src.settings_json)?;
+    }
     copy_scope(conn, Scope::Board(id), Scope::Board(&copy.id))?;
-    Ok(copy)
+    board(conn, &copy.id)
 }
 
 // ---- archives and copies ----
@@ -557,6 +874,7 @@ pub fn import_ops(
                     from_item: a.clone(),
                     to_item: b.clone(),
                     label: e.label,
+                    style_json: e.style_json,
                 },
             });
         }
@@ -583,8 +901,10 @@ fn copy_scope(conn: &Connection, from: Scope, to: Scope) -> AppResult<()> {
         let fresh = new_id();
         conn.execute(
             &format!(
-                "INSERT INTO {ti} (id, {to_o}, kind, {card}, text, attachment_hash, x, y, w, h, z, color)
-                 SELECT ?1, ?2, kind, {card}, text, attachment_hash, x, y, w, h, z, color
+                "INSERT INTO {ti} (id, {to_o}, kind, {card}, text, attachment_hash, x, y, w, h, z, color,
+                                   meta_json, parent_id, locked, archived_at, author_kind, author_id, author_name, created_at, updated_at)
+                 SELECT ?1, ?2, kind, {card}, text, attachment_hash, x, y, w, h, z, color,
+                        meta_json, parent_id, locked, archived_at, author_kind, author_id, author_name, created_at, updated_at
                  FROM {fi} WHERE id = ?3",
                 ti = t.items,
                 to_o = t.owner,
@@ -596,7 +916,7 @@ fn copy_scope(conn: &Connection, from: Scope, to: Scope) -> AppResult<()> {
         map.insert(old, fresh);
     }
     let mut stmt = conn.prepare(&format!(
-        "SELECT from_item, to_item, label FROM {} WHERE {} = ?1",
+        "SELECT from_item, to_item, label, style_json FROM {} WHERE {} = ?1",
         f.edges, f.owner
     ))?;
     let edges = stmt
@@ -605,14 +925,18 @@ fn copy_scope(conn: &Connection, from: Scope, to: Scope) -> AppResult<()> {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (a, b, label) in edges {
+    for (a, b, label, style_json) in edges {
         if let (Some(a), Some(b)) = (map.get(&a), map.get(&b)) {
             conn.execute(
-                &format!("INSERT INTO {} (id, {}, from_item, to_item, label) VALUES (?1, ?2, ?3, ?4, ?5)", t.edges, t.owner),
-                params![new_id(), to.owner(), a, b, label],
+                &format!(
+                    "INSERT INTO {} (id, {}, from_item, to_item, label, style_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    t.edges, t.owner
+                ),
+                params![new_id(), to.owner(), a, b, label, style_json],
             )?;
         }
     }

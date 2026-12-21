@@ -64,7 +64,7 @@ describe("canvas viewport", () => {
   });
 });
 
-import { alignBoxes, distributeBoxes, easeOutCubic, intersects, lerpViewport, normalizeBox, snapMove, stepZoom, zoomToBox } from "./viewport";
+import { alignBoxes, distributeBoxes, easeOutCubic, edgePath, intersects, lerpViewport, normalizeBox, snapMove, stepZoom, zoomToBox } from "./viewport";
 
 describe("canvas motion and arranging", () => {
   it("eases from 0 to 1 and interpolates zoom geometrically", () => {
@@ -115,5 +115,38 @@ describe("canvas motion and arranging", () => {
     const gapBC = spread.get("c")!.x - (spread.get("b")!.x + 30);
     expect(gapAB).toBeCloseTo(gapBC);
     expect(distributeBoxes(boxes.slice(0, 2), "x").size).toBe(0);
+
+    // Wide middle box extending past the last box's right edge still preserves outer bounds and equal gaps.
+    const unequal = [
+      { id: "a", x: 0, y: 0, w: 40, h: 20 },
+      { id: "b", x: 100, y: 0, w: 300, h: 80 },
+      { id: "c", x: 350, y: 0, w: 50, h: 30 },
+    ];
+    const uSpread = distributeBoxes(unequal, "x");
+    const uGapAB = uSpread.get("b")!.x - (uSpread.get("a")!.x + 40);
+    const uGapBC = uSpread.get("c")!.x - (uSpread.get("b")!.x + 300);
+    expect(uGapAB).toBeCloseTo(uGapBC);
+    expect(uGapAB).toBeGreaterThanOrEqual(24);
+
+    // Tight or overlapping boxes expand symmetrically around their midpoint with a 24px gap.
+    const packed = distributeBoxes(
+      [
+        { id: "a", x: 0, y: 0, w: 100, h: 40 },
+        { id: "b", x: 20, y: 0, w: 100, h: 40 },
+        { id: "c", x: 40, y: 0, w: 100, h: 40 },
+      ],
+      "x",
+    );
+    expect(packed.get("b")!.x - (packed.get("a")!.x + 100)).toBeCloseTo(24);
+    expect(packed.get("c")!.x - (packed.get("b")!.x + 100)).toBeCloseTo(24);
+    expect((packed.get("a")!.x + packed.get("c")!.x + 100) / 2).toBeCloseTo(70);
+  });
+
+  it("generates straight, curved, and elbow SVG edge paths", () => {
+    const a = { x: 0, y: 0 };
+    const b = { x: 100, y: 60 };
+    expect(edgePath(a, b, "straight")).toBe("M0 0 L100 60");
+    expect(edgePath(a, b, "curved")).toContain("C");
+    expect(edgePath(a, b, "elbow")).toBe("M0 0 L50 0 L50 60 L100 60");
   });
 });

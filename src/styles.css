@@ -22,7 +22,7 @@
   --surface-2: light-dark(#f1f3f6, #1c2029);
   --field: light-dark(#f6f7f9, #101216);
   --surface-hover: light-dark(#f1f3f6, #1c2029);
-  --surface-active: light-dark(#e7eaf0, #242935);
+  --surface-active: light-dark(#d8dee8, #242935);
   --accent-soft: light-dark(#e4e9fd, #27304d);
 
   /* text */
@@ -224,7 +224,7 @@ svg { flex: none; }
 .chevron .app-icon { transition: transform var(--t-menu) var(--ease-out); }
 .chevron[aria-expanded="true"] .app-icon { transform: rotate(90deg); }
 
-.icon-btn { flex: none; width: var(--icon-btn); height: var(--icon-btn); display: inline-grid; place-items: center; border-radius: var(--r-sm); color: var(--text-muted); transition: background var(--t-fast) ease-out, color var(--t-fast) ease-out; }
+.icon-btn { flex: none; width: var(--icon-btn); height: var(--icon-btn); padding: 0; line-height: 0; display: inline-grid; place-items: center; border-radius: var(--r-sm); color: var(--text-muted); transition: background var(--t-fast) ease-out, color var(--t-fast) ease-out; }
 .node .icon-btn { width: var(--icon-btn-sm); height: var(--icon-btn-sm); }
 .icon-btn:hover:not(:disabled) { background: var(--surface-active); color: var(--fg); }
 .icon-btn:disabled { opacity: 0.35; }
@@ -276,7 +276,7 @@ svg { flex: none; }
 
 /* ---- main ---- */
 main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.page-panes { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.page-panes { position: relative; display: flex; flex: 1; min-height: 0; min-width: 0; }
 .page-panes > .main-scroll { min-width: 0; }
 .main-scroll { flex: 1; min-height: 0; overflow-y: auto; background: var(--editor-background); padding: calc(44px * var(--density)) 0 calc(96px * var(--density)); }
 .main-scroll > * { max-width: var(--page-max, 840px); margin-left: auto; margin-right: auto; padding-left: var(--page-pad); padding-right: var(--page-pad); transition: max-width var(--resize-dur) var(--ease-smooth-out); }
@@ -299,9 +299,52 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .topbar:not(:has(.crumbs)) .topbar-search { flex: 1 1 auto; max-width: 560px; margin-inline: auto; }
 
 .page-title { margin-bottom: calc(18px * var(--density)); }
-.page-title input { width: 100%; font-family: var(--font-display); font-size: 2.125rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; background: none; border: 0; outline: 0; padding: 0; }
+.page-title-row { display: flex; align-items: center; gap: 10px; }
+.page-title input { flex: 1; min-width: 0; width: 100%; font-family: var(--font-display); font-size: 2.125rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; background: none; border: 0; outline: 0; padding: 0; }
 .page-title input::placeholder { color: var(--text-muted); }
 .page-title input:focus-visible { outline: 0; }
+.page-save-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  transition: opacity var(--t-fast, 140ms) var(--ease-out, ease-out), transform var(--t-fast, 140ms) var(--ease-out, ease-out), background-color var(--t-fast, 140ms) var(--ease-out, ease-out);
+}
+.page-save-dot.idle { opacity: 0; transform: scale(0.6); pointer-events: none; }
+.page-save-dot.saving { opacity: 1; transform: scale(1); background: var(--tone-orange); }
+.page-save-dot.saved { opacity: 1; transform: scale(1); background: var(--success); }
+.page-save-dot.error {
+  opacity: 1;
+  transform: scale(1);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.page-save-dot-pip {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.page-save-dot.error:hover,
+.page-save-dot.error:focus-visible {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  outline: 1.5px solid color-mix(in srgb, var(--danger) 65%, transparent);
+  outline-offset: 1px;
+}
+:root[data-motion="reduced"] .page-save-dot { transition: none; }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion]) .page-save-dot { transition: none; } }
 
 /* ---- empty workspace ---- */
 .empty-start { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 7vh; }
@@ -326,6 +369,7 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 
 /* ---- buttons: primary, secondary (default), ghost, danger ---- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--ctl-h); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-1); color: var(--fg); font-size: 0.875rem; font-weight: 500; white-space: nowrap; transition: background var(--t-fast) ease-out, border-color var(--t-fast) ease-out, color var(--t-fast) ease-out; }
+.btn.icon { width: var(--ctl-h); padding: 0; flex: none; }
 .btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
 .btn:disabled { opacity: 0.5; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
@@ -480,3 +524,20 @@ dialog.palette:modal { overscroll-behavior: contain; }
 .safe-mode-banner p { margin: 0; flex: 1 1 320px; }
 .safe-mode-actions { display: flex; gap: 8px; }
 .foot-icon.agents-launch .agx-badge { position: absolute; top: 2px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 0.6875rem; font-weight: 600; line-height: 15px; font-variant-numeric: tabular-nums; text-align: center; pointer-events: none; }
+
+/* Lock background scrolling and pointer actions whenever any modal dialog is open. */
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+body:has(dialog[open]) .main-scroll,
+body:has(dialog[open]) .sidebar-scroll,
+body:has(dialog[open]) .canvas-view {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+body:has(dialog[open]) .shell {
+  pointer-events: none;
+}
+body:has(dialog[open]) dialog[open] {
+  pointer-events: auto;
+}
