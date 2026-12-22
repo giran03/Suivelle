@@ -7,8 +7,8 @@
 body { font-size: 0.875rem; background: var(--background); }
 
 /* frame */
-.app-frame, .app-titlebar, .shell { background: var(--background); }
-.app-titlebar { border-bottom: 0; }
+.app-frame, .shell { background: var(--background); }
+.app-titlebar { background: var(--sidebar); border-bottom: 0; }
 .sidebar { background: var(--sidebar); border-right: 0; }
 main {
   margin: calc(6px * var(--density)) calc(6px * var(--density)) calc(6px * var(--density)) 0;

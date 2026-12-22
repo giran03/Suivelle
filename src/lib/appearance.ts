@@ -1,6 +1,7 @@
 import { ipc } from "./ipc";
 import { useEffect } from "react";
 import { compositeColor, normalizeHex } from "./color";
+import { formatGoogleFontCss, isValidGoogleFontName, loadGoogleFont } from "./googleFonts";
 import { CHOICES, densityOf, usePreferences, varsFor, type ChoiceKey, type Choices } from "../stores/preferences";
 import { COLOR_ROLES, themeVariables, type ThemeConfig } from "../features/settings/theme";
 import { useThemes } from "../features/settings/themes";
@@ -101,9 +102,13 @@ async function setZoom(percent: number): Promise<void> {
 }
 
 /** Writes the reading and layout preferences to the document: CSS variables, motion, and zoom. */
-export function applyAppearance(choices: Choices, config?: ThemeConfig): void {
+export function applyAppearance(choices: Choices, config?: ThemeConfig, pageGoogleFont?: string | null): void {
   const root = document.documentElement;
   const vars = { ...varsFor({ ...choices, accent: config?.accent ?? choices.accent }), ...(config ? themeVariables(config, choices) : {}) };
+  if (pageGoogleFont && isValidGoogleFontName(pageGoogleFont)) {
+    loadGoogleFont(pageGoogleFont);
+    vars["--doc-font"] = formatGoogleFontCss(pageGoogleFont);
+  }
   // A choice that leaves a variable unset (violet, the stylesheet default) must clear the previous one.
   for (const k of KEYS) for (const o of CHOICES[k].options) for (const name of Object.keys(o.vars)) if (!(name in vars)) root.style.removeProperty(name);
   for (const [role] of COLOR_ROLES) if (!(`--${role}` in vars)) root.style.removeProperty(`--${role}`);
@@ -129,12 +134,12 @@ export function useAppearance(): void {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature, committedConfig]);
   useEffect(() => {
-    applyAppearance(choices, config);
+    applyAppearance(choices, config, choices.pageGoogleFont);
     if ("__TAURI_INTERNALS__" in window) {
       void ipc.traySetAppearance(buildTrayAppearance(choices.theme, choices, config)).catch(() => undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, choices.theme, config]);
+  }, [signature, choices.theme, choices.pageGoogleFont, config]);
   useEffect(() => {
     const update = () => void setZoom(Number(choices.uiScale)).catch(() => undefined);
     update();

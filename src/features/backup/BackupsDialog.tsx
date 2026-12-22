@@ -88,6 +88,12 @@ function Body() {
       setPending({ name: b.name, preview: await ipc.backupPreview(b.name) });
     });
 
+  const download = (b: BackupInfo) =>
+    run(b.name, async () => {
+      const bytes = await ipc.backupDownload(b.name);
+      if (bytes !== null) setMessage(`Saved a copy of the backup from ${formatStamp(b.manifest.createdAt)} (${formatBytes(bytes)}).`);
+    });
+
   const remove = (b: BackupInfo) =>
     run(b.name, async () => {
       await ipc.backupDelete(b.name);
@@ -215,6 +221,9 @@ function Body() {
             </span>
             <button type="button" className="btn" disabled={busy !== null} onClick={() => void review(b)}>
               Restore…
+            </button>
+            <button type="button" className="icon-btn" aria-label={`Download the backup from ${formatStamp(b.manifest.createdAt)}`} title="Save a copy…" disabled={busy !== null} onClick={() => void download(b)}>
+              <Icon name="download" size={14} />
             </button>
             <button type="button" className="icon-btn" aria-label={`Delete the backup from ${formatStamp(b.manifest.createdAt)}`} disabled={busy !== null} onClick={() => void remove(b)}>
               <Icon name="trash" size={14} />

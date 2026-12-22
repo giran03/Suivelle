@@ -1,7 +1,14 @@
 import type { CSSProperties } from "react";
 import type { CanvasItem } from "../../../types";
+import {
+  type GoogleFontValue,
+  formatGoogleFontCss,
+  isGoogleFontValue,
+  parseGoogleFontValue,
+} from "../../../lib/googleFonts";
 
-export type CardFontFamily = "sans" | "serif" | "mono" | "display";
+export type BuiltinCardFontFamily = "sans" | "serif" | "mono" | "display";
+export type CardFontFamily = BuiltinCardFontFamily | GoogleFontValue;
 export type CardTextAlign = "left" | "center" | "right";
 export type CardBorderStyle = "solid" | "dashed" | "dotted" | "none";
 export type CardShadow = "none" | "soft" | "elevated";
@@ -51,12 +58,18 @@ export const NOTE_TONE_HEX: Record<string, string> = {
   pink: "#ffd9e6",
 };
 
-export const FONT_FAMILY_CSS: Record<CardFontFamily, string> = {
+export const FONT_FAMILY_CSS: Record<BuiltinCardFontFamily, string> = {
   sans: "var(--font-ui, system-ui, sans-serif)",
   serif: 'Cambria, Georgia, "Times New Roman", serif',
   mono: '"Cascadia Mono", Consolas, ui-monospace, monospace',
   display: "var(--font-display, var(--font-ui, system-ui, sans-serif))",
 };
+
+export function fontFamilyCss(family: CardFontFamily): string {
+  const gfont = parseGoogleFontValue(family);
+  if (gfont) return formatGoogleFontCss(gfont);
+  return FONT_FAMILY_CSS[family as BuiltinCardFontFamily] ?? FONT_FAMILY_CSS.sans;
+}
 
 export const RADIUS_PRESET_PX: Record<CardRadius, number> = {
   sharp: 4,
@@ -74,7 +87,7 @@ export const SHADOW_CSS: Record<CardShadow, string> = {
 export const TEXT_BEARING_KINDS = new Set(["note", "question", "frame", "link", "page", "record"]);
 export const MEDIA_KINDS = new Set(["image", "sketch", "asset"]);
 
-const VALID_FONTS = new Set<CardFontFamily>(["sans", "serif", "mono", "display"]);
+const VALID_FONTS = new Set<string>(["sans", "serif", "mono", "display"]);
 const VALID_ALIGNS = new Set<CardTextAlign>(["left", "center", "right"]);
 const VALID_BORDER_STYLES = new Set<CardBorderStyle>(["solid", "dashed", "dotted", "none"]);
 const VALID_SHADOWS = new Set<CardShadow>(["none", "soft", "elevated"]);
@@ -142,7 +155,7 @@ export function parseItemStyle(metaJson?: string): CanvasItemStyle {
   if (typeof s.opacity === "number" && Number.isFinite(s.opacity)) {
     out.opacity = Math.round(clampNumber(s.opacity, 0.15, 1) * 100) / 100;
   }
-  if (typeof s.fontFamily === "string" && VALID_FONTS.has(s.fontFamily as CardFontFamily)) {
+  if (typeof s.fontFamily === "string" && (VALID_FONTS.has(s.fontFamily) || isGoogleFontValue(s.fontFamily))) {
     out.fontFamily = s.fontFamily as CardFontFamily;
   }
   if (typeof s.fontSize === "number" && Number.isFinite(s.fontSize)) {
@@ -254,8 +267,8 @@ export function resolveToneOrHex(value: string | null | undefined): string | nul
 }
 
 /** Returns inline CSS custom properties to attach to `.cv-item` for per-item styling. */
-export function resolveItemCssVars(item: CanvasItem): CSSProperties {
-  const style = parseItemStyle(item.metaJson);
+export function resolveItemCssVars(item: CanvasItem, parsedStyle?: CanvasItemStyle): CSSProperties {
+  const style = parsedStyle ?? parseItemStyle(item.metaJson);
   const vars: Record<string, string> = {};
 
   if (style.bgColor === "none") {
@@ -290,6 +303,7 @@ export function resolveItemCssVars(item: CanvasItem): CSSProperties {
 
   if (style.borderColor === "none") {
     vars["--cv-item-border"] = "transparent";
+    vars["--cv-item-border-style"] = "none";
   } else {
     const borderHex = resolveToneOrHex(style.borderColor);
     if (borderHex) {
@@ -303,7 +317,7 @@ export function resolveItemCssVars(item: CanvasItem): CSSProperties {
     vars["--cv-item-opacity"] = String(style.opacity);
   }
   if (style.fontFamily) {
-    vars["--cv-item-font"] = FONT_FAMILY_CSS[style.fontFamily];
+    vars["--cv-item-font"] = fontFamilyCss(style.fontFamily);
   }
   if (style.fontSize !== undefined) {
     vars["--cv-item-font-size"] = `${style.fontSize}px`;
@@ -461,7 +475,11 @@ export function sharedEffectiveStyle<K extends keyof ReturnType<typeof defaultSt
   if (items.length === 0) return undefined;
   type Defaults = ReturnType<typeof defaultStyleForItem>;
   const resolveOne = (item: CanvasItem): Defaults[K] => {
-    const explicit = parseItemStyle(item.metaJson)[key];
+    const parsed = parseItemStyle(item.metaJson);
+    if (key === "borderStyle" && parsed.borderColor === "none") {
+      return "none" as Defaults[K];
+    }
+    const explicit = parsed[key];
     if (key === "radius") {
       return (resolveRadiusPx(explicit as number | CardRadius | undefined) ?? defaultStyleForItem(item).radius) as Defaults[K];
     }

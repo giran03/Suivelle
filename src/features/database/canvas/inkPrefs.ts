@@ -25,12 +25,29 @@ export interface InkPrefs {
 export const INK_PREFS_KEY = "suivelle.canvas.inkPrefs";
 export const PEN_ONLY_KEY = "suivelle.canvas.penOnly";
 
+export const MIN_BRUSH_WIDTH = 1;
+export const MAX_BRUSH_WIDTH = 500;
 export const BRUSH_WIDTHS = [2, 4, 8] as const;
+export const BRUSH_SIZE_PRESETS = [2, 4, 8, 16, 32, 64, 128, 256] as const;
 export const BRUSH_WIDTH_META: Record<number, { label: string; dot: number }> = {
-  2: { label: "Fine", dot: 4 },
-  4: { label: "Medium", dot: 7 },
-  8: { label: "Bold", dot: 11 },
+  2: { label: "Fine (2 px)", dot: 4 },
+  4: { label: "Medium (4 px)", dot: 7 },
+  8: { label: "Bold (8 px)", dot: 11 },
 };
+
+export function clampBrushWidth(value: number): number {
+  if (!Number.isFinite(value)) return 4;
+  return Math.round(Math.max(MIN_BRUSH_WIDTH, Math.min(MAX_BRUSH_WIDTH, value)));
+}
+
+export function stepBrushWidth(current: number, dir: -1 | 1): number {
+  const w = clampBrushWidth(current);
+  const step =
+    dir > 0
+      ? w < 10 ? 1 : w < 24 ? 2 : w < 64 ? 4 : w < 200 ? 10 : 25
+      : w <= 10 ? 1 : w <= 24 ? 2 : w <= 64 ? 4 : w <= 200 ? 10 : 25;
+  return clampBrushWidth(w + dir * step);
+}
 
 export const ERASER_SIZES = [8, 12, 20] as const;
 export const ERASER_SIZE_META: Record<number, { label: string; dot: number }> = {
@@ -88,7 +105,9 @@ export function readInkPrefs(): InkPrefs {
         if (entry && typeof entry === "object") {
           const color = typeof entry.color === "string" && entry.color ? entry.color : DEFAULT_PREFS.styles[k].color;
           const width =
-            typeof entry.width === "number" && Number.isFinite(entry.width) ? entry.width : DEFAULT_PREFS.styles[k].width;
+            typeof entry.width === "number" && Number.isFinite(entry.width)
+              ? clampBrushWidth(entry.width)
+              : DEFAULT_PREFS.styles[k].width;
           styles[k] = { color, width };
         }
       }
@@ -100,7 +119,9 @@ export function readInkPrefs(): InkPrefs {
       const tool = VALID_TOOLS.has(candidate.tool as BrushKey) ? (candidate.tool as BrushKey) : fallback.tool;
       const color = typeof candidate.color === "string" && candidate.color ? candidate.color : fallback.color;
       const width =
-        typeof candidate.width === "number" && Number.isFinite(candidate.width) ? candidate.width : fallback.width;
+        typeof candidate.width === "number" && Number.isFinite(candidate.width)
+          ? clampBrushWidth(candidate.width)
+          : fallback.width;
       return { id: fallback.id, tool, color, width };
     });
 

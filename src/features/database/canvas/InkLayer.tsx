@@ -5,7 +5,16 @@ import { newId } from "../../../lib/ids";
 import { ipc } from "../../../lib/ipc";
 import { useWorkspace } from "../../../stores/workspace";
 import type { CanvasItem, CanvasOp } from "../../../types";
-import { type InkLiveDrag, findInkHost, findInkOccluders, splitStrokeByCards } from "./inkAttachment";
+import {
+  type InkLiveDrag,
+  type InkScrollAnchor,
+  buildInkMetaJson,
+  findInkHost,
+  findInkOccluders,
+  parseInkScrollAnchor,
+  scrollAnchorOffset,
+  splitStrokeByCards,
+} from "./inkAttachment";
 import {
   HIGHLIGHTER_WIDTH_MULT,
   INK_SWATCHES,
@@ -38,6 +47,7 @@ import {
 } from "../../ink/inkEngine";
 import { CustomColor } from "./CanvasControls";
 import {
+  BRUSH_SIZE_PRESETS,
   BRUSH_WIDTHS,
   BRUSH_WIDTH_META,
   type BrushKey,
@@ -45,9 +55,13 @@ import {
   ERASER_SIZES,
   ERASER_SIZE_META,
   type InkPrefs,
+  MAX_BRUSH_WIDTH,
+  MIN_BRUSH_WIDTH,
   PEN_ONLY_KEY,
   type PinnedPreset,
+  clampBrushWidth,
   readInkPrefs,
+  stepBrushWidth,
   writeInkPrefs,
 } from "./inkPrefs";
 import type { Viewport } from "./viewport";
@@ -64,6 +78,18 @@ const SMOOTHING_LABELS: Record<SmoothingLevel, string> = {
   medium: "Medium",
   high: "High",
 };
+const SIZE_SLIDER_STEPS = 500;
+
+function widthToSlider(w: number): number {
+  const clamped = clampBrushWidth(w);
+  const ratio = (clamped - MIN_BRUSH_WIDTH) / (MAX_BRUSH_WIDTH - MIN_BRUSH_WIDTH);
+  return Math.round(Math.sqrt(Math.max(0, Math.min(1, ratio))) * SIZE_SLIDER_STEPS);
+}
+
+function sliderToWidth(t: number): number {
+  const norm = Math.max(0, Math.min(1, t / SIZE_SLIDER_STEPS));
+  return clampBrushWidth(MIN_BRUSH_WIDTH + norm * norm * (MAX_BRUSH_WIDTH - MIN_BRUSH_WIDTH));
+}
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -150,9 +176,14 @@ export const InkLayer = memo(function InkLayer({
   const activeRef = useRef<HTMLCanvasElement>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
   const moreWrapRef = useRef<HTMLDivElement>(null);
+  const sizeWrapRef = useRef<HTMLDivElement>(null);
+  const sizeInputRef = useRef<HTMLInputElement>(null);
 
   const [prefs, setPrefs] = useState<InkPrefs>(readInkPrefs);
   const [stylusOpen, setStylusOpen] = useState(false);
+  const [sizeOpen, setSizeOpen] = useState(false);
+  const [editingSize, setEditingSize] = useState(false);
+  const [sizeDraft, setSizeDraft] = useState("");
   const [shapeKind, setShapeKind] = useState<InkShapeKind>("rect");
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [penOnly, setPenOnly] = useState(() => {
@@ -184,9 +215,10 @@ export const InkLayer = memo(function InkLayer({
 
   const setWidth = useCallback(
     (nextWidth: number) => {
+      const clamped = clampBrushWidth(nextWidth);
       setPrefs((p) => ({
         ...p,
-        styles: { ...p.styles, [currentBrush]: { ...p.styles[currentBrush], width: nextWidth } },
+        styles: { ...p.styles, [currentBrush]: { ...p.styles[currentBrush], width: clamped } },
       }));
     },
     [currentBrush],
@@ -212,9 +244,25 @@ export const InkLayer = memo(function InkLayer({
 
   const inkItems = useMemo(() => items.filter((i) => i.kind === "ink"), [items]);
   const parsedInkItems = useMemo(
-    () => inkItems.map((item) => ({ item, strokes: parseInkStrokes(item) })),
+    () =>
+      inkItems.map((item) => ({
+        item,
+        strokes: parseInkStrokes(item),
+        scrollAnchor: parseInkScrollAnchor(item),
+      })),
     [inkItems],
   );
+  const anchoredHostIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of parsedInkItems) {
+      if (entry.item.parentId && entry.scrollAnchor) ids.add(entry.item.parentId);
+    }
+    return ids;
+  }, [parsedInkItems]);
+  const scrollOffsetsRef = useRef<Map<string, { sx: number; sy: number }>>(new Map());
+  const scrollRafRef = useRef(0);
+  const headerHeightCacheRef = useRef<Map<string, number>>(new Map());
+  const redrawStaticRef = useRef<() => void>(() => {});
   const { byId, indexById, occluderCandidates } = useMemo(() => {
     const nextById = new Map<string, CanvasItem>();
     const nextIndexById = new Map<string, number>();
@@ -269,7 +317,11 @@ export const InkLayer = memo(function InkLayer({
       ctx.scale(curVp.k, curVp.k);
     }
 
-    const drawItemStroke = (s: InkStroke, inkItem?: CanvasItem) => {
+    const drawItemStroke = (
+      s: InkStroke,
+      inkItem?: CanvasItem,
+      scrollAnchor?: InkScrollAnchor | null,
+    ) => {
       const itemParentId = inkItem?.parentId ?? null;
       const lassoShifted = Boolean(drag && selectedIds.has(s.id));
       const hostShifted = Boolean(
@@ -278,18 +330,40 @@ export const InkLayer = memo(function InkLayer({
           inkItem &&
           (liveDrag.movingIds.has(inkItem.id) || (itemParentId && liveDrag.movingIds.has(itemParentId))),
       );
-      const shiftX = lassoShifted && drag ? drag.dx : hostShifted && liveDrag ? liveDrag.dx : 0;
-      const shiftY = lassoShifted && drag ? drag.dy : hostShifted && liveDrag ? liveDrag.dy : 0;
+      const dragShiftX = lassoShifted && drag ? drag.dx : hostShifted && liveDrag ? liveDrag.dx : 0;
+      const dragShiftY = lassoShifted && drag ? drag.dy : hostShifted && liveDrag ? liveDrag.dy : 0;
+      const hostItem = itemParentId ? byId.get(itemParentId) : undefined;
+      const liveScroll =
+        itemParentId && scrollAnchor && !lassoShifted
+          ? scrollOffsetsRef.current.get(itemParentId)
+          : undefined;
+      const scrollDelta = scrollAnchorOffset(lassoShifted ? null : (scrollAnchor ?? null), liveScroll);
+      const shiftX = dragShiftX + scrollDelta.dx;
+      const shiftY = dragShiftY + scrollDelta.dy;
       const targetCtx = s.tool === "highlighter" ? hCtx : sCtx;
       if (!strokeIntersectsBox(s, shiftX || shiftY ? { ...viewBox, x: viewBox.x - shiftX, y: viewBox.y - shiftY } : viewBox)) {
         return;
       }
+      const clipToCardBody = Boolean(scrollAnchor && hostItem && !lassoShifted);
       const occluders =
         inkItem && occluderCandidates.length > 0
           ? findInkOccluders(inkItem, strokeBounds(s), occluderCandidates, byId, indexById, lassoShifted ? null : liveDrag)
           : [];
-      if (shiftX || shiftY || occluders.length > 0) {
+      if (shiftX || shiftY || occluders.length > 0 || clipToCardBody) {
         targetCtx.save();
+        if (clipToCardBody && hostItem) {
+          const headerH =
+            scrollAnchor?.headerH ??
+            headerHeightCacheRef.current.get(hostItem.id) ??
+            46;
+          const cx = hostItem.x + dragShiftX;
+          const cy = hostItem.y + dragShiftY + headerH;
+          const cw = hostItem.w;
+          const ch = Math.max(0, hostItem.h - headerH);
+          targetCtx.beginPath();
+          targetCtx.rect(cx, cy, cw, ch);
+          targetCtx.clip();
+        }
         for (const occ of occluders) {
           const ox = occ.x + (liveDrag && liveDrag.movingIds.has(occ.id) ? liveDrag.dx : 0);
           const oy = occ.y + (liveDrag && liveDrag.movingIds.has(occ.id) ? liveDrag.dy : 0);
@@ -306,15 +380,17 @@ export const InkLayer = memo(function InkLayer({
       }
     };
 
-    for (const { item, strokes: cachedStrokes } of parsedInkItems) {
+    for (const { item, strokes: cachedStrokes, scrollAnchor } of parsedInkItems) {
       pendingStrokes.current.delete(item.id);
       const strokes = pendingErase.current.has(item.id)
         ? pendingErase.current.get(item.id)
         : cachedStrokes;
       if (!strokes) continue;
-      for (const s of strokes) drawItemStroke(s, item);
+      for (const s of strokes) drawItemStroke(s, item, scrollAnchor);
     }
-    for (const { item, stroke } of pendingStrokes.current.values()) drawItemStroke(stroke, item);
+    for (const { item, stroke } of pendingStrokes.current.values()) {
+      drawItemStroke(stroke, item, parseInkScrollAnchor(item));
+    }
 
     hCtx.restore();
     sCtx.restore();
@@ -324,9 +400,55 @@ export const InkLayer = memo(function InkLayer({
     canvasRectRef.current = activeRef.current?.getBoundingClientRect() ?? null;
   }, [size.w, size.h]);
 
+  redrawStaticRef.current = redrawStatic;
+
   useEffect(() => {
     redrawStatic();
   }, [redrawStatic]);
+
+  // One passive capture-phase scroll listener tracks scrollable card bodies (e.g. page cards)
+  // and coalesces redraws to at most one rAF frame — zero React re-renders during scroll.
+  useEffect(() => {
+    const view = activeRef.current?.closest(".canvas-view") ?? null;
+    if (!view || anchoredHostIds.size === 0) return;
+
+    // Seed initial scroll positions for hosts that already have anchored strokes.
+    for (const hostId of anchoredHostIds) {
+      const cardEl = view.querySelector<HTMLElement>(`.cv-item[data-item-id="${CSS.escape(hostId)}"]`);
+      if (!cardEl) continue;
+      const bodyEl = cardEl.querySelector<HTMLElement>(".cv-page-body");
+      const headEl = cardEl.querySelector<HTMLElement>(".cv-page-head");
+      if (headEl) headerHeightCacheRef.current.set(hostId, headEl.offsetHeight || 46);
+      if (bodyEl) {
+        scrollOffsetsRef.current.set(hostId, { sx: bodyEl.scrollLeft, sy: bodyEl.scrollTop });
+      }
+    }
+    redrawStaticRef.current();
+
+    const onScroll = (e: Event) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (!target.classList.contains("cv-page-body")) return;
+      const cardEl = target.closest<HTMLElement>(".cv-item[data-item-id]");
+      const hostId = cardEl?.dataset.itemId;
+      if (!hostId || !anchoredHostIds.has(hostId)) return;
+      scrollOffsetsRef.current.set(hostId, { sx: target.scrollLeft, sy: target.scrollTop });
+      if (scrollRafRef.current) return;
+      scrollRafRef.current = requestAnimationFrame(() => {
+        scrollRafRef.current = 0;
+        redrawStaticRef.current();
+      });
+    };
+
+    view.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => {
+      view.removeEventListener("scroll", onScroll, { capture: true });
+      if (scrollRafRef.current) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
+      }
+    };
+  }, [anchoredHostIds]);
 
   // Keep fallback ref synced only when the caller does not provide a live vpRef.
   useEffect(() => {
@@ -568,6 +690,8 @@ export const InkLayer = memo(function InkLayer({
 
   useEffect(() => {
     setStylusOpen(false);
+    setSizeOpen(false);
+    setEditingSize(false);
     if (activeMode !== "lasso") {
       setSelectedIds(new Set());
       lassoDrag.current = null;
@@ -580,15 +704,28 @@ export const InkLayer = memo(function InkLayer({
   }, [redrawActive]);
 
   useEffect(() => {
-    if (!stylusOpen) return;
+    if (!stylusOpen && !sizeOpen) return;
     const onDown = (e: PointerEvent) => {
-      if (moreWrapRef.current && e.target instanceof Node && !moreWrapRef.current.contains(e.target)) {
+      if (!(e.target instanceof Node)) return;
+      if (stylusOpen && moreWrapRef.current && !moreWrapRef.current.contains(e.target)) {
         setStylusOpen(false);
+      }
+      if (sizeOpen && sizeWrapRef.current && !sizeWrapRef.current.contains(e.target)) {
+        setSizeOpen(false);
+        setEditingSize(false);
       }
     };
     window.addEventListener("pointerdown", onDown);
     return () => window.removeEventListener("pointerdown", onDown);
-  }, [stylusOpen]);
+  }, [stylusOpen, sizeOpen]);
+
+  useEffect(() => {
+    if (!editingSize) return;
+    const el = sizeInputRef.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, [editingSize]);
 
   const recolorSelected = useCallback(
     (nextColor: string) => {
@@ -598,7 +735,10 @@ export const InkLayer = memo(function InkLayer({
         if (!strokes.some((s) => selectedIds.has(s.id))) continue;
         ops.push({
           op: "upsert_item",
-          item: { ...item, metaJson: JSON.stringify({ strokes: recolorStrokes(strokes, selectedIds, nextColor) }) },
+          item: {
+            ...item,
+            metaJson: buildInkMetaJson(recolorStrokes(strokes, selectedIds, nextColor), item.metaJson),
+          },
         });
       }
       if (ops.length > 0) onCommitOps(ops);
@@ -633,7 +773,7 @@ export const InkLayer = memo(function InkLayer({
           recordId: null,
           text: "",
           attachmentHash: null,
-          metaJson: JSON.stringify({ strokes: cloned }),
+          metaJson: buildInkMetaJson(cloned),
           x: Math.round(box.x),
           y: Math.round(box.y),
           w: Math.max(48, Math.round(box.w)),
@@ -663,7 +803,7 @@ export const InkLayer = memo(function InkLayer({
           op: "upsert_item",
           item: {
             ...item,
-            metaJson: JSON.stringify({ strokes: remaining }),
+            metaJson: buildInkMetaJson(remaining, item.metaJson),
             x: Math.round(box.x),
             y: Math.round(box.y),
             w: Math.max(48, Math.round(box.w)),
@@ -694,10 +834,7 @@ export const InkLayer = memo(function InkLayer({
 
       if ((e.key === "[" || e.key === "]") && activeMode !== "laser") {
         e.preventDefault();
-        const idx = BRUSH_WIDTHS.indexOf(width as (typeof BRUSH_WIDTHS)[number]);
-        const curIdx = idx === -1 ? 1 : idx;
-        const nextIdx = e.key === "[" ? Math.max(0, curIdx - 1) : Math.min(BRUSH_WIDTHS.length - 1, curIdx + 1);
-        setWidth(BRUSH_WIDTHS[nextIdx]);
+        setWidth(stepBrushWidth(width, e.key === "[" ? -1 : 1));
       } else if (e.key === "1") {
         setPrefs((p) => ({ ...p, inkTool: "pen" }));
         onModeChange?.("pen");
@@ -711,13 +848,15 @@ export const InkLayer = memo(function InkLayer({
         onModeChange?.("highlighter");
       } else if (e.key === "5") {
         onModeChange?.("laser");
-      } else if (e.key === "Escape" && stylusOpen) {
+      } else if (e.key === "Escape" && (stylusOpen || sizeOpen)) {
         setStylusOpen(false);
+        setSizeOpen(false);
+        setEditingSize(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeMode, readOnly, width, setWidth, onModeChange, stylusOpen, selectedIds, deleteSelected]);
+  }, [activeMode, readOnly, width, setWidth, onModeChange, stylusOpen, sizeOpen, selectedIds, deleteSelected]);
 
   const toWorldPt = (e: PointerEvent, cachedRect?: DOMRect | null) => {
     const el = activeRef.current;
@@ -956,7 +1095,7 @@ export const InkLayer = memo(function InkLayer({
         if (next === null) ops.push({ op: "delete_item", id });
         else {
           const item = byId.get(id);
-          if (item) ops.push({ op: "upsert_item", item: { ...item, metaJson: JSON.stringify({ strokes: next }) } });
+          if (item) ops.push({ op: "upsert_item", item: { ...item, metaJson: buildInkMetaJson(next, item.metaJson) } });
         }
       }
       pendingErase.current.clear();
@@ -983,7 +1122,7 @@ export const InkLayer = memo(function InkLayer({
               op: "upsert_item",
               item: {
                 ...item,
-                metaJson: JSON.stringify({ strokes: moved }),
+                metaJson: buildInkMetaJson(moved, item.metaJson, movedParentId === item.parentId ? undefined : null),
                 x: Math.round(box.x),
                 y: Math.round(box.y),
                 w: Math.max(48, Math.round(box.w)),
@@ -1032,19 +1171,34 @@ export const InkLayer = memo(function InkLayer({
     const pieces = splitStrokeByCards(stroke, itemsRef.current);
     const ops: CanvasOp[] = [];
     const created: Array<{ item: CanvasItem; stroke: InkStroke; box: StrokeBox }> = [];
+    const canvasView = activeRef.current?.closest(".canvas-view") ?? null;
 
     for (const piece of pieces) {
       const itemId = newId();
       const box = strokeBounds(piece.stroke);
       const clampedBox = { x: box.x, y: box.y, w: Math.max(48, box.w), h: Math.max(48, box.h) };
       const host = piece.parentId ? itemsRef.current.find((i) => i.id === piece.parentId) : undefined;
+      let scrollAnchor: InkScrollAnchor | null = null;
+      if (host && host.kind === "page" && canvasView) {
+        const cardEl = canvasView.querySelector<HTMLElement>(`.cv-item[data-item-id="${CSS.escape(host.id)}"]`) ?? null;
+        const bodyEl = cardEl?.querySelector<HTMLElement>(".cv-page-body") ?? null;
+        const headEl = cardEl?.querySelector<HTMLElement>(".cv-page-head") ?? null;
+        const headerH = headEl?.offsetHeight || 46;
+        headerHeightCacheRef.current.set(host.id, headerH);
+        const startY = piece.stroke.points[0]?.[1] ?? box.y;
+        // Anchor only strokes drawn inside the scrollable page body (below the fixed header).
+        if (bodyEl && startY >= host.y + headerH) {
+          scrollAnchor = { sx: bodyEl.scrollLeft, sy: bodyEl.scrollTop, headerH };
+          scrollOffsetsRef.current.set(host.id, { sx: bodyEl.scrollLeft, sy: bodyEl.scrollTop });
+        }
+      }
       const item: CanvasItem = {
         id: itemId,
         kind: "ink",
         recordId: null,
         text: "",
         attachmentHash: null,
-        metaJson: JSON.stringify({ strokes: [piece.stroke] }),
+        metaJson: buildInkMetaJson([piece.stroke], null, scrollAnchor),
         x: Math.round(box.x),
         y: Math.round(box.y),
         w: Math.max(48, Math.round(box.w)),
@@ -1101,6 +1255,182 @@ export const InkLayer = memo(function InkLayer({
     }));
     onModeChange?.(preset.tool === "highlighter" ? "highlighter" : "pen");
   };
+
+  const commitSizeDraft = () => {
+    const parsed = Number.parseFloat(sizeDraft);
+    if (Number.isFinite(parsed)) setWidth(parsed);
+    setEditingSize(false);
+  };
+
+  const togglePenOnly = () => {
+    const next = !penOnly;
+    setPenOnly(next);
+    try {
+      localStorage.setItem(PEN_ONLY_KEY, next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
+
+  const optionsAreDefault =
+    prefs.smoothing === "medium" && prefs.curve === "linear" && prefs.snapShapes && !penOnly;
+
+  const resetPenOptions = () => {
+    setPrefs((p) => ({ ...p, smoothing: "medium", curve: "linear", snapShapes: true }));
+    setPenOnly(false);
+    try {
+      localStorage.setItem(PEN_ONLY_KEY, "0");
+    } catch {
+      // ignore
+    }
+  };
+
+  const isCustomWidth = !BRUSH_WIDTHS.includes(width as (typeof BRUSH_WIDTHS)[number]);
+  const previewDotSize = Math.min(44, Math.max(2, width));
+  const previewColor = color === "ink" ? "var(--fg)" : color;
+
+  const renderSizeControls = (label: string) => (
+    <>
+      {BRUSH_WIDTHS.map((w) => {
+        const meta = BRUSH_WIDTH_META[w];
+        return (
+          <button
+            key={w}
+            type="button"
+            className={`cv-ink-dot-btn${width === w ? " on" : ""}`}
+            aria-label={meta.label}
+            title={meta.label}
+            aria-pressed={width === w}
+            onClick={() => setWidth(w)}
+          >
+            <span className="cv-ink-dot" style={{ width: meta.dot, height: meta.dot }} />
+          </button>
+        );
+      })}
+      <div ref={sizeWrapRef} className="cv-ink-size-wrap">
+        <button
+          type="button"
+          className={`cv-ink-size-btn${sizeOpen || isCustomWidth ? " on" : ""}`}
+          aria-label={`Custom ${label.toLowerCase()} (${width} px)`}
+          title={`Custom ${label.toLowerCase()} (${width} px)`}
+          aria-expanded={sizeOpen}
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            e.stopPropagation();
+            setStylusOpen(false);
+            setEditingSize(false);
+            setSizeOpen((o) => !o);
+          }}
+        >
+          {isCustomWidth ? (
+            <span className="cv-ink-size-badge">{width}</span>
+          ) : (
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+              <path d="M2 4h8M12 4h2M2 8h3M7 8h7M2 12h9M13 12h1" />
+              <circle cx="11" cy="4" r="1.4" fill="currentColor" stroke="none" />
+              <circle cx="6" cy="8" r="1.4" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+            </svg>
+          )}
+        </button>
+        {sizeOpen && (
+          <div
+            className="cv-pill cv-ink-size-popover"
+            role="dialog"
+            aria-label={label}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="cv-ink-pop-head">
+              <span className="cv-ink-pop-title">{label}</span>
+              {editingSize ? (
+                <div className="cv-ink-size-input-wrap">
+                  <input
+                    ref={sizeInputRef}
+                    type="number"
+                    className="cv-ink-size-input"
+                    min={MIN_BRUSH_WIDTH}
+                    max={MAX_BRUSH_WIDTH}
+                    step={1}
+                    aria-label={`${label} in pixels`}
+                    value={sizeDraft}
+                    onChange={(e) => setSizeDraft(e.currentTarget.value)}
+                    onBlur={commitSizeDraft}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        commitSizeDraft();
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEditingSize(false);
+                      }
+                    }}
+                  />
+                  <span className="cv-ink-size-unit">px</span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="cv-ink-size-readout"
+                  title="Double-click to type an exact value"
+                  aria-label={`${width} pixels. Double-click to edit.`}
+                  onDoubleClick={() => {
+                    setSizeDraft(String(width));
+                    setEditingSize(true);
+                  }}
+                >
+                  {width} px
+                </button>
+              )}
+            </div>
+            <div className="cv-ink-size-preview" aria-hidden="true">
+              <span
+                className="cv-ink-size-preview-dot"
+                style={{
+                  width: previewDotSize,
+                  height: previewDotSize,
+                  background: previewColor,
+                  opacity: currentBrush === "highlighter" ? 0.55 : 1,
+                }}
+              />
+            </div>
+            <input
+              type="range"
+              className="cv-insp-range cv-ink-size-slider"
+              min={0}
+              max={SIZE_SLIDER_STEPS}
+              step={1}
+              aria-label={label}
+              aria-valuemin={MIN_BRUSH_WIDTH}
+              aria-valuemax={MAX_BRUSH_WIDTH}
+              aria-valuenow={width}
+              aria-valuetext={`${width} px`}
+              value={widthToSlider(width)}
+              onChange={(e) => setWidth(sliderToWidth(Number(e.currentTarget.value)))}
+            />
+            <div className="cv-ink-pop-ticks" aria-hidden="true">
+              <span>{MIN_BRUSH_WIDTH} px</span>
+              <span>Double-click value to edit</span>
+              <span>{MAX_BRUSH_WIDTH} px</span>
+            </div>
+            <div className="cv-ink-size-presets">
+              {BRUSH_SIZE_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`cv-insp-chip${width === preset ? " on" : ""}`}
+                  aria-pressed={width === preset}
+                  onClick={() => setWidth(preset)}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
 
   void attachmentUrl;
 
@@ -1240,22 +1570,7 @@ export const InkLayer = memo(function InkLayer({
                 onChange={setColor}
               />
               <span className="cv-sep" aria-hidden="true" />
-              {BRUSH_WIDTHS.map((w) => {
-                const meta = BRUSH_WIDTH_META[w];
-                return (
-                  <button
-                    key={w}
-                    type="button"
-                    className={`cv-ink-dot-btn${width === w ? " on" : ""}`}
-                    aria-label={meta.label}
-                    title={meta.label}
-                    aria-pressed={width === w}
-                    onClick={() => setWidth(w)}
-                  >
-                    <span className="cv-ink-dot" style={{ width: meta.dot, height: meta.dot }} />
-                  </button>
-                );
-              })}
+              {renderSizeControls("Stroke size")}
             </>
           ) : (
             <>
@@ -1310,7 +1625,8 @@ export const InkLayer = memo(function InkLayer({
                   {prefs.presets.map((pr, idx) => {
                     const active = pr.tool === currentBrush && pr.color === color && pr.width === width;
                     const toolLabel = pr.tool === "highlighter" ? "Highlight" : pr.tool[0].toUpperCase() + pr.tool.slice(1);
-                    const dotSize = BRUSH_WIDTH_META[pr.width]?.dot ?? 6;
+                    const dotSize =
+                      BRUSH_WIDTH_META[pr.width]?.dot ?? Math.min(14, Math.max(4, Math.round(Math.sqrt(pr.width) * 2.2)));
                     return (
                       <button
                         key={pr.id}
@@ -1352,103 +1668,113 @@ export const InkLayer = memo(function InkLayer({
                     onChange={setColor}
                   />
                   <span className="cv-sep" aria-hidden="true" />
-                  {BRUSH_WIDTHS.map((w) => {
-                    const meta = BRUSH_WIDTH_META[w];
-                    return (
-                      <button
-                        key={w}
-                        type="button"
-                        className={`cv-ink-dot-btn${width === w ? " on" : ""}`}
-                        aria-label={meta.label}
-                        title={meta.label}
-                        aria-pressed={width === w}
-                        onClick={() => setWidth(w)}
-                      >
-                        <span className="cv-ink-dot" style={{ width: meta.dot, height: meta.dot }} />
-                      </button>
-                    );
-                  })}
+                  {renderSizeControls("Brush size")}
                   <span className="cv-sep" aria-hidden="true" />
-                  <label
-                    className="cv-ink-smooth"
-                    title={`Line smoothing: ${SMOOTHING_LABELS[prefs.smoothing]}`}
-                  >
-                    <span>Smooth</span>
-                    <input
-                      type="range"
-                      className="cv-ink-slider"
-                      min={0}
-                      max={SMOOTHING_ORDER.length - 1}
-                      step={1}
-                      aria-label="Line smoothing"
-                      aria-valuetext={SMOOTHING_LABELS[prefs.smoothing]}
-                      value={SMOOTHING_ORDER.indexOf(prefs.smoothing)}
-                      onChange={(e) => {
-                        const next = SMOOTHING_ORDER[Number(e.currentTarget.value)] ?? "medium";
-                        setPrefs((p) => ({ ...p, smoothing: next }));
-                      }}
-                    />
-                  </label>
-                  <span className="cv-sep" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={`cv-ink-chip${penOnly ? " on" : ""}`}
-                    aria-pressed={penOnly}
-                    title="Ignore touch strokes (allow two-finger pan/zoom)"
-                    onClick={() => {
-                      const next = !penOnly;
-                      setPenOnly(next);
-                      try {
-                        localStorage.setItem(PEN_ONLY_KEY, next ? "1" : "0");
-                      } catch {
-                        // ignore
-                      }
-                    }}
-                  >
-                    Pen only
-                  </button>
                   <div ref={moreWrapRef} className="cv-ink-more-wrap">
                     <button
                       type="button"
                       className={`cv-tool${stylusOpen ? " on" : ""}`}
-                      aria-label="Stylus & shape options"
-                      title="Stylus & shape options"
+                      aria-label="Pen options"
+                      title="Pen options"
                       aria-expanded={stylusOpen}
                       aria-haspopup="true"
                       onClick={(e) => {
                         e.stopPropagation();
+                        setSizeOpen(false);
+                        setEditingSize(false);
                         setStylusOpen((o) => !o);
                       }}
                     >
                       <Icon name="more" size={14} />
                     </button>
                     {stylusOpen && (
-                      <div className="cv-pill cv-ink-popover" role="group" aria-label="Stylus & shape options">
-                        <div className="cv-ink-popover-row">
-                          <span className="cv-ink-popover-label">Pressure</span>
-                          {(["soft", "linear", "firm"] as const).map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              className={`cv-ink-chip${prefs.curve === c ? " on" : ""}`}
-                              aria-pressed={prefs.curve === c}
-                              onClick={() => {
-                                setPrefs((p) => ({ ...p, curve: c }));
-                              }}
-                            >
-                              {c === "soft" ? "Soft" : c === "linear" ? "Linear" : "Firm"}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="cv-ink-popover-row">
-                          <span className="cv-ink-popover-label">Hold to snap shapes</span>
+                      <div
+                        className="cv-pill cv-ink-popover"
+                        role="group"
+                        aria-label="Pen options"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="cv-ink-pop-head">
+                          <span className="cv-ink-pop-title">Pen options</span>
                           <button
                             type="button"
-                            className={`cv-ink-chip${prefs.snapShapes ? " on" : ""}`}
+                            className="cv-insp-reset"
+                            disabled={optionsAreDefault}
+                            onClick={resetPenOptions}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        <div className="cv-ink-pop-field">
+                          <div className="cv-ink-pop-label-row">
+                            <span className="cv-ink-pop-label">Smoothing</span>
+                            <span className="cv-ink-pop-val">{SMOOTHING_LABELS[prefs.smoothing]}</span>
+                          </div>
+                          <input
+                            type="range"
+                            className="cv-insp-range"
+                            min={0}
+                            max={SMOOTHING_ORDER.length - 1}
+                            step={1}
+                            aria-label="Line smoothing"
+                            aria-valuetext={SMOOTHING_LABELS[prefs.smoothing]}
+                            value={SMOOTHING_ORDER.indexOf(prefs.smoothing)}
+                            onChange={(e) => {
+                              const next = SMOOTHING_ORDER[Number(e.currentTarget.value)] ?? "medium";
+                              setPrefs((p) => ({ ...p, smoothing: next }));
+                            }}
+                          />
+                          <div className="cv-ink-pop-ticks" aria-hidden="true">
+                            {SMOOTHING_ORDER.map((lvl) => (
+                              <span key={lvl} className={prefs.smoothing === lvl ? "on" : undefined}>
+                                {SMOOTHING_LABELS[lvl]}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="cv-ink-pop-field">
+                          <span className="cv-ink-pop-label">Pressure curve</span>
+                          <div className="cv-insp-seg" role="group" aria-label="Pressure curve">
+                            {(["soft", "linear", "firm"] as const).map((c) => (
+                              <button
+                                key={c}
+                                type="button"
+                                className={`cv-insp-seg-btn${prefs.curve === c ? " on" : ""}`}
+                                aria-pressed={prefs.curve === c}
+                                onClick={() => setPrefs((p) => ({ ...p, curve: c }))}
+                              >
+                                {c === "soft" ? "Soft" : c === "linear" ? "Linear" : "Firm"}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="cv-ink-pop-sep" aria-hidden="true" />
+                        <div className="cv-ink-pop-toggles">
+                          <button
+                            type="button"
+                            className={`cv-insp-toggle${penOnly ? " on" : ""}`}
+                            aria-pressed={penOnly}
+                            title="Ignore touch strokes (allow two-finger pan/zoom)"
+                            onClick={togglePenOnly}
+                          >
+                            <span className="cv-ink-pop-toggle-copy">
+                              <span>Pen only</span>
+                              <small>Ignore touch strokes</small>
+                            </span>
+                            <span className="cv-insp-toggle-state">{penOnly ? "On" : "Off"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`cv-insp-toggle${prefs.snapShapes ? " on" : ""}`}
                             aria-pressed={prefs.snapShapes}
+                            title="Pause at stroke end to snap into a clean shape"
                             onClick={() => setPrefs((p) => ({ ...p, snapShapes: !p.snapShapes }))}
                           >
-                            {prefs.snapShapes ? "On" : "Off"}
+                            <span className="cv-ink-pop-toggle-copy">
+                              <span>Hold to snap shapes</span>
+                              <small>Straighten after a pause</small>
+                            </span>
+                            <span className="cv-insp-toggle-state">{prefs.snapShapes ? "On" : "Off"}</span>
                           </button>
                         </div>
                       </div>

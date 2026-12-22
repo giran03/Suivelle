@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Icon } from "../../components/Icon";
 import { attachmentUrl, thumbUrl } from "../../lib/attachments";
+import { flagSvgUrl } from "../../lib/flagEmoji";
 import type { Page } from "../../types";
 import { parseIcon } from "./pageAppearance";
 
@@ -19,9 +20,10 @@ export function PageGlyph({ page, size = 16 }: { page: Pick<Page, "icon" | "kind
       }} />;
   }
   if (glyph?.kind === "emoji") {
+    const flagUrl = flagSvgUrl(glyph.value);
     return (
-      <span className="pg-emoji" style={{ width: size, height: size, fontSize: size * 0.88 }} aria-hidden="true">
-        <span>{glyph.value}</span>
+      <span className="pg-emoji" style={{ width: size, height: size, fontSize: size * 0.78 }} aria-hidden="true">
+        {flagUrl ? <img className="emoji-flag" src={flagUrl} alt="" draggable={false} decoding="async" /> : <span>{glyph.value}</span>}
       </span>
     );
   }

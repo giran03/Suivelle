@@ -11,6 +11,7 @@ import {
   patchItemMetaStyle,
   resolveItemCssVars,
   resolveRadiusPx,
+  sharedEffectiveStyle,
   sharedStyleValue,
 } from "./itemStyle";
 
@@ -161,6 +162,14 @@ describe("itemStyle", () => {
     expect(vars["--cv-item-pad"]).toBe("20px");
     expect(vars["--cv-item-opacity"]).toBe("0.8");
     expect(resolveRadiusPx("sharp")).toBe(4);
+  });
+
+  it("forces borderStyle to none when borderColor is none", () => {
+    const frame = applyStylePatchToItem(makeItem({ kind: "frame" }), { borderColor: "none" });
+    const vars = resolveItemCssVars(frame) as Record<string, string>;
+    expect(vars["--cv-item-border"]).toBe("transparent");
+    expect(vars["--cv-item-border-style"]).toBe("none");
+    expect(sharedEffectiveStyle([frame], "borderStyle")).toBe("none");
   });
 
   it("detects shared vs MIXED values across multiple items", () => {

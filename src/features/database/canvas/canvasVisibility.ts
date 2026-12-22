@@ -71,16 +71,20 @@ export function parseItemGroupId(metaJson?: string): string | null {
   return typeof groupId === "string" && groupId.trim().length > 0 ? groupId : null;
 }
 
-/** Orders canvas items with frame children nested under their parent frame and assigns stable group indices. */
+/** Orders canvas items with frame children nested under their parent frame, clusters grouped items together, and assigns stable group indices. */
 export function buildOutlineEntries(items: readonly CanvasItem[]): OutlineEntry[] {
   const frameIds = new Set(items.filter((i) => i.kind === "frame").map((i) => i.id));
   const childrenByFrame = new Map<string, CanvasItem[]>();
   const groupIndices = new Map<string, number>();
+  const itemGroup = new Map<string, string>();
   let nextGroup = 1;
 
   for (const item of items) {
     const gid = parseItemGroupId(item.metaJson);
-    if (gid && !groupIndices.has(gid)) groupIndices.set(gid, nextGroup++);
+    if (gid) {
+      itemGroup.set(item.id, gid);
+      if (!groupIndices.has(gid)) groupIndices.set(gid, nextGroup++);
+    }
     if (item.kind !== "frame" && item.parentId && frameIds.has(item.parentId)) {
       const list = childrenByFrame.get(item.parentId) ?? [];
       list.push(item);
@@ -88,8 +92,33 @@ export function buildOutlineEntries(items: readonly CanvasItem[]): OutlineEntry[
     }
   }
 
+  // Cluster items that share a groupId while preserving the relative order of each group's first member.
+  const clusterByGroup = (list: readonly CanvasItem[]): CanvasItem[] => {
+    if (groupIndices.size === 0 || list.length <= 1) return [...list];
+    const membersByGroup = new Map<string, CanvasItem[]>();
+    for (const item of list) {
+      const gid = itemGroup.get(item.id);
+      if (!gid) continue;
+      const bucket = membersByGroup.get(gid) ?? [];
+      bucket.push(item);
+      membersByGroup.set(gid, bucket);
+    }
+    const emittedGroups = new Set<string>();
+    const sorted: CanvasItem[] = [];
+    for (const item of list) {
+      const gid = itemGroup.get(item.id);
+      if (!gid) {
+        sorted.push(item);
+      } else if (!emittedGroups.has(gid)) {
+        emittedGroups.add(gid);
+        sorted.push(...(membersByGroup.get(gid) ?? [item]));
+      }
+    }
+    return sorted;
+  };
+
   const toEntry = (item: CanvasItem, depth: 0 | 1): OutlineEntry => {
-    const gid = parseItemGroupId(item.metaJson);
+    const gid = itemGroup.get(item.id) ?? null;
     return {
       item,
       depth,
@@ -99,24 +128,48 @@ export function buildOutlineEntries(items: readonly CanvasItem[]): OutlineEntry[
     };
   };
 
+  const topLevel = clusterByGroup(
+    items.filter((item) => !(item.kind !== "frame" && item.parentId && frameIds.has(item.parentId))),
+  );
   const out: OutlineEntry[] = [];
-  for (const item of items) {
-    if (item.kind !== "frame" && item.parentId && frameIds.has(item.parentId)) continue;
+  for (const item of topLevel) {
     out.push(toEntry(item, 0));
     if (item.kind === "frame") {
-      for (const child of childrenByFrame.get(item.id) ?? []) {
-        out.push(toEntry(child, 1));
+      const children = childrenByFrame.get(item.id);
+      if (children) {
+        for (const child of clusterByGroup(children)) {
+          out.push(toEntry(child, 1));
+        }
       }
     }
   }
   return out;
 }
 
+const INK_TOOL_LABELS: Record<string, string> = {
+  pen: "Pen",
+  fountain: "Fountain",
+  pencil: "Pencil",
+  highlighter: "Highlight",
+};
+
 export function outlineItemLabel(item: CanvasItem, cardLabelText?: string): string {
   if (item.kind === "record" || item.kind === "page") return cardLabelText || item.text || item.kind;
   if (item.kind === "ink") {
-    const count = parseInkStrokeCount(item.metaJson);
-    return count > 0 ? `Ink (${count} stroke${count === 1 ? "" : "s"})` : "Empty ink";
+    const trimmed = item.text.trim();
+    if (trimmed) return trimmed;
+    const rawStrokes = parseMeta(item.metaJson).strokes;
+    const strokes = Array.isArray(rawStrokes) ? rawStrokes : [];
+    const count = strokes.length;
+    if (count === 0) return "Empty ink";
+    const labels: string[] = [];
+    for (const s of strokes) {
+      const tool = s && typeof s === "object" ? (s as Record<string, unknown>).tool : undefined;
+      const label = typeof tool === "string" ? INK_TOOL_LABELS[tool] : undefined;
+      if (label && !labels.includes(label)) labels.push(label);
+    }
+    const prefix = labels.length === 1 ? labels[0] : labels.length === 2 ? `${labels[0]} + ${labels[1]}` : "Ink";
+    return `${prefix} (${count} stroke${count === 1 ? "" : "s"})`;
   }
   const trimmed = item.text.trim();
   if (trimmed) return trimmed;

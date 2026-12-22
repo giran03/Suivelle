@@ -28,8 +28,14 @@ export function UpdatesSection() {
     if (target !== "updates") return;
     // The containing dialog opens in its own effect; focus after native autofocus runs.
     const frame = window.requestAnimationFrame(() => {
-      heading.current?.scrollIntoView({ block: "start" });
-      heading.current?.focus({ preventScroll: true });
+      const el = heading.current;
+      if (!el) return;
+      // Scroll only the inner .set-body pane; scrollIntoView() also scrolls overflow:hidden <dialog> frames.
+      const scroller = el.closest<HTMLElement>(".set-body");
+      if (scroller) scroller.scrollTop = 0;
+      const dialog = el.closest<HTMLDialogElement>("dialog");
+      if (dialog) dialog.scrollTop = 0;
+      el.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [target]);

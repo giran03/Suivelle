@@ -40,10 +40,14 @@ describe("frecency", () => {
 
 describe("browser shortcuts that must not fire", () => {
   const key = (k: string, o: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...o });
-  it("blocks print, save, view source, reload and the function keys", () => {
-    for (const k of ["p", "s", "u", "r", "o"]) expect(isNativeBrowserKey(key(k, { ctrlKey: true }))).toBe(true);
-    expect(isNativeBrowserKey(key("P", { ctrlKey: true, shiftKey: true }))).toBe(true);
-    for (const k of ["F5", "F3", "F7"]) expect(isNativeBrowserKey(key(k))).toBe(true);
+  it("blocks find, print, save, view source, reload, browser tabs/history and function keys", () => {
+    for (const k of ["f", "g", "p", "s", "u", "r", "o", "h", "d", "n", "t", "w", "0", "=", "-"]) {
+      expect(isNativeBrowserKey(key(k, { ctrlKey: true }))).toBe(true);
+    }
+    for (const k of ["F", "G", "P", "S", "R", "N", "T", "W", "B"]) {
+      expect(isNativeBrowserKey(key(k, { ctrlKey: true, shiftKey: true }))).toBe(true);
+    }
+    for (const k of ["F5", "F3", "F6", "F7"]) expect(isNativeBrowserKey(key(k))).toBe(true);
   });
   it("leaves editing and app keys alone", () => {
     for (const k of ["c", "v", "x", "a", "z", "b", "i"]) expect(isNativeBrowserKey(key(k, { ctrlKey: true }))).toBe(false);

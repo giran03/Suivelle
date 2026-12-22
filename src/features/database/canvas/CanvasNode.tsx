@@ -10,6 +10,7 @@ import { CanvasPaperNode } from "./CanvasPaperNode";
 import { CanvasQuestionNode } from "./CanvasQuestionNode";
 import type { CanvasLod } from "./spatialIndex";
 import { parseItemStyle, resolveItemCssVars } from "./itemStyle";
+import { loadGoogleFont, parseGoogleFontValue } from "../../../lib/googleFonts";
 import { isFrameAutoColor, useAutoColorForKey } from "./autoColor";
 import type { EdgeRouting } from "./viewport";
 
@@ -175,12 +176,14 @@ export const CanvasNode = memo(function CanvasNode({
   const frameHex = item.kind === "frame" && isHexColor(item.color) ? item.color : null;
   const noteMeta = item.kind === "note" ? parseJsonObj(item.metaJson) : null;
   const itemStyle = parseItemStyle(item.metaJson);
+  const itemGoogleFont = parseGoogleFontValue(itemStyle.fontFamily);
+  if (itemGoogleFont) loadGoogleFont(itemGoogleFont);
   const isTextBox = noteMeta?.variant === "text";
   if (custom) Object.assign(style, { "--note-bg": custom, "--note-ink": inkFor(custom) });
   if (frameHex) Object.assign(style, { "--frame-accent": frameHex });
   else if (frameIsAuto && sampledFrameAccent) Object.assign(style, { "--frame-accent": sampledFrameAccent });
   if (item.kind === "page" && item.color) Object.assign(style, { "--card-accent": item.color });
-  Object.assign(style, resolveItemCssVars(item));
+  Object.assign(style, resolveItemCssVars(item, itemStyle));
   const compactDot = lod === "dot" && !editing && !selected && item.kind !== "frame";
   const isMediaLod = item.kind === "image" || item.kind === "sketch" || item.kind === "asset";
   const lodMarkSize = Math.max(36, Math.min(88, Math.round(Math.min(item.w, item.h) * 0.34)));

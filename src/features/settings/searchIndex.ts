@@ -39,7 +39,7 @@ const STATIC_ITEMS: SettingsSearchItem[] = [
   { id: "window-frame", page: "interface", title: "Window corners & buttons", hint: "Windows 11 corners and macOS/Windows titlebar buttons.", keywords: "window corners traffic lights titlebar macos windows", scope: "device", selector: '[aria-label="Window corners"]' },
 
   // Editor & Canvas
-  { id: "text-size-font", page: "editor", title: "Text size & page font", hint: "Small to Extra large; Sans, Serif, or Mono.", keywords: "editor font size sans serif mono typography reading", scope: "device", selector: '[aria-label="Text size"]' },
+  { id: "text-size-font", page: "editor", title: "Text size & page font", hint: "Small to Extra large; Sans, Serif, Mono, or Google Fonts.", keywords: "editor font size sans serif mono google font download save pc typography reading", scope: "device", selector: '[aria-label="Text size"]' },
   { id: "page-layout", page: "editor", title: "Page width & spacing", hint: "Column width and vertical block spacing.", keywords: "editor width narrow standard wide full spacing line height", scope: "device", selector: '[aria-label="Page width"]' },
   { id: "spellcheck", page: "editor", title: "Spellcheck", hint: "Check spelling as you write in pages and synced blocks.", keywords: "spellcheck spelling grammar editor writing", scope: "device", selector: '[aria-label="Spellcheck"]' },
   { id: "canvas-sticky", page: "editor", title: "Double-click to create a sticky note", hint: "Create a sticky note on empty canvas space.", keywords: "canvas sticky note double click board", scope: "device", selector: '[aria-label="Double-click to create a sticky note"]' },

@@ -119,23 +119,25 @@ body.resizing { cursor: col-resize; user-select: none; }
 .page-title:hover .page-affordances, .page-title:focus-within .page-affordances, .page-icon-row:has(.popover) .page-affordances { opacity: 1; }
 .afford { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: var(--r-sm); color: var(--text-muted); font-size: 0.8125rem; transition: background var(--t-fast) ease-out, color var(--t-fast) ease-out; }
 .afford:hover { background: var(--surface-hover); color: var(--fg); }
-.pg-emoji { flex: none; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
-.pg-emoji > span { text-box: trim-both cap alphabetic; }
+.pg-emoji { flex: none; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1.2; overflow: visible; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.pg-emoji > span { display: inline-block; line-height: 1.2; overflow: visible; }
 /* Page icons are shown whole: `contain` keeps a non-square image uncropped, and emoji are exempt from the row's ellipsis clipping. */
 .pg-image { flex: none; display: block; object-fit: contain; object-position: center; border-radius: var(--r-sm); }
 .node .title .pg-emoji, .node .title .pg-emoji > span, .fav .pg-emoji, .fav .pg-emoji > span { overflow: visible; text-overflow: clip; }
-.page-icon > .pg-emoji, .icon-upload-preview > .pg-emoji { line-height: 1.15; overflow: visible; }
+.page-icon > .pg-emoji, .icon-upload-preview > .pg-emoji { line-height: 1.2; overflow: visible; }
 .page-icon > .pg-emoji > span, .icon-upload-preview > .pg-emoji > span { text-box: normal; }
 .page-icon > .pg-image, .icon-upload-preview > .pg-image { width: 100%; height: 100%; object-fit: contain; object-position: center; border-radius: var(--r-md); }
+.page-icon > svg, .icon-upload-preview > svg { overflow: visible; }
 
 /* ---- icon and cover pickers ---- */
-.popover.picker { width: min(340px, calc(100vw - 16px)); padding: 0; }
+.popover.picker { width: min(400px, calc(100vw - 16px)); padding: 0; }
 .picker-head { display: flex; align-items: center; justify-content: space-between; gap: calc(8px * var(--density)); padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 .seg { display: inline-flex; padding: 2px; border: 1px solid var(--border-subtle); border-radius: var(--r-md); background: var(--field); }
 .seg button { height: 24px; padding: 0 12px; border-radius: var(--r-sm); color: var(--text-secondary); font-size: 0.8125rem; }
 .seg button:hover { color: var(--fg); }
 .seg button.on { background: color-mix(in srgb, var(--accent-soft) 84%, var(--accent-ui) 16%); color: var(--text-primary); font-weight: 600; }
 .picker-scroll { max-height: 300px; overflow-y: auto; padding: calc(4px * var(--density)) calc(8px * var(--density)) calc(10px * var(--density)); }
+.picker-scroll:has(> .emoji-picker) { display: flex; flex-direction: column; max-height: 360px; overflow: hidden; }
 .picker-scroll h3 { margin: 10px 4px 4px; color: var(--text-muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em; }
 .icon-upload { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 8px; text-align: center; }
 .icon-upload-preview { display: grid; place-items: center; width: 72px; height: 72px; padding: 6px; box-sizing: border-box; overflow: visible; border-radius: var(--r-xl); background: var(--surface-hover); color: var(--text-muted); }

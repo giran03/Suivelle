@@ -1,6 +1,6 @@
 .app-frame { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--background); }
 .app-frame > .shell { flex: 1; min-height: 0; height: auto; }
-.app-titlebar { position: relative; display: flex; flex: 0 0 clamp(34px, calc(36px * var(--density)), 44px); height: clamp(34px, calc(36px * var(--density)), 44px); background: var(--toolbar-background); color: var(--text-primary); user-select: none; }
+.app-titlebar { position: relative; display: flex; flex: 0 0 clamp(34px, calc(36px * var(--density)), 44px); height: clamp(34px, calc(36px * var(--density)), 44px); --text-primary: var(--sidebar-text); --text-secondary: var(--sidebar-secondary); --text-muted: var(--sidebar-muted); background: var(--sidebar); color: var(--sidebar-text); user-select: none; }
 .app-titlebar-drag { display: flex; align-items: center; gap: calc(8px * var(--density)); flex: 1; min-width: 0; padding-left: calc(12px * var(--density)); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.01em; color: var(--text-muted); }
 .app-titlebar-drag > :not(.tb-traffic) { pointer-events: none; }
 .app-titlebar[data-focused="false"] .app-titlebar-drag > :not(.tb-traffic) { opacity: 0.72; }

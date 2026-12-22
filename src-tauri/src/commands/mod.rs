@@ -4,6 +4,7 @@ pub mod agents;
 pub mod calendar;
 pub mod content;
 pub mod datafix;
+pub mod fonts;
 pub mod image;
 pub mod local_file;
 pub mod maintenance;
@@ -751,6 +752,30 @@ pub async fn canvas_thread_resolve(
 }
 
 #[tauri::command]
+pub async fn canvas_thread_update(
+    app: tauri::AppHandle,
+    thread_id: String,
+    body: String,
+) -> AppResult<crate::agents::canvas_review::CanvasThreadItem> {
+    blocking("canvas_thread_update", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::agents::canvas_review::update_thread_body(&conn, &thread_id, &body)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn canvas_thread_delete(app: tauri::AppHandle, thread_id: String) -> AppResult<()> {
+    blocking("canvas_thread_delete", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::agents::canvas_review::delete_thread_item(&conn, &thread_id)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn canvas_question_answer(
     app: tauri::AppHandle,
     scope_kind: String,
@@ -904,6 +929,41 @@ pub async fn backup_export(app: tauri::AppHandle) -> AppResult<Option<crate::bac
             crate::backup::finish(&paths, pending, &dest).map(Some)
         })();
         logged("backup_export", t, res)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn backup_download(app: tauri::AppHandle, name: String) -> AppResult<Option<u64>> {
+    worker::dialog("backup_download", move || {
+        let paths = app.state::<crate::backup::Paths>();
+        let src = crate::backup::app_backup_path(&paths, &name)?;
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or(crate::backup::EXTENSION);
+        use tauri_plugin_dialog::DialogExt;
+        let Some(dest) = app
+            .dialog()
+            .file()
+            .add_filter("Suivelle backup", &[ext])
+            .set_file_name(&name)
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let mut dest = dest
+            .into_path()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        if dest.extension().is_none() {
+            dest.set_extension(ext);
+        }
+        let t = std::time::Instant::now();
+        logged(
+            "backup_download",
+            t,
+            crate::backup::copy_to(&paths, &name, &dest).map(Some),
+        )
     })
     .await
 }

@@ -21,6 +21,9 @@ export function CanvasReviewRail({
   onFocusItem,
   onAddNote,
   onResolveThread,
+  onUpdateThread,
+  onDeleteThread,
+  onDeleteThreads,
   onDecide,
 }: {
   bundle: CanvasReviewBundle;
@@ -30,12 +33,18 @@ export function CanvasReviewRail({
   onFocusItem: (itemId: string) => void;
   onAddNote: (body: string, itemId?: string | null) => Promise<void>;
   onResolveThread: (threadId: string, status: "open" | "resolved") => Promise<void>;
+  onUpdateThread: (threadId: string, body: string) => Promise<void>;
+  onDeleteThread: (threadId: string) => Promise<void>;
+  onDeleteThreads?: (threadIds: string[]) => Promise<void>;
   onDecide: (status: CanvasReviewStatus, note: string) => Promise<void>;
 }) {
   const [filter, setFilter] = useState<RailFilter>("all");
   const [note, setNote] = useState("");
   const [decisionNote, setDecisionNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const st = bundle.boardState;
@@ -58,6 +67,54 @@ export function CanvasReviewRail({
     () => bundle.threads.find((t) => t.status === "open" && t.itemId && itemMap.has(t.itemId)) ?? null,
     [bundle.threads, itemMap],
   );
+
+  const resolvedThreads = useMemo(
+    () => bundle.threads.filter((t) => t.status !== "open"),
+    [bundle.threads],
+  );
+
+  const saveEdit = async (threadId: string) => {
+    const clean = editDraft.trim();
+    if (!clean || busy || readOnly) return;
+    setBusy(true);
+    try {
+      await onUpdateThread(threadId, clean);
+      setEditingId(null);
+      setEditDraft("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeThread = async (threadId: string) => {
+    if (busy || readOnly) return;
+    setBusy(true);
+    try {
+      await onDeleteThread(threadId);
+      setConfirmDeleteId(null);
+      if (editingId === threadId) {
+        setEditingId(null);
+        setEditDraft("");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearResolved = async () => {
+    if (busy || readOnly || resolvedThreads.length === 0) return;
+    setBusy(true);
+    try {
+      const ids = resolvedThreads.map((t) => t.id);
+      if (onDeleteThreads) {
+        await onDeleteThreads(ids);
+      } else {
+        for (const id of ids) await onDeleteThread(id);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const sendNote = async () => {
     if (!note.trim() || busy || readOnly) return;
@@ -95,9 +152,22 @@ export function CanvasReviewRail({
           <h3 className="cv-rail-title">Canvas review</h3>
           <span className={`cv-rail-status tone-${status}`}>{STATUS_LABEL[status]}</span>
         </div>
-        <button type="button" className="icon-btn" aria-label="Close review panel" onClick={onClose}>
-          <Icon name="close" size={14} />
-        </button>
+        <div className="cv-rail-head-actions">
+          {!readOnly && resolvedThreads.length > 0 && (
+            <button
+              type="button"
+              className="cv-outline-clean"
+              disabled={busy}
+              title={`Delete ${resolvedThreads.length} resolved ${resolvedThreads.length === 1 ? "entry" : "entries"}`}
+              onClick={() => void clearResolved()}
+            >
+              Clear resolved ({resolvedThreads.length})
+            </button>
+          )}
+          <button type="button" className="icon-btn" aria-label="Close review panel" onClick={onClose}>
+            <Icon name="close" size={14} />
+          </button>
+        </div>
       </div>
 
       {agentWaiting && (
@@ -110,18 +180,20 @@ export function CanvasReviewRail({
       {st?.summary && <p className="cv-rail-summary">{st.summary}</p>}
 
       <div className="cv-rail-filters" role="tablist" aria-label="Filter feedback">
-        {(["all", "questions", "pins", "open", "resolved"] as RailFilter[]).map((f) => (
-          <button
-            key={f}
-            type="button"
-            role="tab"
-            aria-selected={filter === f}
-            className={`cv-rail-tab${filter === f ? " on" : ""}`}
-            onClick={() => setFilter(f)}
-          >
-            {f === "all" ? "All" : f === "questions" ? "Questions" : f === "pins" ? "Pins" : f === "open" ? "Open" : "Resolved"}
-          </button>
-        ))}
+        <div className="cv-rail-tab-row">
+          {(["all", "questions", "pins", "open", "resolved"] as RailFilter[]).map((f) => (
+            <button
+              key={f}
+              type="button"
+              role="tab"
+              aria-selected={filter === f}
+              className={`cv-rail-tab${filter === f ? " on" : ""}`}
+              onClick={() => setFilter(f)}
+            >
+              {f === "all" ? "All" : f === "questions" ? "Questions" : f === "pins" ? "Pins" : f === "open" ? "Open" : "Resolved"}
+            </button>
+          ))}
+        </div>
         {nextUnresolved?.itemId && (
           <button
             type="button"
@@ -139,11 +211,14 @@ export function CanvasReviewRail({
         {filtered.length === 0 && <p className="cv-rail-empty">No feedback items match this filter.</p>}
         {filtered.map((t: CanvasThreadItem) => {
           const target = t.itemId ? itemMap.get(t.itemId) : undefined;
+          const isEditing = editingId === t.id;
+          const isConfirmingDelete = confirmDeleteId === t.id;
           return (
             <div key={t.id} className={`cv-thread-card${t.status !== "open" ? " resolved" : ""}`}>
               <div className="cv-thread-meta">
                 <span className="cv-thread-author">{t.authorName || t.authorKind}</span>
                 <span className="cv-thread-kind">{t.anchorX !== null ? "Pin" : t.kind}</span>
+                {t.status !== "open" && <span className="cv-thread-state">Resolved</span>}
                 <div className="cv-thread-actions">
                   {target && (
                     <button
@@ -157,19 +232,113 @@ export function CanvasReviewRail({
                     </button>
                   )}
                   {!readOnly && (
-                    <button
-                      type="button"
-                      className={`icon-btn cv-thread-btn${t.status === "open" ? " is-resolve" : ""}`}
-                      title={t.status === "open" ? "Resolve" : "Reopen"}
-                      aria-label={t.status === "open" ? "Resolve" : "Reopen"}
-                      onClick={() => void onResolveThread(t.id, t.status === "open" ? "resolved" : "open")}
-                    >
-                      <Icon name={t.status === "open" ? "check" : "undo"} size={14} />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="icon-btn cv-thread-btn"
+                        title="Edit comment"
+                        aria-label="Edit comment"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmDeleteId(null);
+                          setEditingId(t.id);
+                          setEditDraft(t.body);
+                        }}
+                      >
+                        <Icon name="edit" size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`icon-btn cv-thread-btn${t.status === "open" ? " is-resolve" : ""}`}
+                        title={t.status === "open" ? "Resolve" : "Reopen"}
+                        aria-label={t.status === "open" ? "Resolve" : "Reopen"}
+                        disabled={busy}
+                        onClick={() => void onResolveThread(t.id, t.status === "open" ? "resolved" : "open")}
+                      >
+                        <Icon name={t.status === "open" ? "check" : "undo"} size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn cv-thread-btn is-delete"
+                        title="Delete entry"
+                        aria-label="Delete entry"
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteId(isConfirmingDelete ? null : t.id)}
+                      >
+                        <Icon name="trash" size={13} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
-              <p className="cv-thread-body">{t.body}</p>
+              {isEditing ? (
+                <div className="cv-thread-edit">
+                  <textarea
+                    className="cv-thread-edit-input"
+                    rows={2}
+                    value={editDraft}
+                    aria-label="Edit comment text"
+                    autoFocus
+                    onChange={(e) => setEditDraft(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Escape") {
+                        setEditingId(null);
+                        setEditDraft("");
+                      } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
+                        e.preventDefault();
+                        void saveEdit(t.id);
+                      }
+                    }}
+                  />
+                  <div className="cv-thread-edit-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditingId(null);
+                        setEditDraft("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={busy || !editDraft.trim()}
+                      onClick={() => void saveEdit(t.id)}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="cv-thread-body">{t.body}</p>
+              )}
+              {isConfirmingDelete && (
+                <div className="cv-thread-confirm" role="alert">
+                  <span>Delete this entry?</span>
+                  <div className="cv-thread-confirm-btns">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => setConfirmDeleteId(null)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn danger"
+                      disabled={busy}
+                      onClick={() => void removeThread(t.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              )}
               {t.answer && <p className="cv-thread-answer">Answer: {t.answer}</p>}
             </div>
           );

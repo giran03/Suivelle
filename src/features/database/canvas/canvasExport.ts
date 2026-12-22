@@ -1,6 +1,6 @@
 import type { CanvasEdge, CanvasItem } from "../../../types";
 import { HIGHLIGHTER_WIDTH_MULT, parseInkStrokes, renderStroke, resolvePaperColors, type InkStroke } from "../../ink/inkEngine";
-import { autoInkFor, FONT_FAMILY_CSS, parseItemStyle, resolveRadiusPx, resolveToneOrHex } from "./itemStyle";
+import { autoInkFor, fontFamilyCss, parseItemStyle, resolveRadiusPx, resolveToneOrHex } from "./itemStyle";
 import { edgePath, type EdgeRouting, arrowBetween } from "./viewport";
 
 const NOTE_TONE_FILLS: Record<string, string> = {
@@ -161,7 +161,7 @@ export function buildCanvasSvg(items: readonly CanvasItem[], edges: readonly Can
         itemStyle.textColor ?? (fill !== "none" && /^#[0-9a-f]{6}$/i.test(fill) ? autoInkFor(fill) : "#151b2e"),
       );
       const fontSize = itemStyle.fontSize ?? 13;
-      const fontFam = escapeXml(itemStyle.fontFamily ? FONT_FAMILY_CSS[itemStyle.fontFamily].replace(/var\([^)]+\)/g, "sans-serif") : "sans-serif");
+      const fontFam = escapeXml(itemStyle.fontFamily ? fontFamilyCss(itemStyle.fontFamily).replace(/var\([^)]+\)/g, "sans-serif") : "sans-serif");
       parts.push(`<text x="${i.x + 12}" y="${i.y + 12 + fontSize}" font-family="${fontFam}" font-size="${fontSize}" fill="${textFill}"${opacityAttr}>${escapeXml(i.text.slice(0, 120))}</text>`);
     }
   }

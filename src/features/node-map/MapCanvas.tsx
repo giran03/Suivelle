@@ -1,9 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { BoxGeometry, BufferGeometry, Color, ConeGeometry, Float32BufferAttribute, Fog, InstancedMesh, LineBasicMaterial, LineDashedMaterial, LineSegments, Matrix4, MeshBasicMaterial, OctahedronGeometry, OrthographicCamera, PerspectiveCamera, Plane, Quaternion, Raycaster, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderer } from "three";
+import { BoxGeometry, BufferGeometry, Color, ConeGeometry, Float32BufferAttribute, Fog, InstancedMesh, LineBasicMaterial, LineDashedMaterial, LineSegments, Matrix4, MeshBasicMaterial, OctahedronGeometry, OrthographicCamera, PerspectiveCamera, Plane, Quaternion, Raycaster, Scene, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderer } from "three";
+import { createAtmosphere, createNodeMaterial } from "./atmosphere";
 import { createOrbit, type OrbitState } from "./orbit";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bezier, readProfile } from "../../lib/motion";
-import { NODE_COLORS, type CameraState, type EdgeKind, type MapData, type MapEdge, type MapNode, type Position } from "./model";
+import { NODE_COLORS, type CameraState, type EdgeKind, type MapData, type MapEdge, type MapNode, type MapStyle, type Position } from "./model";
 
 export type MapTool = "navigate" | "move" | "connect" | "select";
 export type StepDirection = "left" | "right" | "up" | "down";
@@ -16,6 +17,7 @@ interface Props {
   /** The lit set. Everything else is dimmed, or hidden when `showAll` is off. */
   focus: Set<string> | null; showAll: boolean; labels: boolean; hiddenEdges: EdgeKind[]; hiddenWorkspaces: string[];
   autoOrbit?: boolean; onOrbitState?: (state: OrbitState) => void;
+  style?: MapStyle;
   initialCamera?: CameraState; api: RefObject<CanvasApi | null>;
   onSelect: (ids: string[]) => void; onOpen: (node: MapNode) => void; onPin: (id: string, p: Position) => void;
   onConnect: (source: string, target: string) => void; onCamera: (state: CameraState) => void; onZoom: (percent: number) => void; onError: () => void;
@@ -31,12 +33,12 @@ const edgeToken = (kind: EdgeKind) => kind === "relation" || kind === "dependenc
  * One WebGL context for the life of the map. Data, layout, 2D/3D and focus changes rebuild buffers in place,
  * so switching views never creates a context. Instanced nodes and batched lines; no loop runs at rest.
  */
-type DisplayOptions = "focus" | "showAll" | "labels" | "hiddenEdges" | "hiddenWorkspaces" | "onZoom";
+type DisplayOptions = "focus" | "showAll" | "labels" | "hiddenEdges" | "hiddenWorkspaces" | "onZoom" | "style";
 export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Props, DisplayOptions>>) {
-  const props: Props = { focus: null, showAll: true, labels: true, hiddenEdges: [], hiddenWorkspaces: [], onZoom: () => {}, ...input };
+  const props: Props = { focus: null, showAll: true, labels: true, hiddenEdges: [], hiddenWorkspaces: [], onZoom: () => {}, style: "galaxy", ...input };
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
   const current = useRef(props); current.current = props;
-  const engine = useRef<{ build: () => void; setFlat: (flat: boolean) => boolean; restore: () => void; request: () => void; cancelDrag: () => void; refreshColors: () => void; recolor: () => void; orbitChanged: () => void } | null>(null);
+  const engine = useRef<{ build: () => void; setFlat: (flat: boolean) => boolean; restore: () => void; request: () => void; cancelDrag: () => void; refreshColors: () => void; recolor: () => void; orbitChanged: () => void; setStyle: () => void } | null>(null);
   useEffect(() => {
     const el = host.current!, layer = labels.current!;
     let renderer: WebGLRenderer;
@@ -72,6 +74,11 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     const connectionLine = document.createElementNS(connection.namespaceURI, "line"); connection.append(connectionLine); el.append(connection);
 
     // Scene contents, rebuilt by build().
+    const atmosphere = createAtmosphere(scene);
+    let activeStyle: MapStyle = current.current.style ?? "galaxy";
+    let isDark = false;
+    const luminanceOf = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const makeNodeMaterial = (style: MapStyle, isHub = false) => style === "clean" ? new MeshBasicMaterial() : createNodeMaterial(isDark, style === "galaxy", isHub);
     let data: MapData = current.current.data, positions: Record<string, Position> = {};
     let meshes: InstancedMesh[] = [], nodesByMesh = new Map<InstancedMesh, MapNode[]>(), slot = new Map<string, { mesh: InstancedMesh; index: number; size: number }>();
     let at = new Map<string, MapNode>(), degree = new Map<string, number>(), adjacency = new Map<string, MapEdge[]>();
@@ -91,8 +98,8 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     const HEAD_LENGTH = 10, head = new ConeGeometry(3.6, HEAD_LENGTH, 10);
     type Batch = { vertices: number[]; heads: number[] };
     const batch = (): Batch => ({ vertices: [], heads: [] });
-    // Scratch vectors: line batches are rebuilt on every focus change, so arrowheads must not allocate per edge.
-    const a = new Vector3(), dir = new Vector3(), tip = new Vector3(), base = new Vector3(), coneAxis = new Vector3(0, 1, 0), turn = new Quaternion(), place = new Matrix4(), unit = new Vector3(1, 1, 1);
+    // Scratch vectors & matrices: avoid per-frame GC churn during pan, zoom, and auto-orbit.
+    const a = new Vector3(), dir = new Vector3(), tip = new Vector3(), base = new Vector3(), proj = new Vector3(), worldPt = new Vector3(), coneAxis = new Vector3(0, 1, 0), turn = new Quaternion(), place = new Matrix4(), unit = new Vector3(1, 1, 1);
     const pushEdge = (into: Batch, edge: MapEdge) => {
       const p = positions[edge.source], q = positions[edge.target]; if (!p || !q) return;
       // Arrowheads encode direction with geometry, including in 2D mode; the line stops at the head's base.
@@ -136,8 +143,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     /** Visibility and dimming: instance scale 0 hides a node; context lines are batched separately so they can recede. */
     const applyStates = () => {
       states = new Map(data.nodes.map(n => [n.id, stateOf(n)]));
-      const matrix = new Matrix4();
-      for (const [id, s] of slot) { const p = positions[id]; if (!p) continue; const size = states.get(id) === "hidden" ? 0 : s.size; matrix.makeScale(size, size, size); matrix.setPosition(p.x, p.y, p.z); s.mesh.setMatrixAt(s.index, matrix); }
+      for (const [id, s] of slot) { const p = positions[id]; if (!p) continue; const size = states.get(id) === "hidden" ? 0 : s.size; place.makeScale(size, size, size); place.setPosition(p.x, p.y, p.z); s.mesh.setMatrixAt(s.index, place); }
       for (const mesh of meshes) { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); }
       disposeLines("normal"); disposeLines("dim");
       for (const kind of EDGE_KINDS) {
@@ -193,12 +199,12 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
         if (old && before!.length === nodes.length && nodes.every((n, i) => before![i].id === n.id)) { mesh = old; kept.add(old); }
         else {
           const geometry = kind === "database" ? new BoxGeometry(1.5, 1.5, 1.5) : kind === "record" ? new OctahedronGeometry(1) : new SphereGeometry(1, 12, 8);
-          mesh = new InstancedMesh(geometry, new MeshBasicMaterial(), nodes.length); scene.add(mesh);
+          mesh = new InstancedMesh(geometry, makeNodeMaterial(activeStyle, kind === "workspace"), nodes.length); scene.add(mesh);
         }
         nodes.forEach((n, index) => slot.set(n.id, { mesh, index, size: kind === "workspace" ? 18 : 5 + Math.min(6, Math.sqrt(Math.max(n.count, degree.get(n.id) ?? 0))) }));
         meshes.push(mesh); owners.set(mesh, nodes);
       }
-      for (const m of previous.values()) if (!kept.has(m)) { scene.remove(m); m.geometry.dispose(); (m.material as MeshBasicMaterial).dispose(); m.dispose(); }
+      for (const m of previous.values()) if (!kept.has(m)) { scene.remove(m); m.geometry.dispose(); (m.material as MeshBasicMaterial | ShaderMaterial).dispose(); m.dispose(); }
       nodesByMesh = owners;
       for (const [id, button] of labelElements) if (!at.has(id)) { button.remove(); labelElements.delete(id); }
       for (const [id, button] of labelElements) button.textContent = at.get(id)!.title || "Untitled";
@@ -217,9 +223,12 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       if (themeDirty) {
         palette.clear();
         const background = color("--background");
+        isDark = luminanceOf(background) < 0.5;
         renderer.setClearColor(background);
         scene.fog = new Fog(background, 3000, 12000);
         for (const l of lines) { l.line.material.color.copy(color(l.token)); l.line.material.opacity = l.role === "dim" ? .28 : 1; l.heads?.material.color.copy(l.line.material.color); }
+        for (const m of meshes) if (m.material instanceof ShaderMaterial) m.material.uniforms.uDark.value = isDark ? 1 : 0;
+        atmosphere.setTheme(isDark, activeStyle);
         themeDirty = false; nodeColorsDirty = true;
       }
       if (nodeColorsDirty) {
@@ -231,39 +240,51 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       const key = `${selected.join(",")}|${hover ?? ""}`;
       if (colorsDirty || key !== colorKey || workspaceColors !== colorSources) {
         colorsDirty = false; colorKey = key; colorSources = workspaceColors;
-        const background = color("--background"), picked = new Set(selected), shade = new Color();
+        const background = color("--background"), picked = new Set(selected), shade = new Color(), lift = new Color("#fff8eb");
+        let maxDeg = 1;
+        for (const d of degree.values()) if (d > maxDeg) maxDeg = d;
         for (const mesh of meshes) {
           nodesByMesh.get(mesh)!.forEach((n, i) => {
             const lit = picked.has(n.id) || n.id === hover;
-            const value = lit ? color("--accent-ui") : n.kind === "workspace" ? color(workspaceColors?.[n.workspaceId] ?? "--text-secondary") : nodeColors.get(n.id)!;
-            mesh.setColorAt(i, states.get(n.id) === "dim" && !lit ? shade.copy(value).lerp(background, .72) : value);
+            const raw = lit ? color("--accent-ui") : n.kind === "workspace" ? color(workspaceColors?.[n.workspaceId] ?? "--accent-ui") : nodeColors.get(n.id)!;
+            if (states.get(n.id) === "dim" && !lit) {
+              mesh.setColorAt(i, shade.copy(raw).lerp(background, .72));
+            } else if (!lit && isDark && activeStyle !== "clean") {
+              // Subtle hierarchy pop: workspace "suns" glow brightest, well-connected hubs sit above leaves.
+              const weight = n.kind === "workspace" ? 0.3 : (n.kind === "database" ? 0.14 : 0) + Math.min(0.12, ((degree.get(n.id) ?? 0) / maxDeg) * 0.12);
+              mesh.setColorAt(i, shade.copy(raw).lerp(lift, weight));
+            } else {
+              mesh.setColorAt(i, raw);
+            }
           });
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
+        atmosphere.update(data, positions, workspaceColors ?? {}, hiddenWorkspaces, focus, showAll, activeStyle, flat, isDark, color);
       }
       renderer.render(scene, camera);
       const occupied: { x: number; y: number; w: number }[] = [];
       const ordering = [...labelElements].sort(([a],[b]) => Number(selected.includes(b) || b === hover) - Number(selected.includes(a) || a === hover));
       for (const [id, button] of ordering) {
         const p = positions[id], n = at.get(id); if (!p || !n) { button.hidden = true; continue; }
-        const v = new Vector3(p.x, p.y, p.z).project(camera);
-        const x = (v.x + 1) * el.clientWidth / 2 + 10, y = (1 - v.y) * el.clientHeight / 2 - 8;
+        worldPt.set(p.x, p.y, p.z);
+        proj.copy(worldPt).project(camera);
+        const x = (proj.x + 1) * el.clientWidth / 2 + 10, y = (1 - proj.y) * el.clientHeight / 2 - 8;
         const important = selected.includes(id) || id === hover || n.kind === "workspace";
-        const close = camera.position.distanceTo(new Vector3(p.x,p.y,p.z)) < 900 / camera.zoom;
+        const close = camera.position.distanceTo(worldPt) < 900 / camera.zoom;
         const w = Math.min(180, button.textContent!.length * 7 + 12);
-        const visible = Math.abs(v.x) < 0.95 && Math.abs(v.y) < 0.95 && v.z > -1 && v.z < 1 && (important || close || n.count >= 4 || (degree.get(id) ?? 0) >= 4 || !!focus) && (important || !occupied.some(o => Math.abs(o.y-y)<22 && x<o.x+o.w && x+w>o.x));
+        const visible = Math.abs(proj.x) < 0.95 && Math.abs(proj.y) < 0.95 && proj.z > -1 && proj.z < 1 && (important || close || n.count >= 4 || (degree.get(id) ?? 0) >= 4 || !!focus) && (important || !occupied.some(o => Math.abs(o.y-y)<22 && x<o.x+o.w && x+w>o.x));
         button.hidden = !visible;
         if (visible) { occupied.push({x,y,w}); button.style.transform = `translate(${x}px,${y}px)`; button.dataset.selected = String(selected.includes(id)); button.dataset.dim = String(states.get(id) === "dim" && !important); }
       }
       const hovered = hover ? at.get(hover) : undefined, hp = hover ? positions[hover] : undefined;
       if (hovered && hp && states.get(hovered.id) !== "hidden") {
-        const v = new Vector3(hp.x, hp.y, hp.z).project(camera);
+        proj.set(hp.x, hp.y, hp.z).project(camera);
         const connections = degree.get(hovered.id) ?? 0;
         const hoverKey = `${hovered.id}|${hovered.title}|${hovered.kind}|${hovered.count}|${connections}|${workspaceNames?.[hovered.workspaceId]}`;
         if (hoverKey !== hovercardKey) { hovercardKey = hoverKey; hovercard.replaceChildren(Object.assign(document.createElement("strong"), { textContent: hovered.title || "Untitled" }),
           Object.assign(document.createElement("span"), { textContent: hovered.kind === "workspace" ? `Workspace · ${hovered.count.toLocaleString()} pages and records` : `${hovered.kind[0].toUpperCase()}${hovered.kind.slice(1)} · ${workspaceNames?.[hovered.workspaceId] ?? "Workspace"}` }),
           Object.assign(document.createElement("span"), { textContent: `${connections} ${connections === 1 ? "connection" : "connections"}` })); }
-        const x = (v.x + 1) * el.clientWidth / 2, y = (1 - v.y) * el.clientHeight / 2;
+        const x = (proj.x + 1) * el.clientWidth / 2, y = (1 - proj.y) * el.clientHeight / 2;
         hovercard.hidden = false;
         const flipX = x + 236 > el.clientWidth, flipY = y + 90 > el.clientHeight;
         hovercard.style.transform = `translate(${flipX ? x - 16 - hovercard.offsetWidth : x + 16}px,${flipY ? y - 12 - hovercard.offsetHeight : y + 14}px)`;
@@ -367,10 +388,23 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     };
     const cancelDrag = () => { drag = null; box.hidden = true; controls.enabled = true; updateConnection(); };
     const cancelKey = (e: KeyboardEvent) => { if (e.key === "Escape") cancelDrag(); };
-    engine.current = { build, setFlat, restore, request, cancelDrag, refreshColors: theme, recolor: () => { nodeColorsDirty = true; request(); }, orbitChanged: () => orbit?.refresh() };
+    const applyStyle = () => {
+      const next = current.current.style ?? "galaxy";
+      if (next === activeStyle) return;
+      activeStyle = next;
+      for (const m of meshes) {
+        const old = m.material as MeshBasicMaterial | ShaderMaterial;
+        const isHub = nodesByMesh.get(m)?.[0]?.kind === "workspace";
+        m.material = makeNodeMaterial(activeStyle, isHub);
+        old.dispose();
+      }
+      colorsDirty = true;
+      request();
+    };
+    engine.current = { build, setFlat, restore, request, cancelDrag, refreshColors: theme, recolor: () => { nodeColorsDirty = true; request(); }, orbitChanged: () => orbit?.refresh(), setStyle: applyStyle };
     const moveNode = (id: string, p: Position) => {
       positions[id] = p; const s = slot.get(id);
-      if (s) { const matrix = new Matrix4(); matrix.makeScale(s.size, s.size, s.size); matrix.setPosition(p.x, p.y, p.z); s.mesh.setMatrixAt(s.index, matrix); s.mesh.instanceMatrix.needsUpdate = true; s.mesh.computeBoundingSphere(); }
+      if (s) { place.makeScale(s.size, s.size, s.size); place.setPosition(p.x, p.y, p.z); s.mesh.setMatrixAt(s.index, place); s.mesh.instanceMatrix.needsUpdate = true; s.mesh.computeBoundingSphere(); }
       request();
     };
     const down = (e: PointerEvent) => {
@@ -435,11 +469,12 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       canvas.removeEventListener("pointercancel",cancelDrag);canvas.removeEventListener("lostpointercapture",cancelDrag);window.removeEventListener("keydown",cancelKey);
       controls.removeEventListener("change",request);
       observer.disconnect();themeObserver.disconnect();document.removeEventListener("visibilitychange",visibility);scheme.removeEventListener("change",theme);controls.dispose();
-      meshes.forEach(m=>{m.geometry.dispose();(m.material as MeshBasicMaterial).dispose();m.dispose();});disposeLines();head.dispose();renderer.dispose();
+      meshes.forEach(m=>{m.geometry.dispose();(m.material as MeshBasicMaterial | ShaderMaterial).dispose();m.dispose();});atmosphere.dispose();disposeLines();head.dispose();renderer.dispose();
       // dispose() keeps the GL context alive; release it so a remount never accumulates contexts.
       renderer.forceContextLoss();canvas.remove();probe.remove();timer.remove();box.remove();connection.remove();hovercard.remove();layer.replaceChildren();
     };
   }, []);
+  useEffect(() => engine.current?.setStyle(), [props.style]);
   useEffect(() => engine.current?.orbitChanged(), [props.autoOrbit, props.flat]);
   useEffect(() => engine.current?.cancelDrag(), [props.tool]);
   const mounted = useRef(false);

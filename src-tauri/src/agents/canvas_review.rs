@@ -335,6 +335,48 @@ pub fn resolve_thread_item(
     .map_err(Into::into)
 }
 
+pub fn update_thread_body(
+    conn: &Connection,
+    thread_id: &str,
+    body: &str,
+) -> AppResult<CanvasThreadItem> {
+    validate_id(thread_id, "thread item")?;
+    let clean = body.trim();
+    if clean.is_empty() {
+        return bad("comment cannot be empty");
+    }
+    let ts = now();
+    let changed = conn.execute(
+        "UPDATE canvas_thread_item SET body = ?2, updated_at = ?3 WHERE id = ?1",
+        params![thread_id, clean, ts],
+    )?;
+    if changed == 0 {
+        return Err(AppError::NotFound("thread item".into()));
+    }
+    conn.query_row(
+        "SELECT id, scope_kind, scope_id, item_id, parent_id, anchor_x, anchor_y, kind,
+                author_kind, author_id, author_name, body, options_json, answer,
+                attachment_hashes_json, status, changeset_id, created_at, updated_at, resolved_at
+         FROM canvas_thread_item WHERE id = ?1",
+        [thread_id],
+        read_thread,
+    )
+    .map_err(Into::into)
+}
+
+pub fn delete_thread_item(conn: &Connection, thread_id: &str) -> AppResult<()> {
+    validate_id(thread_id, "thread item")?;
+    conn.execute(
+        "DELETE FROM canvas_thread_item WHERE parent_id = ?1",
+        [thread_id],
+    )?;
+    let changed = conn.execute("DELETE FROM canvas_thread_item WHERE id = ?1", [thread_id])?;
+    if changed == 0 {
+        return Err(AppError::NotFound("thread item".into()));
+    }
+    Ok(())
+}
+
 pub fn answer_question_item(
     conn: &mut Connection,
     scope_kind: &str,

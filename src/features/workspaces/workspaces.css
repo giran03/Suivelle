@@ -108,8 +108,11 @@
 .ws-identity { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
 .ws-delete-name { -webkit-user-select: all; user-select: all; cursor: text; padding: 2px 5px; border-radius: var(--r-sm); background: var(--surface-hover); font-family: var(--font-mono, monospace); font-size: 0.875em; overflow-wrap: anywhere; }
 .ws-delete form { margin-top: 24px; }
-.ws-discard { display: grid; gap: calc(8px * var(--density)); padding: 16px 20px; background: var(--surface-hover); border-bottom: 1px solid var(--border-subtle); font-size: 0.875rem; }
-.ws-discard > div { display: flex; gap: 8px; }
+.palette.ws-discard-dialog { width: min(380px, calc(100vw - 32px)); margin: auto; padding: calc(20px * var(--density)) calc(22px * var(--density)); }
+.palette.ws-discard-dialog[open] { display: grid; gap: calc(8px * var(--density)); }
+.ws-discard-dialog h3 { margin: 0; font-size: 1rem; font-weight: 600; color: var(--fg); }
+.ws-discard-dialog p { margin: 0; font-size: 0.875rem; color: var(--muted); }
+.ws-discard-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: calc(10px * var(--density)); }
 .sidebar[data-density="compact"] { --workspace-row-pad: 2px; }
 .sidebar[data-density="normal"] { --workspace-row-pad: 5px; }
 .sidebar[data-density="comfortable"] { --workspace-row-pad: 8px; }

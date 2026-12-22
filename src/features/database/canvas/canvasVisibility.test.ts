@@ -31,6 +31,25 @@ describe("canvasVisibility", () => {
     expect(parseInkStrokeCount(drawnInk.metaJson)).toBe(2);
     expect(invisibleItemReason(drawnInk)).toBeNull();
     expect(outlineItemLabel(drawnInk)).toBe("Ink (2 strokes)");
+
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "pen" }] }) })),
+    ).toBe("Pen (1 stroke)");
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "fountain" }, { id: "s2", tool: "fountain" }] }) })),
+    ).toBe("Fountain (2 strokes)");
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "pencil" }] }) })),
+    ).toBe("Pencil (1 stroke)");
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "highlighter" }] }) })),
+    ).toBe("Highlight (1 stroke)");
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "pen" }, { id: "s2", tool: "highlighter" }] }) })),
+    ).toBe("Pen + Highlight (2 strokes)");
+    expect(
+      outlineItemLabel(makeItem({ kind: "ink", text: "Header underline", metaJson: JSON.stringify({ strokes: [{ id: "s1", tool: "pen" }] }) })),
+    ).toBe("Header underline");
   });
 
   it("detects empty and whitespace-only text boxes", () => {
@@ -76,5 +95,17 @@ describe("canvasVisibility", () => {
     expect(new Set(colors).size).toBe(12);
     expect(colors[0]).toBe("var(--tone-blue)");
     expect(colors[1]).toBe("var(--tone-violet)");
+  });
+
+  it("clusters grouped items together in outline order", () => {
+    const frame = makeItem({ id: "f1", kind: "frame", text: "Frame", metaJson: JSON.stringify({ groupId: "g1" }) });
+    const looseA = makeItem({ id: "a", text: "Loose A" });
+    const looseB = makeItem({ id: "b", text: "Loose B" });
+    const groupedNote = makeItem({ id: "n1", text: "Grouped Note", metaJson: JSON.stringify({ groupId: "g1" }) });
+    const groupedPaper = makeItem({ id: "p1", kind: "paper", text: "Paper", metaJson: JSON.stringify({ groupId: "g1" }) });
+
+    const entries = buildOutlineEntries([frame, looseA, looseB, groupedNote, groupedPaper]);
+    expect(entries.map((e) => e.item.id)).toEqual(["f1", "n1", "p1", "a", "b"]);
+    expect(entries.map((e) => e.groupIndex)).toEqual([1, 1, 1, null, null]);
   });
 });

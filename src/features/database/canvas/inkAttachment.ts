@@ -2,10 +2,69 @@ import { newId } from "../../../lib/ids";
 import type { CanvasItem, CanvasOp } from "../../../types";
 import { type InkPoint, type InkStroke, type StrokeBox, parseInkStrokes, strokeBounds, translateStrokes } from "../../ink/inkEngine";
 
+export interface InkScrollAnchor {
+  sx: number;
+  sy: number;
+  headerH?: number;
+}
+
 export interface InkLiveDrag {
   movingIds: { has(id: string): boolean };
   dx: number;
   dy: number;
+}
+
+/** Reads an optional card-scroll anchor from an ink item's `metaJson`. */
+export function parseInkScrollAnchor(item: Pick<CanvasItem, "metaJson">): InkScrollAnchor | null {
+  try {
+    const parsed = JSON.parse(item.metaJson || "{}") as Record<string, unknown>;
+    const raw = parsed?.scrollAnchor;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.sx !== "number" || !Number.isFinite(obj.sx)) return null;
+    if (typeof obj.sy !== "number" || !Number.isFinite(obj.sy)) return null;
+    const headerH =
+      typeof obj.headerH === "number" && Number.isFinite(obj.headerH) && obj.headerH >= 0
+        ? obj.headerH
+        : undefined;
+    return headerH !== undefined ? { sx: obj.sx, sy: obj.sy, headerH } : { sx: obj.sx, sy: obj.sy };
+  } catch {
+    return null;
+  }
+}
+
+/** Computes world-space shift (dx, dy) for a scroll-anchored ink item given the host's live scroll offset. */
+export function scrollAnchorOffset(
+  anchor: InkScrollAnchor | null,
+  liveScroll: { sx: number; sy: number } | undefined,
+): { dx: number; dy: number } {
+  if (!anchor || !liveScroll) return { dx: 0, dy: 0 };
+  return { dx: anchor.sx - liveScroll.sx, dy: anchor.sy - liveScroll.sy };
+}
+
+/** Builds `metaJson` for an ink item while preserving `scrollAnchor` and other metadata keys. */
+export function buildInkMetaJson(
+  strokes: InkStroke[],
+  existingMetaJson?: string | null,
+  scrollAnchor?: InkScrollAnchor | null,
+): string {
+  let meta: Record<string, unknown> = {};
+  if (existingMetaJson) {
+    try {
+      const parsed = JSON.parse(existingMetaJson) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        meta = parsed as Record<string, unknown>;
+      }
+    } catch {
+      meta = {};
+    }
+  }
+  meta.strokes = strokes;
+  if (scrollAnchor !== undefined) {
+    if (scrollAnchor === null) delete meta.scrollAnchor;
+    else meta.scrollAnchor = scrollAnchor;
+  }
+  return JSON.stringify(meta);
 }
 
 function pointInItem(x: number, y: number, item: CanvasItem): boolean {

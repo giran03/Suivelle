@@ -117,6 +117,7 @@ body { background: var(--bg); color: var(--fg); font-size: 0.9375rem; line-heigh
 button, select, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; cursor: pointer; padding: 0; }
 button:disabled { cursor: default; }
+.emoji-flag { display: inline-block; width: 1em; height: 1em; object-fit: contain; pointer-events: none; user-select: none; }
 /* Controls are pressed, not read: dragging across them should not highlight their labels. */
 button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], summary, .db-toolbar, .view-tabs { user-select: none; }
 .palette.settings, .palette.ws-dialog { user-select: none; }
@@ -265,7 +266,9 @@ svg { flex: none; }
 /* Panel reveal (transitions.dev): a panel arrives from just above its place with a soft cross-blur. */
 @keyframes panel-in { from { opacity: 0; translate: 0 calc(var(--distance-base) * -1); filter: blur(var(--panel-blur)); } }
 
-.toast { position: absolute; z-index: 40; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: calc(16px * var(--density)); padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); color: var(--fg); box-shadow: var(--menu-shadow); max-width: min(520px, calc(100% - 32px)); font-size: 0.875rem; animation: toast-in var(--toast-open) var(--ease-smooth-out); }
+.toast { position: absolute; z-index: 40; left: 50%; bottom: var(--toast-bottom, 20px); transform: translateX(-50%); display: flex; align-items: center; gap: calc(16px * var(--density)); padding: 9px 14px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-2); color: var(--fg); box-shadow: var(--menu-shadow); max-width: min(520px, calc(100% - 32px)); font-size: 0.875rem; transition: bottom var(--duration-quick, 140ms) var(--ease-smooth-out, ease-out); animation: toast-in var(--toast-open) var(--ease-smooth-out); }
+@media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+:root[data-motion="reduced"] .toast { transition: none; }
 /* Toast open / close (transitions.dev): rises in with a soft blur, slower in than out. */
 .toast.is-closing { animation: toast-out var(--toast-close) var(--ease-smooth-out) forwards; pointer-events: none; }
 @keyframes toast-in { from { opacity: 0; translate: 0 var(--toast-distance); scale: var(--toast-scale); filter: blur(var(--toast-blur)); } }

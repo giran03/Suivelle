@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import type { CanvasItem } from "../../../types";
 import type { InkStroke } from "../../ink/inkEngine";
 import {
+  buildInkMetaJson,
   collectAttachedInkDeleteOps,
   collectAttachedInkDuplicateOps,
   collectAttachedInkMoveOps,
   findInkHost,
   findInkOccluders,
+  parseInkScrollAnchor,
+  scrollAnchorOffset,
   splitStrokeByCards,
+  translateInkItem,
 } from "./inkAttachment";
 
 function mkItem(overrides: Partial<CanvasItem> & Pick<CanvasItem, "id" | "kind">): CanvasItem {
@@ -263,5 +267,31 @@ describe("findInkOccluders", () => {
       "card-a",
       "card-b",
     ]);
+  });
+});
+
+describe("scroll anchors", () => {
+  it("parses, shifts, and preserves scrollAnchor across updates and card moves", () => {
+    const stroke = mkStroke("s1", [
+      [20, 80],
+      [120, 80],
+    ]);
+    const metaJson = buildInkMetaJson([stroke], null, { sx: 0, sy: 120, headerH: 46 });
+    const item = { ...mkInkItem("ink-scroll", stroke, "page-1"), metaJson };
+
+    const anchor = parseInkScrollAnchor(item);
+    expect(anchor).toEqual({ sx: 0, sy: 120, headerH: 46 });
+    expect(scrollAnchorOffset(anchor, { sx: 0, sy: 170 })).toEqual({ dx: 0, dy: -50 });
+    expect(scrollAnchorOffset(anchor, { sx: 10, sy: 80 })).toEqual({ dx: -10, dy: 40 });
+    expect(scrollAnchorOffset(anchor, undefined)).toEqual({ dx: 0, dy: 0 });
+
+    const moved = translateInkItem(item, 30, 15);
+    expect(parseInkScrollAnchor(moved)).toEqual({ sx: 0, sy: 120, headerH: 46 });
+
+    const updated = buildInkMetaJson([stroke], moved.metaJson);
+    expect(parseInkScrollAnchor({ metaJson: updated })).toEqual({ sx: 0, sy: 120, headerH: 46 });
+
+    const cleared = buildInkMetaJson([stroke], updated, null);
+    expect(parseInkScrollAnchor({ metaJson: cleared })).toBeNull();
   });
 });

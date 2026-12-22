@@ -1,6 +1,8 @@
 import { Icon } from "../../../components/Icon";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ContextMenu, type MenuItem } from "../../../components/ContextMenu";
+import { PromptDialog } from "../../../components/PromptDialog";
 import { attachmentUrl } from "../../../lib/attachments";
 import { READ_ONLY } from "../../../lib/access";
 import { newId } from "../../../lib/ids";
@@ -28,8 +30,11 @@ import {
   parseJsonObj,
 } from "./CanvasNode";
 import { CanvasEdgesLayer } from "./CanvasEdgesLayer";
-const CanvasOutlinePanel = lazy(() => import("./CanvasOutlinePanel").then((m) => ({ default: m.CanvasOutlinePanel })));
-const CanvasInspector = lazy(() => import("./CanvasInspector").then((m) => ({ default: m.CanvasInspector })));
+const loadOutlinePanel = () => import("./CanvasOutlinePanel");
+const loadInspector = () => import("./CanvasInspector");
+const loadReviewRail = () => import("./CanvasReviewRail");
+const CanvasOutlinePanel = lazy(() => loadOutlinePanel().then((m) => ({ default: m.CanvasOutlinePanel })));
+const CanvasInspector = lazy(() => loadInspector().then((m) => ({ default: m.CanvasInspector })));
 const CanvasStudioModals = lazy(() => import("./CanvasStudioModals").then((m) => ({ default: m.CanvasStudioModals })));
 import "./canvas.css";
 import {
@@ -46,13 +51,15 @@ import {
   type SmartEdgeResult,
 } from "./smartEdge";
 import { cullEdges, cullItems, lodForZoom, thumbEdgeForZoom, visibleWorldBox } from "./spatialIndex";
+import { frameMembership, planAutoFit } from "./autoFit";
+import { isUnmeasurablePage, measureAutoFitSizes, measureNaturalHeight } from "./autoFitMeasure";
 import type { useCanvas } from "./useCanvas";
 import { useViewportMotion } from "./useViewportMotion";
 
 import { type InkDocument, INK_SWATCHES, PAPER_DIMS, type PaperSize, type PaperTemplate, type PaperTone } from "../../ink/inkEngine";
 import { BRUSH_WIDTHS, BRUSH_WIDTH_META } from "./inkPrefs";
 
-const CanvasReviewRail = lazy(() => import("./CanvasReviewRail").then((m) => ({ default: m.CanvasReviewRail })));
+const CanvasReviewRail = lazy(() => loadReviewRail().then((m) => ({ default: m.CanvasReviewRail })));
 const MediaLightbox = lazy(() => import("../board/MediaLightbox").then((m) => ({ default: m.MediaLightbox })));
 const InkLayer = lazy(() => import("./InkLayer").then((m) => ({ default: m.InkLayer })));
 import {
@@ -256,8 +263,9 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
   const [guides, setGuides] = useState<Guide[]>([]);
   const [snapping, setSnapping] = useState(() => readPref("snap", true));
   const [minimap, setMinimap] = useState(() => readPref("minimap", false));
-  const [railOpen, setRailOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(() => readPref("review", false) && !readPref("inspector", false));
   const [reviewBundle, setReviewBundle] = useState<CanvasReviewBundle | null>(null);
+  const [pinPrompt, setPinPrompt] = useState<{ itemId: string; ax: number; ay: number } | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [annotateTarget, setAnnotateTarget] = useState<CanvasItem | null>(null);
   const [paperTarget, setPaperTarget] = useState<{ item: CanvasItem; doc: InkDocument | null } | null>(null);
@@ -267,9 +275,37 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIdx, setSearchIdx] = useState(0);
-  const [outlineOpen, setOutlineOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(() => readPref("outline", false));
+  const [inspectorOpen, setInspectorOpen] = useState(() => readPref("inspector", false));
+  useEffect(() => {
+    writePref("outline", outlineOpen);
+  }, [outlineOpen]);
+  useEffect(() => {
+    writePref("inspector", inspectorOpen);
+  }, [inspectorOpen]);
+  useEffect(() => {
+    writePref("review", railOpen);
+  }, [railOpen]);
   const [outlineHoverId, setOutlineHoverId] = useState<string | null>(null);
+  const [boardHeaderEl, setBoardHeaderEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const header = boardRef.current?.closest(".board-page")?.querySelector<HTMLElement>(":scope > .board-header") ?? null;
+    setBoardHeaderEl(header);
+  }, []);
+  // Preload rail chunks during idle time so opening Outline, Inspect, or Review is instant.
+  useEffect(() => {
+    const warm = () => {
+      void loadOutlinePanel();
+      void loadInspector();
+      void loadReviewRail();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(warm, { timeout: 1200 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const t = window.setTimeout(warm, 150);
+    return () => window.clearTimeout(t);
+  }, []);
   const doubleClickNote = usePreferences((s) => s.canvasDoubleClickNote);
   const [lastSeen] = useState<string>(() => {
     try {
@@ -302,6 +338,7 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
         zoomH: zoomEl?.offsetHeight ?? 0,
         toolsW: toolsEl?.offsetWidth ?? 0,
         toolsH: toolsEl?.offsetHeight ?? 0,
+        subbarW: subbarEl ? Math.max(subbarEl.scrollWidth, subbarEl.offsetWidth) : 0,
         subbarH: subbarEl?.offsetHeight ?? 0,
         minimapW: minimapRect ? Math.round(minimapRect.width) : 0,
         minimapH: minimapRect ? Math.round(minimapRect.height) : 0,
@@ -309,11 +346,12 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
         fabH: fabEl?.offsetHeight ?? 0,
       });
 
-      view.style.setProperty("--cv-tools-left", layout.toolsAnchoredLeft ? "14px" : "50%");
-      view.style.setProperty("--cv-tools-tx", layout.toolsAnchoredLeft ? "0px" : "-50%");
-      view.style.setProperty("--cv-tools-align", layout.toolsAnchoredLeft ? "flex-start" : "center");
+      view.style.setProperty("--cv-tools-left", "50%");
+      view.style.setProperty("--cv-tools-tx", "-50%");
+      view.style.setProperty("--cv-tools-align", "center");
       view.style.setProperty("--cv-tools-bottom", `${layout.toolsBottom}px`);
       view.style.setProperty("--cv-subbar-bottom", `${layout.subbarBottom}px`);
+      view.style.setProperty("--cv-subbar-max-w", `${layout.subbarMaxW}px`);
       view.style.setProperty("--cv-minimap-bottom", `${layout.minimapBottom}px`);
       if (host) {
         host.style.setProperty("--cv-fab-left", "14px");
@@ -346,7 +384,7 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
         host.style.removeProperty("--cv-fab-bottom");
       }
     };
-  }, [minimap, tool, paperPicker, railOpen, outlineOpen, inspectorOpen]);
+  }, [minimap, tool, paperPicker]);
 
   const loadReview = useCallback(async () => {
     try {
@@ -793,96 +831,57 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
   const align = (how: Align) => !readOnly && moveTo(alignBoxes(selItems, how));
   const distribute = (axis: "x" | "y") => !readOnly && moveTo(distributeBoxes(selItems, axis));
 
-  /** Expands note/question cards to fit their content without scrollbars (capped for very long notes) and resolves overlaps/frames. */
-  const autoFitCards = () => {
+  /**
+   * Smart auto-fit: sizes the selected cards (or every card on screen) to their content, picking a better width
+   * for cramped notes, questions, pages, and records and matching images to their picture, tidies frames around
+   * their children, and smartly arranges cards (grouping connected items together) with zero overlaps. One undo step.
+   */
+  const autoFitCards = (explicit?: CanvasItem[]) => {
     if (readOnly) return;
     const world = worldRef.current;
     if (!world) return;
-    const working = itemsRef.current.map((i) => ({ ...i }));
-    const changedIds = new Set<string>();
-
-    for (const item of working) {
-      if (item.locked || item.archivedAt) continue;
-      const el = world.querySelector<HTMLElement>(`.cv-item[data-item-id="${item.id}"]`);
-      if (!el) continue;
-      if (item.kind === "note") {
-        if (parseJsonObj(item.metaJson).role === "label") continue;
-        const rich = el.querySelector<HTMLElement>(".cv-note-rich");
-        const lines = el.querySelector<HTMLElement>(".cv-note-lines");
-        if (rich && rich.scrollWidth > rich.clientWidth + 1 && item.w < 360) {
-          item.w = Math.min(360, Math.ceil(item.w + (rich.scrollWidth - rich.clientWidth) + 8));
-          changedIds.add(item.id);
-        }
-        if (lines && lines.scrollHeight > lines.clientHeight + 1 && item.h < 480) {
-          item.h = Math.min(480, Math.ceil(item.h + (lines.scrollHeight - lines.clientHeight) + 6));
-          changedIds.add(item.id);
-        }
-      } else if (item.kind === "question") {
-        const q = el.querySelector<HTMLElement>(".cv-question");
-        if (q && q.scrollHeight > q.clientHeight + 1 && item.h < 440) {
-          item.h = Math.min(440, Math.ceil(item.h + (q.scrollHeight - q.clientHeight) + 6));
-          changedIds.add(item.id);
-        }
-      }
+    const all = itemsRef.current;
+    const picked = explicit ?? (selItems.length ? selItems : null);
+    let scope = all;
+    if (picked) {
+      // A selected frame brings its children along.
+      const ids = new Set(picked.map((i) => i.id));
+      const membership = frameMembership(all);
+      scope = all.filter((i) => ids.has(i.id) || ids.has(membership.get(i.id) ?? ""));
     }
-
-    if (changedIds.size === 0) return;
-
-    const origById = new Map(itemsRef.current.map((i) => [i.id, i]));
-    // Push overlapping unlocked cards downward in top-to-bottom order.
-    const order = working
-      .filter((i) => i.kind !== "frame" && i.kind !== "ink" && !i.archivedAt)
-      .sort((a, b) => a.y - b.y);
-    for (let i = 0; i < order.length; i++) {
-      const a = order[i];
-      for (let j = i + 1; j < order.length; j++) {
-        const b = order[j];
-        if (b.locked) continue;
-        const horizOverlap = a.x < b.x + b.w + 8 && a.x + a.w + 8 > b.x;
-        if (horizOverlap && b.y < a.y + a.h + 28 && b.y >= a.y - 12) {
-          b.y = Math.round(a.y + a.h + 28);
-          changedIds.add(b.id);
-        }
-      }
+    const arrange = !picked || picked.length >= 2;
+    const { sizes, skipped } = measureAutoFitSizes(world, scope, editing);
+    const plan = planAutoFit(all, sizes, { arrange, edges });
+    const notify = useWorkspace.getState().notify;
+    const moreHint = skipped ? ` · zoom in to fit ${skipped} more` : "";
+    if (!plan.boxes.size) {
+      notify(`Cards already fit${moreHint}`);
+      return;
     }
-
-    // Expand enclosing frames so grown/shifted cards stay comfortably inside.
-    for (const frame of working) {
-      if (frame.kind !== "frame" || frame.locked) continue;
-      let needR = frame.x + frame.w;
-      let needB = frame.y + frame.h;
-      for (const item of working) {
-        if (item.kind === "frame" || item.kind === "ink" || item.archivedAt) continue;
-        const inside =
-          item.parentId === frame.id ||
-          (item.x >= frame.x - 8 && item.x < frame.x + frame.w + 8 && item.y >= frame.y - 8 && item.y < frame.y + frame.h + 8);
-        if (inside) {
-          needR = Math.max(needR, item.x + item.w + 28);
-          needB = Math.max(needB, item.y + item.h + 28);
-        }
-      }
-      if (needR > frame.x + frame.w + 0.5) {
-        frame.w = Math.round(needR - frame.x);
-        changedIds.add(frame.id);
-      }
-      if (needB > frame.y + frame.h + 0.5) {
-        frame.h = Math.round(needB - frame.y);
-        changedIds.add(frame.id);
-      }
-    }
-
+    const membership = frameMembership(all);
+    const byId = new Map(all.map((i) => [i.id, i]));
     const deltas = new Map<string, { dx: number; dy: number }>();
     const ops: CanvasOp[] = [];
-    for (const item of working) {
-      if (!changedIds.has(item.id)) continue;
-      const prev = origById.get(item.id);
-      if (prev && (item.x !== prev.x || item.y !== prev.y)) {
-        deltas.set(item.id, { dx: item.x - prev.x, dy: item.y - prev.y });
-      }
-      ops.push({ op: "upsert_item", item });
+    for (const [id, b] of plan.boxes) {
+      const prev = byId.get(id);
+      if (!prev) continue;
+      if (b.x !== prev.x || b.y !== prev.y) deltas.set(id, { dx: b.x - prev.x, dy: b.y - prev.y });
+      const parentId = prev.kind === "frame" ? (prev.parentId ?? null) : (membership.get(id) ?? null);
+      ops.push({ op: "upsert_item", item: { ...prev, ...b, parentId } });
     }
-    const inkOps = collectAttachedInkMoveOps(deltas, itemsRef.current);
-    if (ops.length || inkOps.length) canvas.commit([...ops, ...inkOps]);
+    const inkOps = collectAttachedInkMoveOps(deltas, all);
+    canvas.commit([...ops, ...inkOps]);
+    const resized = [...plan.resized].filter((id) => byId.get(id)?.kind !== "frame").length;
+    const framed = [...plan.resized].length - resized;
+    const movedOnly = [...plan.moved].filter((id) => !plan.resized.has(id)).length;
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const parts = [
+      resized && `resized ${plural(resized, "card")}`,
+      movedOnly && (arrange ? `arranged ${movedOnly}` : `moved ${movedOnly} to make room`),
+      framed && `refit ${plural(framed, "frame")}`,
+    ].filter(Boolean) as string[];
+    const summary = parts.join(", ").replace(/^./, (c) => c.toUpperCase());
+    notify(`${summary}${moreHint} · Ctrl+Z to undo`);
   };
 
   /** Moves the selection one overlapping item up or down, or all the way with "front" / "back". */
@@ -997,61 +996,8 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         continue;
       }
       const el = root.querySelector<HTMLElement>(`.cv-item[data-item-id="${CSS.escape(item.id)}"]`);
-      if (!el) continue;
-      // Measure unclipped natural height inside the world coordinate system.
-      const prevH = el.style.height;
-      const prevMinH = el.style.minHeight;
-      const prevMaxH = el.style.maxHeight;
-      const body = el.querySelector<HTMLElement>(".cv-page-body");
-      const head = el.querySelector<HTMLElement>(".cv-card-head, .cv-page-head");
-      const prevBodyH = body?.style.height ?? "";
-      const prevBodyFlex = body?.style.flex ?? "";
-      const prevBodyOverflow = body?.style.overflow ?? "";
-      let measured = item.h;
-      try {
-        el.style.height = "auto";
-        el.style.minHeight = "0px";
-        el.style.maxHeight = "none";
-        if (item.kind === "page" && body) {
-          body.style.height = "auto";
-          body.style.flex = "0 0 auto";
-          body.style.overflow = "visible";
-          const headH = head?.offsetHeight ?? 36;
-          const bodyH = Math.max(body.scrollHeight, body.offsetHeight);
-          measured = headH + bodyH + 16;
-        } else {
-          // Temporarily unclip any direct scrollable content box inside the card.
-          const scrollers = [...el.querySelectorAll<HTMLElement>("*")].filter((child) => {
-            if (child.classList.contains("cv-handle")) return false;
-            const cs = window.getComputedStyle(child);
-            return (cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "hidden") && child.scrollHeight > child.clientHeight + 2;
-          });
-          const saved = scrollers.map((s) => ({ s, h: s.style.height, mh: s.style.maxHeight, ov: s.style.overflowY }));
-          try {
-            for (const x of saved) {
-              x.s.style.height = "auto";
-              x.s.style.maxHeight = "none";
-              x.s.style.overflowY = "visible";
-            }
-            measured = Math.max(el.scrollHeight, el.offsetHeight);
-          } finally {
-            for (const x of saved) {
-              x.s.style.height = x.h;
-              x.s.style.maxHeight = x.mh;
-              x.s.style.overflowY = x.ov;
-            }
-          }
-        }
-      } finally {
-        el.style.height = prevH;
-        el.style.minHeight = prevMinH;
-        el.style.maxHeight = prevMaxH;
-        if (body) {
-          body.style.height = prevBodyH;
-          body.style.flex = prevBodyFlex;
-          body.style.overflow = prevBodyOverflow;
-        }
-      }
+      if (!el || isUnmeasurablePage(el, item)) continue;
+      const measured = measureNaturalHeight(el, item);
       const nextH = clampSize(measured, item.kind === "note" ? 60 : item.kind === "link" ? 80 : 120);
       if (Math.abs(nextH - item.h) >= 2) {
         ops.push({ op: "upsert_item", item: { ...item, h: nextH } });
@@ -1174,14 +1120,23 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         return;
       }
       const curSelected = selectedRef.current;
+      const mod = e.ctrlKey || e.metaKey;
+      const shift = e.shiftKey;
       const gid = parseJsonObj(item.metaJson).groupId;
-      const groupedIds = typeof gid === "string" ? itemsRef.current.filter((x) => parseJsonObj(x.metaJson).groupId === gid).map((x) => x.id) : [item.id];
-      const toggle = e.ctrlKey || e.metaKey || e.shiftKey;
+      // Ctrl/Cmd + LMB selects or toggles the single item manually (even inside a group).
+      // Plain click or Ctrl+Shift+LMB / Shift+LMB keeps group selection intact.
+      const singleManual = mod && !shift;
+      const groupedIds =
+        !singleManual && typeof gid === "string"
+          ? itemsRef.current.filter((x) => parseJsonObj(x.metaJson).groupId === gid).map((x) => x.id)
+          : [item.id];
+      const toggle = mod || shift;
+      const isSelected = curSelected.has(item.id);
       if (readOnly) {
         setEdgeSel(null);
         if (toggle) {
           const next = new Set(curSelected);
-          if (curSelected.has(item.id)) for (const id of groupedIds) next.delete(id);
+          if (isSelected) for (const id of groupedIds) next.delete(id);
           else for (const id of groupedIds) next.add(id);
           setSelected(next);
         } else {
@@ -1196,14 +1151,14 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         drag.current = { mode: "resize", sx: e.clientX, sy: e.clientY, start: item, el, w: item.w, h: item.h, before, moved: false };
         return;
       }
-      if (toggle && curSelected.has(item.id)) {
+      if (toggle && isSelected) {
         const next = new Set(curSelected);
         for (const id of groupedIds) next.delete(id);
         setEdgeSel(null);
         setSelected(next);
         return;
       }
-      const keep = curSelected.has(item.id) && !toggle;
+      const keep = isSelected && !toggle;
       const next = keep ? curSelected : toggle ? new Set([...curSelected, ...groupedIds]) : new Set(groupedIds);
       setEdgeSel(null);
       setSelected(next);
@@ -1582,6 +1537,11 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
     }
     if (mod && key === "a") {
       e.preventDefault();
+      if (e.shiftKey) {
+        setSelected(new Set());
+        setEdgeSel(null);
+        return;
+      }
       return selectAll();
     }
     if (mod && key === "d") {
@@ -1595,8 +1555,6 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
     }
     if (mod && key === "i") {
       e.preventDefault();
-      setOutlineHoverId(null);
-      setOutlineOpen(false);
       setRailOpen(false);
       setInspectorOpen((v) => !v);
       return;
@@ -1795,8 +1753,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
   }, [readOnly, canvas]);
 
   const onOpenPin = useCallback((_pin: CanvasThreadItem) => {
-    setOutlineHoverId(null);
-    setOutlineOpen(false);
+    setInspectorOpen(false);
     setRailOpen(true);
   }, []);
 
@@ -1845,8 +1802,6 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
             {
               label: `Inspect selection (${targetItems.length})…`,
               onSelect: () => {
-                setOutlineHoverId(null);
-                setOutlineOpen(false);
                 setRailOpen(false);
                 setInspectorOpen(true);
               },
@@ -1856,8 +1811,6 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
               onSelect: () => {
                 setSelected(new Set([item.id]));
                 setEdgeSel(null);
-                setOutlineHoverId(null);
-                setOutlineOpen(false);
                 setRailOpen(false);
                 setInspectorOpen(true);
               },
@@ -1867,8 +1820,6 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
             {
               label: "Inspect…",
               onSelect: () => {
-                setOutlineHoverId(null);
-                setOutlineOpen(false);
                 setRailOpen(false);
                 setInspectorOpen(true);
               },
@@ -1885,18 +1836,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
                 const w = worldAt(e.clientX, e.clientY);
                 const ax = Math.max(0.05, Math.min(0.95, (w.x - item.x) / Math.max(1, item.w)));
                 const ay = Math.max(0.05, Math.min(0.95, (w.y - item.y) / Math.max(1, item.h)));
-                const text = window.prompt("Comment at this spot:");
-                if (!text?.trim()) return;
-                void ipc
-                  .canvasThreadAdd({ scopeKind, scopeId, itemId: item.id, anchorX: ax, anchorY: ay, kind: "feedback", body: text.trim() })
-                  .then(() => {
-                    setOutlineHoverId(null);
-                    setOutlineOpen(false);
-                    setInspectorOpen(false);
-                    setRailOpen(true);
-                    return loadReview();
-                  })
-                  .catch((err) => setError(toAppError(err).message));
+                setPinPrompt({ itemId: item.id, ax, ay });
               },
               separated: true,
             },
@@ -1907,6 +1847,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
                   label: "Resize to fit content",
                   onSelect: () => fitToContent(targetItems),
                 },
+                { label: "Auto-fit and make room", onSelect: () => autoFitCards(targetItems) },
               ]
             : []),
           ...(targetItems.length > 1
@@ -1993,7 +1934,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         { label: "Find on canvas (Ctrl+F)", onSelect: () => setSearchOpen(true) },
         { label: "Zoom to fit", onSelect: () => fitAll() },
         { label: "Zoom to 100%", onSelect: () => zoomPreset(1) },
-        ...(!readOnly ? [{ label: "Auto-fit cards", onSelect: autoFitCards }] : []),
+        ...(!readOnly ? [{ label: "Auto-fit all cards", onSelect: () => autoFitCards(itemsRef.current) }] : []),
         {
           label: "Export Markdown brief",
           separated: true,
@@ -2374,8 +2315,6 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
             onDelete={() => removeSelection()}
             onFitSelection={fitSelection}
             onInspect={() => {
-              setOutlineHoverId(null);
-              setOutlineOpen(false);
               setRailOpen(false);
               setInspectorOpen((v) => !v);
             }}
@@ -2449,66 +2388,74 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
             </div>
           )}
         </ToolDragProvider>
-        <div className="cv-top-right" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            className={`cv-pill cv-outline-btn${inspectorOpen ? " on" : ""}`}
-            onClick={() => {
-              setInspectorOpen((v) => {
-                const next = !v;
-                if (next) {
-                  setOutlineHoverId(null);
-                  setOutlineOpen(false);
-                  setRailOpen(false);
-                }
-                return next;
-              });
-            }}
-            title="Inspect selection (Ctrl+I)"
-            aria-pressed={inspectorOpen}
-          >
-            <Icon name="gear" size={14} />
-            <span>Inspect</span>
-          </button>
-          <button
-            type="button"
-            className={`cv-pill cv-outline-btn${outlineOpen ? " on" : ""}`}
-            onClick={() => {
-              setOutlineHoverId(null);
-              setOutlineOpen((o) => {
-                const next = !o;
-                if (next) {
-                  setRailOpen(false);
-                  setInspectorOpen(false);
-                }
-                return next;
-              });
-            }}
-            title="Canvas outline"
-          >
-            <span>Outline ({items.length})</span>
-          </button>
-          <button
-            type="button"
-            className={`cv-pill cv-review-btn${railOpen ? " on" : ""}${reviewWaiting ? " waiting" : ""}`}
-            onClick={() => {
-              setRailOpen((r) => {
-                const next = !r;
-                if (next) {
-                  setOutlineHoverId(null);
-                  setOutlineOpen(false);
-                  setInspectorOpen(false);
-                }
-                return next;
-              });
-            }}
-            title="Canvas review & feedback"
-          >
-            <Icon name="comment" size={14} />
-            <span>{reviewStatus === "requested" ? "Needs review" : "Review"}</span>
-            {openCount > 0 && <span className="cv-review-count">{openCount}</span>}
-          </button>
-        </div>
+        {(() => {
+          const outlineBtn = (
+            <button
+              type="button"
+              className={`cv-pill cv-outline-btn${outlineOpen ? " on" : ""}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerEnter={() => void loadOutlinePanel()}
+              onFocus={() => void loadOutlinePanel()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={() => {
+                setOutlineHoverId(null);
+                setOutlineOpen((o) => !o);
+              }}
+              title="Canvas outline"
+            >
+              <span>Outline ({items.length})</span>
+            </button>
+          );
+          return (
+            <>
+              {boardHeaderEl ? (
+                createPortal(outlineBtn, boardHeaderEl)
+              ) : (
+                <div className="cv-top-left" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                  {outlineBtn}
+                </div>
+              )}
+              <div className="cv-top-right" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className={`cv-pill cv-outline-btn${inspectorOpen ? " on" : ""}`}
+                  onPointerEnter={() => void loadInspector()}
+                  onFocus={() => void loadInspector()}
+                  onClick={() => {
+                    setInspectorOpen((v) => {
+                      const next = !v;
+                      if (next) setRailOpen(false);
+                      return next;
+                    });
+                  }}
+                  title="Inspect selection (Ctrl+I)"
+                  aria-pressed={inspectorOpen}
+                >
+                  <Icon name="gear" size={14} />
+                  <span>Inspect</span>
+                </button>
+                <button
+                  type="button"
+                  className={`cv-pill cv-review-btn${railOpen ? " on" : ""}${reviewWaiting ? " waiting" : ""}`}
+                  onPointerEnter={() => void loadReviewRail()}
+                  onFocus={() => void loadReviewRail()}
+                  onClick={() => {
+                    setRailOpen((r) => {
+                      const next = !r;
+                      if (next) setInspectorOpen(false);
+                      return next;
+                    });
+                  }}
+                  title="Canvas review & feedback"
+                >
+                  <Icon name="comment" size={14} />
+                  <span>{reviewStatus === "requested" ? "Needs review" : "Review"}</span>
+                  {openCount > 0 && <span className="cv-review-count">{openCount}</span>}
+                </button>
+              </div>
+            </>
+          );
+        })()}
         {inspectorOpen && (
           <Suspense fallback={null}>
             <CanvasInspector
@@ -2576,14 +2523,18 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
               }}
               onHoverId={setOutlineHoverId}
               onFocusItem={focusItemById}
+              onSelectItems={(ids, focusId) => {
+                setEdgeSel(null);
+                setSelected(ids);
+                if (focusId) focusItemById(focusId);
+              }}
               onInspectItem={(itemId) => {
                 setEdgeSel(null);
                 setSelected(new Set([itemId]));
-                setOutlineHoverId(null);
-                setOutlineOpen(false);
                 setRailOpen(false);
                 setInspectorOpen(true);
               }}
+              onItemMenu={onItemMenu}
               onRemove={removeSelection}
             />
           </Suspense>
@@ -2599,7 +2550,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
           onZoomTo={zoomPreset}
           onFit={() => fitAll()}
           onFitSelection={fitSelection}
-          onAutoFitCards={autoFitCards}
+          onAutoFitCards={() => autoFitCards()}
           onToggleSnap={() => setSnapping((s) => (writePref("snap", !s), !s))}
           onToggleMinimap={() => setMinimap((m) => (writePref("minimap", !m), !m))}
         />
@@ -2620,6 +2571,18 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
                 await ipc.canvasThreadResolve(threadId, status);
                 await loadReview();
               }}
+              onUpdateThread={async (threadId, body) => {
+                await ipc.canvasThreadUpdate(threadId, body);
+                await loadReview();
+              }}
+              onDeleteThread={async (threadId) => {
+                await ipc.canvasThreadDelete(threadId);
+                await loadReview();
+              }}
+              onDeleteThreads={async (threadIds) => {
+                await Promise.all(threadIds.map((id) => ipc.canvasThreadDelete(id)));
+                await loadReview();
+              }}
               onDecide={async (status: CanvasReviewStatus, noteText: string) => {
                 await ipc.canvasReviewDecide(scopeKind, scopeId, "", status, noteText || null);
                 await loadReview();
@@ -2627,6 +2590,36 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
             />
           </Suspense>
         )}
+        <PromptDialog
+          open={pinPrompt !== null}
+          title="Add comment pin"
+          description="Leave a note pinned to this spot on the canvas."
+          placeholder="Write your comment…"
+          confirmLabel="Add pin"
+          multiline
+          onCancel={() => setPinPrompt(null)}
+          onSubmit={(text) => {
+            const target = pinPrompt;
+            setPinPrompt(null);
+            if (!target) return;
+            void ipc
+              .canvasThreadAdd({
+                scopeKind,
+                scopeId,
+                itemId: target.itemId,
+                anchorX: target.ax,
+                anchorY: target.ay,
+                kind: "feedback",
+                body: text,
+              })
+              .then(() => {
+                setInspectorOpen(false);
+                setRailOpen(true);
+                return loadReview();
+              })
+              .catch((err) => setError(toAppError(err).message));
+          }}
+        />
         {lightboxIndex !== null && mediaAssets.length > 0 && (
           <Suspense fallback={null}>
             <MediaLightbox

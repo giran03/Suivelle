@@ -139,7 +139,7 @@ function Body({ mode, selectedId, onSelect, onDirty, onBusy, close, cancel }: { 
           {WORKSPACE_SYMBOLS.map((symbol) => <button type="button" className="ws-icon-choice" key={symbol} aria-label={`Use ${symbol} icon`} aria-pressed={draft.icon === `symbol:${symbol}`} onClick={() => patch({ icon: `symbol:${symbol}` })}><Icon name={symbol} size={18} /></button>)}
         </div><input className="ws-custom-field" maxLength={64} aria-label="Custom workspace icon" placeholder="Or an emoji or short text" value={draft.image || draft.icon?.startsWith("symbol:") || draft.icon?.startsWith("image:") ? "" : draft.icon ?? ""} onChange={(e) => patch({ icon: e.target.value || null })} />
         <details className="ws-emoji-picker" onToggle={(event) => setEmojiOpen(event.currentTarget.open)}><summary>Choose an emoji</summary>
-          {emojiOpen && <EmojiPicker value={draft.icon} disabled={locked} onSelect={(icon) => patch({ icon })} />}
+          {emojiOpen && <EmojiPicker scrollable value={draft.icon} disabled={locked} onSelect={(icon) => patch({ icon })} />}
         </details>
         <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.gif,.webp,.avif,.bmp,.svg,.apng" hidden onChange={(e) => {
           const file = e.currentTarget.files?.[0]; e.currentTarget.value = "";
@@ -165,16 +165,25 @@ export function WorkspaceDialog() {
   const [selectedId, setSelectedId] = useState(workspaceId);
   const busy = useWorkspace((s) => s.workspaceBusy);
   const ref = useRef<HTMLDialogElement>(null);
+  const discardRef = useRef<HTMLDialogElement>(null);
   const [operationBusy, setOperationBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   useEffect(() => { if (!open) { setDirty(false); setDiscarding(false); } else { setSelectedId(workspaceId); void useWorkspace.getState().refreshWorkspaces(); } }, [open]);
   useEffect(() => { const dialog = ref.current; if (!dialog) return; syncDialog(dialog, open); }, [open]);
+  useEffect(() => { const dialog = discardRef.current; if (!dialog) return; syncDialog(dialog, open && discarding); }, [open, discarding]);
   const close = () => { if (busy || operationBusy) return; if (dirty) setDiscarding(true); else useWorkspaceDialog.getState().hide(); };
-  const finish = () => { useWorkspaceDialog.getState().hide(); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ws-switcher")?.focus()); };
-  return <dialog ref={ref} className={`palette ws-dialog${mode === "create" ? " ws-create-dialog" : ""}`} aria-labelledby="ws-dialog-title" aria-busy={busy || operationBusy} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }} onCancel={(e) => { e.preventDefault(); close(); }} onClose={() => useWorkspaceDialog.getState().hide()} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
+  const finish = () => { setDiscarding(false); useWorkspaceDialog.getState().hide(); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".ws-switcher")?.focus()); };
+  return <dialog ref={ref} className={`palette ws-dialog${mode === "create" ? " ws-create-dialog" : ""}`} aria-labelledby="ws-dialog-title" aria-busy={busy || operationBusy} onKeyDown={(e) => { if (e.key === "Escape" && !discarding) { e.preventDefault(); e.stopPropagation(); close(); } }} onCancel={(e) => { if (e.target !== e.currentTarget) return; e.preventDefault(); close(); }} onClose={(e) => { if (e.target === e.currentTarget) useWorkspaceDialog.getState().hide(); }} onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
     <header className="ws-dialog-head"><h2 id="ws-dialog-title">{mode === "create" ? "New workspace" : mode === "delete" ? "Delete workspace" : "Workspace settings"}</h2><button className="icon-btn" type="button" aria-label="Close workspace settings" disabled={busy || operationBusy} onClick={close}><Icon name="close" /></button></header>
-    {discarding && <div className="ws-discard" role="alert"><strong>Discard unsaved changes?</strong><span>Your saved workspace stays unchanged.</span><div><button type="button" className="btn" autoFocus onClick={() => setDiscarding(false)}>Keep editing</button><button type="button" className="btn danger" onClick={finish}>Discard changes</button></div></div>}
     {open && <Body key={`${mode}:${selectedId}`} mode={mode} selectedId={selectedId} onSelect={setSelectedId} onDirty={setDirty} onBusy={setOperationBusy} close={finish} cancel={close} />}
+    <dialog ref={discardRef} className="palette ws-discard-dialog" aria-labelledby="ws-discard-title" aria-describedby="ws-discard-desc" onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setDiscarding(false); } }} onCancel={(e) => { e.preventDefault(); e.stopPropagation(); setDiscarding(false); }} onClose={(e) => { if (e.target === e.currentTarget) setDiscarding(false); }} onMouseDown={(e) => { if (e.target === e.currentTarget) { e.stopPropagation(); setDiscarding(false); } }}>
+      <h3 id="ws-discard-title">Discard unsaved changes?</h3>
+      <p id="ws-discard-desc">Your saved workspace stays unchanged.</p>
+      <div className="ws-discard-actions">
+        <button type="button" className="btn" autoFocus onClick={() => setDiscarding(false)}>Keep editing</button>
+        <button type="button" className="btn danger" onClick={finish}>Discard changes</button>
+      </div>
+    </dialog>
   </dialog>;
 }

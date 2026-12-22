@@ -14,6 +14,7 @@ export interface MapProperty { id: string; databaseId: string; name: string; kin
 export interface MapData { nodes: MapNode[]; edges: MapEdge[]; properties: MapProperty[]; totalNodes: number; truncated: boolean }
 export interface MapQuery { workspaceIds: string[]; pageId?: string; hops?: number; search?: string; includeRecords?: boolean; limit?: number }
 export type Layout = "clusters" | "hierarchy" | "organic" | "property" | "timeline";
+export type MapStyle = "clean" | "constellation" | "galaxy";
 export interface Position { x: number; y: number; z: number }
 export interface CameraState { position: [number, number, number]; target: [number, number, number]; zoom: number }
 export type MapEdit =

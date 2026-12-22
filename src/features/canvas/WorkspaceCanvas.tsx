@@ -11,7 +11,6 @@ import { Tool } from "../database/canvas/CanvasControls";
 import { useCanvas } from "../database/canvas/useCanvas";
 import { gridSlots } from "../database/canvas/viewport";
 import { usePeek } from "../peek/store";
-import { ShareWithAgentPopover } from "../agents/ShareWithAgentPopover";
 import "./canvas-boards.css";
 import { registerBoardDrop } from "./store";
 
@@ -118,7 +117,6 @@ function BoardPage({ page }: { page: Page }) {
     <div className="board-page">
       <div className="board-header">
         <BoardTitle page={page} />
-        <ShareWithAgentPopover targetKind="board" targetId={page.id} />
       </div>
       <Board
         scopeId={page.id}

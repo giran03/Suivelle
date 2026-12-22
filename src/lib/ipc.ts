@@ -189,6 +189,7 @@ export const ipc = {
   backupList: () => call<BackupInfo[]>("backup_list"),
   backupCreate: () => call<BackupInfo>("backup_create"),
   backupExport: () => call<BackupInfo | null>("backup_export"),
+  backupDownload: (name: string) => call<number | null>("backup_download", { name }),
   backupDelete: (name: string) => call<void>("backup_delete", { name }),
   backupPreview: (name: string) => call<RestorePreview>("backup_preview", { name }),
   backupPick: () => call<RestorePreview | null>("backup_pick"),
@@ -230,6 +231,7 @@ export const ipc = {
     call<PivotData>("pivot_data", { input }),
   exportDatabase: (pageId: string) => call<number | null>("export_database", { pageId }),
   exportTheme: (json: string) => call<boolean>("export_theme", { json }),
+  fontSaveGoogle: (family: string) => call<boolean>("font_save_google", { family }),
   exportWorkspace: (workspaceId: string) => call<import("../types").WorkspaceExported | null>("export_workspace", { workspaceId }),
   dashboardCreate: (workspaceId: string, parentPageId: string | null, title?: string) =>
     call<DashboardDetail>("dashboard_create", { input: { workspaceId, parentPageId, title } }),
@@ -262,6 +264,10 @@ export const ipc = {
     call<import("../types").CanvasThreadItem>("canvas_thread_add", { ...input, attachmentHashes: input.attachmentHashes ?? [] }),
   canvasThreadResolve: (threadId: string, status: "open" | "resolved" | "dismissed", answer?: string | null) =>
     call<import("../types").CanvasThreadItem>("canvas_thread_resolve", { threadId, status, answer: answer ?? null }),
+  canvasThreadUpdate: (threadId: string, body: string) =>
+    call<import("../types").CanvasThreadItem>("canvas_thread_update", { threadId, body }),
+  canvasThreadDelete: (threadId: string) =>
+    call<void>("canvas_thread_delete", { threadId }),
   canvasQuestionAnswer: (scopeKind: "board" | "view", scopeId: string, itemId: string, answer: string, status: "open" | "resolved" | "dismissed" = "resolved") =>
     call<void>("canvas_question_answer", { scopeKind, scopeId, itemId, answer, status }),
   canvasReviewDecide: (scopeKind: "board" | "view", scopeId: string, itemId: string, status: import("../types").CanvasReviewStatus, note?: string | null) =>

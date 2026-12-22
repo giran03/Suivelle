@@ -3,11 +3,16 @@ import { computeCanvasOverlayLayout, type OverlayLayoutInput } from "./overlayLa
 
 function checkNoOverlap(input: OverlayLayoutInput) {
   const res = computeCanvasOverlayLayout(input);
+  expect(res.toolsAnchoredLeft).toBe(false);
+  expect(res.minimapBottom).toBe(14);
+  expect(res.toolsBottom).toBe(14);
+
   type Box = { name: string; x1: number; x2: number; y1: number; y2: number };
   const boxes: Box[] = [];
-  if (input.toolsH > 0 && input.toolsW > 0) {
-    const x1 = res.toolsAnchoredLeft ? 14 : (input.viewW - input.toolsW) / 2;
-    boxes.push({ name: "tools", x1, x2: x1 + input.toolsW, y1: res.toolsBottom, y2: res.toolsBottom + input.toolsH });
+  if (input.subbarH > 0 && (input.subbarW ?? 0) > 0) {
+    const sw = Math.min(input.subbarW!, res.subbarMaxW);
+    const x1 = (input.viewW - sw) / 2;
+    boxes.push({ name: "subbar", x1, x2: x1 + sw, y1: res.subbarBottom, y2: res.subbarBottom + input.subbarH });
   }
   if (input.zoomH > 0 && input.zoomW > 0) {
     boxes.push({ name: "zoom", x1: input.viewW - 14 - input.zoomW, x2: input.viewW - 14, y1: 14, y2: 14 + input.zoomH });
@@ -44,48 +49,34 @@ describe("computeCanvasOverlayLayout", () => {
     fabH: 34,
   };
 
-  it("centers tools on wide viewports with minimap ON", () => {
+  it("keeps tools centered and minimap anchored bottom-left on wide viewports", () => {
     const res = checkNoOverlap(base);
     expect(res.toolsAnchoredLeft).toBe(false);
     expect(res.toolsBottom).toBe(14);
     expect(res.minimapBottom).toBe(14);
     expect(res.fabBottom).toBe(14 + 118 + 8);
+    expect(res.subbarMaxW).toBe(1280 - (220 + 14 + 12) * 2);
   });
 
-  it("centers tools on wide viewports with minimap OFF and places fab at bottom-left", () => {
+  it("places fab at bottom-left when minimap is hidden", () => {
     const res = checkNoOverlap({ ...base, minimapW: 0, minimapH: 0 });
-    expect(res.toolsAnchoredLeft).toBe(false);
+    expect(res.minimapBottom).toBe(14);
     expect(res.fabBottom).toBe(14);
   });
 
-  it("anchors tools bottom-left and lifts minimap + fab on medium viewports", () => {
-    const res = checkNoOverlap({ ...base, viewW: 860 });
-    expect(res.toolsAnchoredLeft).toBe(true);
-    expect(res.toolsBottom).toBe(14);
-    expect(res.minimapBottom).toBe(14 + 38 + 8);
-    expect(res.fabBottom).toBe(res.minimapBottom + 118 + 8);
+  it("constrains a wide ink subbar between minimap and zoom instead of lifting minimap", () => {
+    const res = checkNoOverlap({ ...base, viewW: 1200, toolsW: 480, toolsH: 38, subbarW: 860, subbarH: 40 });
+    expect(res.toolsAnchoredLeft).toBe(false);
+    expect(res.minimapBottom).toBe(14);
+    expect(res.subbarBottom).toBe(14 + 38 + 8);
+    expect(res.subbarMaxW).toBe(1200 - (220 + 14 + 12) * 2);
   });
 
-  it("lifts fab above tools when minimap is OFF on medium viewports", () => {
-    const res = checkNoOverlap({ ...base, viewW: 860, minimapW: 0, minimapH: 0 });
-    expect(res.toolsAnchoredLeft).toBe(true);
-    expect(res.toolsBottom).toBe(14);
-    expect(res.fabBottom).toBe(14 + 38 + 8);
-  });
-
-  it("accounts for split 2-row tools and open ink/paper subbar", () => {
-    const res = checkNoOverlap({ ...base, viewW: 700, toolsW: 260, toolsH: 72, subbarH: 40 });
-    expect(res.toolsAnchoredLeft).toBe(true);
+  it("stays anchored cleanly on medium viewports with split tools and subbar", () => {
+    const res = checkNoOverlap({ ...base, viewW: 900, toolsW: 320, toolsH: 72, subbarW: 600, subbarH: 72 });
+    expect(res.toolsAnchoredLeft).toBe(false);
+    expect(res.minimapBottom).toBe(14);
     expect(res.subbarBottom).toBe(14 + 72 + 8);
-    expect(res.minimapBottom).toBe(14 + 72 + 8 + 40 + 8);
-    expect(res.fabBottom).toBe(res.minimapBottom + 118 + 8);
-  });
-
-  it("lifts tools above zoom pill on narrow viewports without overlapping", () => {
-    const res = checkNoOverlap({ ...base, viewW: 540, toolsW: 320, toolsH: 72 });
-    expect(res.toolsAnchoredLeft).toBe(true);
-    expect(res.toolsBottom).toBe(14 + 38 + 8);
-    expect(res.minimapBottom).toBe(res.toolsBottom + 72 + 8);
-    expect(res.fabBottom).toBe(res.minimapBottom + 118 + 8);
+    expect(res.subbarMaxW).toBe(900 - (220 + 14 + 12) * 2);
   });
 });

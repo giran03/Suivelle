@@ -6,6 +6,7 @@ import { AgentsSettings, MirrorSection, type AgentSettingsTab } from "../agents/
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ipc, toAppError } from "../../lib/ipc";
 import { BrandMark } from "../../components/BrandMark";
+import { GoogleFontPicker } from "../../components/GoogleFontPicker";
 import { Icon, type IconName } from "../../components/Icon";
 import { CHOICES, parseUiScale, UI_SCALE_MIN, UI_SCALE_MAX, usePreferences, type ChoiceKey, type DateFormatPreference, type OpenLinksInPreference, type ShellChoices, type TimeFormatPreference, type WeekStartPreference } from "../../stores/preferences";
 import { useWorkspace } from "../../stores/workspace";
@@ -298,7 +299,13 @@ function SettingsBody() {
         if (!target) return;
         const details = target.closest("details");
         if (details) details.open = true;
-        target.scrollIntoView({ block: "center" });
+        if (content.current) {
+          const scrollerRect = content.current.getBoundingClientRect();
+          const targetRect = target.getBoundingClientRect();
+          content.current.scrollTop += targetRect.top - scrollerRect.top - Math.max(0, (scrollerRect.height - targetRect.height) / 2);
+        }
+        const dialog = target.closest<HTMLDialogElement>("dialog");
+        if (dialog) dialog.scrollTop = 0;
         target.classList.add("set-search-flash");
         window.setTimeout(() => target.classList.remove("set-search-flash"), 1400);
         const focusable = target.matches("input, button, select, [tabindex]") ? target : target.querySelector<HTMLElement>("input, button, select, [tabindex]");
@@ -547,6 +554,13 @@ function SettingsBody() {
             <SettingsSection title="Text" icon="text" hint="The size and typeface of page text.">
               <ChoiceRow k="textSize" />
               <ChoiceRow k="pageFont" />
+              <Row title="Google Font" hint="Load a typeface from Google Fonts for page text. You can also save the font file to your PC.">
+                <GoogleFontPicker
+                  value={usePreferences((s) => s.pageGoogleFont)}
+                  emptyLabel="Use built-in page font"
+                  onChange={(family) => usePreferences.getState().setPageGoogleFont(family)}
+                />
+              </Row>
             </SettingsSection>
             <SettingsSection title="Page layout" icon="alignLeft" hint="How wide the column is and how airy it feels.">
               <ChoiceRow k="pageWidth" />
@@ -576,6 +590,13 @@ function SettingsBody() {
                   onChange={(on) => usePreferences.getState().setCanvasZoomPlaceholders(on)}
                 />
               </Row>
+              <Row title="Show text labels in canvas outline" hint="Use text badges like Frame, Page, and Note instead of icons in the canvas outline.">
+                <Switch
+                  label="Show text labels in canvas outline"
+                  checked={usePreferences((s) => s.canvasOutlineTextLabels)}
+                  onChange={(on) => usePreferences.getState().setCanvasOutlineTextLabels(on)}
+                />
+              </Row>
             </SettingsSection>
             <div className="set-reset">
               <ConfirmButton
@@ -585,9 +606,11 @@ function SettingsBody() {
                   for (const key of ["textSize", "pageWidth", "pageSpacing", "pageFont"] as const) {
                     usePreferences.getState().set(key, CHOICES[key].fallback);
                   }
+                  usePreferences.getState().setPageGoogleFont(null);
                   usePreferences.getState().setSpellcheck(true);
                   usePreferences.getState().setCanvasDoubleClickNote(false);
                   usePreferences.getState().setCanvasZoomPlaceholders(false);
+                  usePreferences.getState().setCanvasOutlineTextLabels(false);
                 }}
               />
             </div>

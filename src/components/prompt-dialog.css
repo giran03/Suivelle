@@ -1,0 +1,92 @@
+.prompt-dialog {
+  width: min(400px, calc(100vw - 28px));
+  padding: 0;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--r-xl, 12px);
+  background: var(--surface-2, var(--surface-1, var(--background)));
+  color: var(--fg, var(--text-primary));
+  box-shadow: var(--menu-shadow);
+  overflow: hidden;
+}
+
+.prompt-dialog::backdrop {
+  background: light-dark(rgba(15, 20, 32, 0.28), rgba(0, 0, 0, 0.56));
+  backdrop-filter: blur(2px);
+}
+
+.prompt-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.prompt-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prompt-dialog-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  color: var(--fg, var(--text-primary));
+}
+
+.prompt-dialog-close {
+  width: 26px;
+  height: 26px;
+  color: var(--muted, var(--text-muted));
+}
+
+.prompt-dialog-desc {
+  margin: -4px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--muted, var(--text-muted));
+}
+
+.prompt-dialog-input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 6px);
+  background: var(--field, var(--background));
+  color: var(--fg, var(--text-primary));
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  transition: border-color var(--duration-quick, 120ms) var(--ease-smooth-out, ease-out);
+}
+
+.prompt-dialog-input:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-ui));
+  outline-offset: -1px;
+  border-color: var(--accent-ui);
+}
+
+.prompt-dialog-textarea {
+  resize: none;
+  min-height: 76px;
+}
+
+.prompt-dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompt-dialog-input {
+    transition: none;
+  }
+}
+
+:root[data-motion="reduced"] .prompt-dialog-input {
+  transition: none;
+}

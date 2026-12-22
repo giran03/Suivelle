@@ -12,7 +12,7 @@ export function usePositions(data: MapData | null, layout: Layout, flat: boolean
     setFailed(false);if(!data || layout!=="organic"){setWorking(false);return;}
     setWorking(true);let worker:Worker;
     try {worker=new Worker(new URL("./layout.worker.ts",import.meta.url),{type:"module"});}catch{setWorking(false);setFailed(true);return;}
-    worker.onmessage=(e:MessageEvent<Record<string,Position>>)=>{cache.set(key,e.data);if(cache.size>30)cache.delete(cache.keys().next().value!);setSettled({key,topology,positions:e.data});setWorking(false);worker.terminate();};
+    worker.onmessage=(e:MessageEvent<Record<string,Position>>)=>{cache.set(key,e.data);if(cache.size>6)cache.delete(cache.keys().next().value!);setSettled({key,topology,positions:e.data});setWorking(false);worker.terminate();};
     worker.onerror=()=>{setWorking(false);setFailed(true);worker.terminate();};
     const previous=cache.get(key)??{};
     const positions=Object.fromEntries(data.nodes.map(n=>[n.id,pins[n.id]??previous[n.id]??fallback[n.id]]));

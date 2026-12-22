@@ -348,10 +348,11 @@ export function ZoomPill({ zoom, hasSelection, snapping, minimap, readOnly, onZo
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
+  const autoFitLabel = hasSelection ? "Auto-fit selected cards" : "Auto-fit cards";
   const items: MenuItem[] = [
     { label: "Zoom to fit (Shift+1)", onSelect: onFit },
     { label: "Zoom to selection (Shift+2)", onSelect: onFitSelection, disabled: !hasSelection },
-    ...(!readOnly && onAutoFitCards ? [{ label: "Auto-fit cards", onSelect: onAutoFitCards }] : []),
+    ...(!readOnly && onAutoFitCards ? [{ label: autoFitLabel, onSelect: onAutoFitCards }] : []),
     { label: "Zoom to 50%", onSelect: () => onZoomTo(0.5), separated: true },
     { label: "Zoom to 100% (Shift+0)", onSelect: () => onZoomTo(1) },
     { label: "Zoom to 200%", onSelect: () => onZoomTo(2) },
@@ -367,7 +368,17 @@ export function ZoomPill({ zoom, hasSelection, snapping, minimap, readOnly, onZo
         className="cv-readout"
         aria-haspopup="menu"
         aria-expanded={!!menu}
-        title="Zoom options"
+        title="Zoom options (middle-click to reset to 100%)"
+        onMouseDown={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            onZoomTo(1);
+          }
+        }}
         onClick={() => {
           if (!ref.current) return;
           const pill = ref.current.closest<HTMLElement>(".cv-zoom-pill") ?? ref.current;
@@ -384,7 +395,7 @@ export function ZoomPill({ zoom, hasSelection, snapping, minimap, readOnly, onZo
       {!readOnly && onAutoFitCards && (
         <>
           <span className="cv-sep" aria-hidden="true" />
-          <Tool icon="wand" label="Auto-fit cards" onClick={onAutoFitCards} />
+          <Tool icon="wand" label={autoFitLabel} onClick={onAutoFitCards} />
         </>
       )}
       {menu && <ContextMenu x={menu.x} y={menu.y} placement="above" items={items} onClose={() => setMenu(null)} />}
@@ -464,34 +475,41 @@ export function SelectionBar({ count, onlyNote, color, colors, readOnly, allLock
   const alignBtnRef = useRef<HTMLButtonElement>(null);
   const [alignMenu, setAlignMenu] = useState<{ x: number; y: number } | null>(null);
   const [availW, setAvailW] = useState<number>(960);
-  const [belowHeader, setBelowHeader] = useState<boolean>(false);
-  const [extraSplit, setExtraSplit] = useState<number>(0);
+  const [centerX, setCenterX] = useState<number | null>(null);
+  const measureRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const el = barRef.current;
     const parent = el?.parentElement;
     if (!parent) return;
+    const boardPage = parent.closest<HTMLElement>(".board-page");
+    const headerEl = boardPage?.querySelector<HTMLElement>(":scope > .board-header") ?? null;
+    const topRightEl = parent.querySelector<HTMLElement>(".cv-top-right");
+
     const measure = () => {
+      const parentRect = parent.getBoundingClientRect();
       const pw = parent.clientWidth || window.innerWidth;
-      const topRightW = parent.querySelector<HTMLElement>(".cv-top-right")?.offsetWidth ?? 0;
-      const searchW = parent.querySelector<HTMLElement>(".cv-search-bar")?.offsetWidth ?? 0;
-      const maxSide = Math.max(topRightW, searchW);
-      const reserve = maxSide > 0 ? (maxSide + 28) * 2 : 440;
-      const centerW = pw - reserve;
-      if (window.innerWidth <= 1024 || centerW < 460) {
-        setBelowHeader(true);
-        setAvailW(Math.max(220, pw - 24));
-      } else {
-        setBelowHeader(false);
-        setAvailW(centerW);
-      }
-      setExtraSplit(0);
+      const EDGE_GAP = 12;
+      const headerRect = headerEl ? headerEl.getBoundingClientRect() : null;
+      const leftReserve =
+        headerRect && headerRect.width > 0 ? Math.max(14, Math.ceil(headerRect.right - parentRect.left) + EDGE_GAP) : 14;
+      const rightRect = topRightEl ? topRightEl.getBoundingClientRect() : null;
+      const rightReserve =
+        rightRect && rightRect.width > 0 ? Math.max(14, Math.ceil(parentRect.right - rightRect.left) + EDGE_GAP) : 14;
+      const freeW = Math.max(160, pw - leftReserve - rightReserve);
+
+      setCenterX(leftReserve + freeW / 2);
+      setAvailW(freeW);
     };
+    measureRef.current = measure;
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     ro?.observe(parent);
+    if (headerEl) ro?.observe(headerEl);
+    if (topRightEl) ro?.observe(topRightEl);
     window.addEventListener("resize", measure);
     return () => {
+      measureRef.current = null;
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
@@ -595,18 +613,8 @@ export function SelectionBar({ count, onlyNote, color, colors, readOnly, allLock
   }
 
   useEffect(() => {
-    setExtraSplit(0);
+    measureRef.current?.();
   }, [count, onlyNote, readOnly, hasGrouped, canDuplicate, canDelete]);
-
-  const { top, bottom } = partitionSelectionGroups(groups, availW, extraSplit);
-
-  useEffect(() => {
-    const el = barRef.current;
-    if (!el || top.length <= 1) return;
-    if (el.scrollWidth > availW + 1 && extraSplit < groups.length - 1) {
-      setExtraSplit((n) => n + 1);
-    }
-  }, [availW, extraSplit, groups.length, top.length]);
 
   const renderRow = (list: readonly SelGroup[]) =>
     list.map((g, idx) => (
@@ -619,20 +627,13 @@ export function SelectionBar({ count, onlyNote, color, colors, readOnly, allLock
   return (
     <div
       ref={barRef}
-      className={`cv-pill cv-selbar${bottom.length > 0 ? " is-split" : ""}${belowHeader ? " is-below-header" : ""}`}
+      className="cv-pill cv-selbar"
       role="toolbar"
       aria-label="Selection"
-      style={belowHeader ? undefined : { maxWidth: `${availW}px` }}
+      style={{ maxWidth: `${availW}px`, left: centerX !== null ? `${centerX}px` : undefined }}
       {...own}
     >
-      {bottom.length > 0 ? (
-        <>
-          <span className="cv-selbar-row">{renderRow(top)}</span>
-          <span className="cv-selbar-row">{renderRow(bottom)}</span>
-        </>
-      ) : (
-        renderRow(top)
-      )}
+      {renderRow(groups)}
       {alignMenu && <ContextMenu x={alignMenu.x} y={alignMenu.y} items={alignMenuItems} onClose={() => setAlignMenu(null)} />}
     </div>
   );

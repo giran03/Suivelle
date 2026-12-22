@@ -107,7 +107,7 @@ function CanvasKindSwitch({ page }: { page: Page }) {
       onClick={() => void useWorkspace.getState().convertPageKind(page.id, isCanvas ? "page" : "canvas")}
     >
       <Icon name={isCanvas ? "page" : "canvas"} size={14} />
-      <span>{isCanvas ? "Page" : "Canvas"}</span>
+      <span>{isCanvas ? "Open as page" : "Open in canvas"}</span>
       {hasCanvasItems && (
         <span className="topbar-canvas-count" aria-hidden="true">
           {canvasItemCount}
@@ -150,6 +150,13 @@ export function Topbar() {
         items.push({ label: "Outline and word count", onSelect: () => useOutline.getState().toggle(), separated: true });
       }
       items.push({ label: "Version history", onSelect: () => useHistoryPanel.getState().toggle(), separated: !hasEditor });
+    }
+    if (!READ_ONLY && !page.locked && (page.kind === "page" || page.kind === "canvas")) {
+      items.push({
+        label: page.kind === "canvas" ? "Open as page" : "Open in canvas",
+        onSelect: () => void useWorkspace.getState().convertPageKind(page.id, page.kind === "canvas" ? "page" : "canvas"),
+        separated: true,
+      });
     }
     items.push({
       label: "Move to trash",

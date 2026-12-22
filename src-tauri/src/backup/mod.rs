@@ -491,6 +491,11 @@ pub fn delete(paths: &Paths, name: &str) -> AppResult<()> {
     fs::remove_file(app_backup_path(paths, name)?).map_err(io_err)
 }
 
+pub fn copy_to(paths: &Paths, name: &str, dest: &Path) -> AppResult<u64> {
+    let src = app_backup_path(paths, name)?;
+    fs::copy(src, dest).map_err(io_err)
+}
+
 /// Deletes automatic backups beyond the configured count. Called only after a new one has been
 /// verified, so the newest known-good backup always remains.
 pub fn rotate(paths: &Paths, keep: usize) -> usize {

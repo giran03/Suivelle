@@ -339,7 +339,7 @@ body:has(.app-titlebar) .review-drawer {
 }
 .thread-composer textarea {
   width: 100%;
-  resize: vertical;
+  resize: none;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
   padding: 6px 8px;

@@ -1,18 +1,21 @@
-import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useState } from "react";
 import { ColorPicker } from "../../../components/ColorPicker";
 import { Icon } from "../../../components/Icon";
+import { GoogleFontPicker } from "../../../components/GoogleFontPicker";
+import { parseGoogleFontValue, toGoogleFontValue } from "../../../lib/googleFonts";
 import { useWorkspace } from "../../../stores/workspace";
 import type { CanvasItem, CanvasOp } from "../../../types";
 import type { PaperSize, PaperTemplate, PaperTone } from "../../ink/inkEngine";
 import { parseJsonObj } from "./CanvasNode";
 import { getFrameMediaHashes, isFrameAutoColor, useAutoColorForKey } from "./autoColor";
-import { buildOutlineEntries, groupToneColor, outlineItemLabel } from "./canvasVisibility";
+import { groupToneColor, outlineItemLabel, parseItemGroupId } from "./canvasVisibility";
 import {
   applyStylePatchToItem,
   CANVAS_MAX_COORD,
   CANVAS_MAX_SIZE,
   CANVAS_MIN_SIZE,
   type CanvasItemStyle,
+  type CanvasItemStylePatch,
   type CardBorderStyle,
   type CardFontFamily,
   type CardFontWeight,
@@ -22,14 +25,15 @@ import {
   type CardTextAlign,
   clampNumber,
   clearItemStyle,
+  defaultStyleForItem,
   hasCustomStyle,
   isValidHexColor,
   MEDIA_KINDS,
   MIXED,
   NOTE_TONE_HEX,
+  parseItemStyle,
   patchItemMeta,
-  sharedEffectiveStyle,
-  sharedStyleValue,
+  resolveRadiusPx,
   sharedValue,
   TEXT_BEARING_KINDS,
 } from "./itemStyle";
@@ -290,7 +294,7 @@ export interface CanvasInspectorProps {
   onFitFrameToChildren?: (frame: CanvasItem) => void;
 }
 
-export function CanvasInspector({
+export const CanvasInspector = memo(function CanvasInspector({
   items,
   allItems,
   readOnly,
@@ -316,13 +320,48 @@ export function CanvasInspector({
   onAnnotateAsset,
   onFitFrameToChildren,
 }: CanvasInspectorProps) {
-  const [sections, setSections] = useState({
-    surface: true,
-    type: true,
-    layout: true,
-    specific: true,
+const INSPECTOR_SECTIONS_KEY = "suivelle.canvas.inspectorSections";
+const INSPECTOR_LOCK_RATIO_KEY = "suivelle.canvas.inspectorLockRatio";
+
+function readInspectorSections() {
+  const defaults = { surface: true, type: true, layout: true, specific: true };
+  try {
+    const raw = localStorage.getItem(INSPECTOR_SECTIONS_KEY);
+    if (!raw) return defaults;
+    const p = JSON.parse(raw) as Partial<typeof defaults>;
+    return {
+      surface: typeof p.surface === "boolean" ? p.surface : true,
+      type: typeof p.type === "boolean" ? p.type : true,
+      layout: typeof p.layout === "boolean" ? p.layout : true,
+      specific: typeof p.specific === "boolean" ? p.specific : true,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+  const [sections, setSections] = useState(readInspectorSections);
+  const [lockRatio, setLockRatio] = useState(() => {
+    try {
+      return localStorage.getItem(INSPECTOR_LOCK_RATIO_KEY) === "1";
+    } catch {
+      return false;
+    }
   });
-  const [lockRatio, setLockRatio] = useState(false);
+  useEffect(() => {
+    try {
+      localStorage.setItem(INSPECTOR_SECTIONS_KEY, JSON.stringify(sections));
+    } catch {
+      // ignore storage errors
+    }
+  }, [sections]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(INSPECTOR_LOCK_RATIO_KEY, lockRatio ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [lockRatio]);
 
   const unlocked = useMemo(() => items.filter((i) => !i.locked), [items]);
   const single = items.length === 1 ? items[0] : null;
@@ -330,11 +369,19 @@ export function CanvasInspector({
   const allLocked = items.length > 0 && unlocked.length === 0;
   const anyCustomStyle = useMemo(() => items.some((i) => hasCustomStyle(i)), [items]);
 
-  const outlineEntries = useMemo(() => buildOutlineEntries(allItems), [allItems]);
   const groupIndex = useMemo(() => {
     if (!single) return null;
-    return outlineEntries.find((e) => e.item.id === single.id)?.groupIndex ?? null;
-  }, [outlineEntries, single]);
+    const targetGid = parseItemGroupId(single.metaJson);
+    if (!targetGid) return null;
+    const seen = new Set<string>();
+    for (const item of allItems) {
+      const gid = parseItemGroupId(item.metaJson);
+      if (!gid || seen.has(gid)) continue;
+      seen.add(gid);
+      if (gid === targetGid) return seen.size;
+    }
+    return null;
+  }, [allItems, single]);
 
   // Controlled text field drafts synced to single selected item.
   const singleMeta = useMemo(() => (single ? parseJsonObj(single.metaJson) : {}), [single]);
@@ -380,7 +427,7 @@ export function CanvasInspector({
   const toggleSection = (key: keyof typeof sections) =>
     setSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  const patchStyle = (patch: Partial<CanvasItemStyle>) => {
+  const patchStyle = (patch: CanvasItemStylePatch) => {
     if (!editable) return;
     const ops: CanvasOp[] = unlocked.map((item) => ({
       op: "upsert_item",
@@ -472,23 +519,56 @@ export function CanvasInspector({
   const showFrameControls = single?.kind === "frame";
   const showCardControls = single?.kind === "page" || single?.kind === "record";
 
-  const bgVal = sharedStyleValue(items, "bgColor");
-  const borderVal = sharedStyleValue(items, "borderColor");
-  const textVal = sharedStyleValue(items, "textColor");
-  const opacityVal = sharedEffectiveStyle(items, "opacity");
-  const borderStyleVal = sharedEffectiveStyle(items, "borderStyle");
-  const borderWidthVal = sharedEffectiveStyle(items, "borderWidth");
-  const radiusVal = sharedEffectiveStyle(items, "radius");
-  const shadowVal = sharedEffectiveStyle(items, "shadow");
-  const paddingVal = sharedEffectiveStyle(items, "padding");
-  const fontVal = sharedEffectiveStyle(items, "fontFamily");
-  const fontSizeVal = sharedEffectiveStyle(items, "fontSize");
-  const fontWeightVal = sharedEffectiveStyle(items, "fontWeight");
-  const alignVal = sharedEffectiveStyle(items, "textAlign");
-  const leadingVal = sharedEffectiveStyle(items, "lineHeight");
-  const fitVal = sharedEffectiveStyle(items, "imageFit");
-  const showCaptionVal = sharedStyleValue(items, "showCaption");
-  const showHeaderVal = sharedStyleValue(items, "showHeader");
+  // Parse each selected item's style once per selection change instead of once per field.
+  const parsedStyles = useMemo(() => items.map((i) => parseItemStyle(i.metaJson)), [items]);
+  const itemDefaults = useMemo(() => items.map((i) => defaultStyleForItem(i)), [items]);
+
+  const readShared = <K extends keyof CanvasItemStyle>(key: K) => {
+    if (parsedStyles.length === 0) return undefined;
+    const first = parsedStyles[0][key];
+    for (let i = 1; i < parsedStyles.length; i++) {
+      if (parsedStyles[i][key] !== first) return MIXED;
+    }
+    return first;
+  };
+
+  type EffectiveDefaults = ReturnType<typeof defaultStyleForItem>;
+  const readEffective = <K extends keyof EffectiveDefaults>(key: K): EffectiveDefaults[K] | undefined | typeof MIXED => {
+    if (parsedStyles.length === 0) return undefined;
+    const getOne = (i: number): EffectiveDefaults[K] => {
+      if (key === "borderStyle" && parsedStyles[i].borderColor === "none") {
+        return "none" as EffectiveDefaults[K];
+      }
+      const explicit = parsedStyles[i][key];
+      if (key === "radius") {
+        return (resolveRadiusPx(explicit as number | CardRadius | undefined) ?? itemDefaults[i].radius) as EffectiveDefaults[K];
+      }
+      return (explicit !== undefined ? explicit : itemDefaults[i][key]) as EffectiveDefaults[K];
+    };
+    const first = getOne(0);
+    for (let i = 1; i < parsedStyles.length; i++) {
+      if (getOne(i) !== first) return MIXED;
+    }
+    return first;
+  };
+
+  const bgVal = readShared("bgColor");
+  const borderVal = readShared("borderColor");
+  const textVal = readShared("textColor");
+  const opacityVal = readEffective("opacity");
+  const borderStyleVal = readEffective("borderStyle");
+  const borderWidthVal = readEffective("borderWidth");
+  const radiusVal = readEffective("radius");
+  const shadowVal = readEffective("shadow");
+  const paddingVal = readEffective("padding");
+  const fontVal = readEffective("fontFamily");
+  const fontSizeVal = readEffective("fontSize");
+  const fontWeightVal = readEffective("fontWeight");
+  const alignVal = readEffective("textAlign");
+  const leadingVal = readEffective("lineHeight");
+  const fitVal = readEffective("imageFit");
+  const showCaptionVal = readShared("showCaption");
+  const showHeaderVal = readShared("showHeader");
 
   const resolvedOpacity = typeof opacityVal === "number" ? Math.round(opacityVal * 100) : 100;
   const resolvedBorderW = typeof borderWidthVal === "number" ? borderWidthVal : 1;
@@ -809,8 +889,16 @@ export function CanvasInspector({
                 allowNone
                 noneLabel="No border"
                 disabled={!editable}
-                onPick={(hex) => patchStyle({ borderColor: hex })}
-                onReset={() => patchStyle({ borderColor: null })}
+                onPick={(hex) =>
+                  patchStyle(
+                    hex === "none"
+                      ? { borderColor: "none", borderStyle: "none" }
+                      : borderStyleVal === "none"
+                        ? { borderColor: hex, borderStyle: null }
+                        : { borderColor: hex },
+                  )
+                }
+                onReset={() => patchStyle(borderVal === "none" ? { borderColor: null, borderStyle: null } : { borderColor: null })}
               />
               {showTypography && (
                 <SwatchRow
@@ -855,7 +943,16 @@ export function CanvasInspector({
                       className={`cv-insp-seg-btn${borderStyleVal === opt.value ? " on" : ""}`}
                       aria-pressed={borderStyleVal === opt.value}
                       disabled={!editable}
-                      onClick={() => patchStyle({ borderStyle: opt.value })}
+                      onClick={() => {
+                        if (opt.value !== "none" && (borderStyleVal === "none" || borderVal === "none")) {
+                          const patch: CanvasItemStylePatch = { borderStyle: opt.value };
+                          if (!borderVal || borderVal === "none") patch.borderColor = "#5f6878";
+                          if (borderWidthVal === 0) patch.borderWidth = 1;
+                          patchStyle(patch);
+                        } else {
+                          patchStyle({ borderStyle: opt.value });
+                        }
+                      }}
                     >
                       {opt.label}
                     </button>
@@ -962,6 +1059,14 @@ export function CanvasInspector({
                       </button>
                     ))}
                   </div>
+                  <GoogleFontPicker
+                    compact
+                    label="Google Font for selection"
+                    emptyLabel="Google Font…"
+                    value={typeof fontVal === "string" ? parseGoogleFontValue(fontVal) : null}
+                    disabled={!editable}
+                    onChange={(family) => patchStyle({ fontFamily: family ? toGoogleFontValue(family) : null })}
+                  />
                 </div>
 
                 <div className="cv-insp-two-col">
@@ -1442,4 +1547,4 @@ export function CanvasInspector({
       </div>
     </aside>
   );
-}
+});

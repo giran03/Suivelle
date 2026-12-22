@@ -11,7 +11,7 @@ import { usePeek } from "../peek/store";
 import { useShortcutScope } from "../shortcuts/runtime";
 import { useShortcut } from "../shortcuts/useShortcut";
 import { workspaceColor, workspaceOptions } from "../workspaces/model";
-import { NODE_COLORS, propertyGroup, workspaceNode, type CameraState, type EdgeKind, type Layout, type MapData, type MapEdge, type MapNode } from "./model";
+import { NODE_COLORS, propertyGroup, workspaceNode, type CameraState, type EdgeKind, type Layout, type MapData, type MapEdge, type MapNode, type MapStyle } from "./model";
 import type { OrbitState } from "./orbit";
 import type { CanvasApi, MapTool, StepDirection } from "./MapCanvas";
 import { scopeKey, useNodeMap, type Scope } from "./store";
@@ -29,6 +29,11 @@ const LAYOUTS: { id: Layout; name: string; hint: string }[] = [
   { id: "organic", name: "Organic links", hint: "Connected pages pull together." },
   { id: "property", name: "Property groups", hint: "Records cluster by a property value." },
   { id: "timeline", name: "Timeline", hint: "Oldest to newest along one axis." },
+];
+const STYLES: { id: MapStyle; name: string; hint: string }[] = [
+  { id: "clean", name: "Clean", hint: "Flat nodes and crisp lines." },
+  { id: "constellation", name: "Constellation", hint: "Starfield, shaded nodes, and orbital rings." },
+  { id: "galaxy", name: "Galaxy", hint: "Workspace nebula halos and luminous star nodes." },
 ];
 const EDGES: { kind: EdgeKind; name: string; dashed?: boolean; strong?: boolean }[] = [
   { kind: "contains", name: "Contains" }, { kind: "membership", name: "Record of" }, { kind: "reference", name: "References", dashed: true },
@@ -124,7 +129,7 @@ export function NodeMap() {
   const autoOrbit = useNodeMap(s => s.autoOrbit);
   const [orbitState, setOrbitState] = useState<OrbitState>("paused");
   const nodePalettes = useNodePalette();
-  const scope = useNodeMap(s => s.scope), layout = useNodeMap(s => s.layout), flat = useNodeMap(s => s.flat), records = useNodeMap(s => s.records);
+  const scope = useNodeMap(s => s.scope), layout = useNodeMap(s => s.layout), mapStyle = useNodeMap(s => s.style), flat = useNodeMap(s => s.flat), records = useNodeMap(s => s.records);
   const selected = useNodeMap(s => s.selected), pins = useNodeMap(s => s.pins), propertyId = useNodeMap(s => s.propertyId), refresh = useNodeMap(s => s.refresh);
   const showAll = useNodeMap(s => s.showAll), showLabels = useNodeMap(s => s.labels), hiddenEdges = useNodeMap(s => s.hiddenEdges), hiddenWorkspaces = useNodeMap(s => s.hiddenWorkspaces), inspectorOpen = useNodeMap(s => s.inspector);
   const workspaces = useWorkspace(s => s.workspaces), dataEpoch = useWorkspace(s => s.dataEpoch);
@@ -314,7 +319,7 @@ export function NodeMap() {
       <div className="map-stage">
         {firstLoad ? <Loading label="Loading map…" /> : !data ? null : empty ? <p className="empty">No pages yet. Pages and records you create appear here, grouped by workspace.</p> : canvasOff ?
           <MapList nodeTones={tones} nodes={data.nodes.filter(n => !hiddenWorkspaces.includes(n.workspaceId) && (!focus || showAll || focus.has(n.id)))} selected={selected} workspaces={workspaces} onSelect={ids => useNodeMap.getState().select(ids)} onOpen={n => dive(n)} />
-          : <Suspense fallback={<Loading label="Loading renderer…" />}><MapCanvas autoOrbit={autoOrbit} onOrbitState={setOrbitState} nodeTones={tones} data={displayData!} workspaceColors={workspaceColors} workspaceNames={workspaceNames} positions={positions} flat={flat} selected={selected} tool={tool}
+          : <Suspense fallback={<Loading label="Loading renderer…" />}><MapCanvas style={mapStyle} autoOrbit={autoOrbit} onOrbitState={setOrbitState} nodeTones={tones} data={displayData!} workspaceColors={workspaceColors} workspaceNames={workspaceNames} positions={positions} flat={flat} selected={selected} tool={tool}
               focus={focus} showAll={showAll} labels={showLabels} hiddenEdges={hiddenEdges} hiddenWorkspaces={hiddenWorkspaces} initialCamera={initialCamera} api={api}
               onSelect={ids => useNodeMap.getState().select(ids)} onOpen={dive} onPin={(id, p) => useNodeMap.getState().pin(id, p)} onConnect={(a, b) => { useNodeMap.getState().select([a, b]); setPair([a, b]); configure({ inspector: true }); }}
               onCamera={rememberCamera} onZoom={setZoom} onError={() => setWebglFailed(true)} /></Suspense>}
@@ -411,6 +416,10 @@ export function NodeMap() {
         </form>
       </div>}
       {popover.kind === "layers" && <div className="map-pop-section">
+        <p className="map-pop-label">Style</p>
+        <div role="radiogroup" aria-label="Visual style">{STYLES.map(s => <button key={s.id} type="button" role="radio" aria-checked={mapStyle === s.id} className="map-pop-option" onClick={() => configure({ style: s.id })}>
+          <Icon name="check" /><span><strong>{s.name}</strong><small>{s.hint}</small></span></button>)}</div>
+        <p className="map-pop-label">Display</p>
         <label className="map-pop-check"><input type="checkbox" checked={records} onChange={e => configure({ records: e.target.checked })} />Database records</label>
         <label className="map-pop-check"><input type="checkbox" checked={showLabels} onChange={e => configure({ labels: e.target.checked })} />Labels</label>
         <p className="map-pop-label">Node types</p>

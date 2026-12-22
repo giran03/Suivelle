@@ -35,7 +35,7 @@
 .agx-gap { color: var(--text-muted); }
 .agx-decide { display: grid; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
 .agx-decide label { font-size: 0.875rem; color: var(--text-secondary); }
-.agx-decide textarea { width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); font: inherit; }
+.agx-decide textarea { width: 100%; resize: none; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); font: inherit; }
 
 .agx-activity, .agx-health { flex: 1; min-height: 0; overflow-y: auto; padding-top: 10px; display: grid; align-content: start; gap: 10px; }
 .agx-activity ul, .agx-health ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

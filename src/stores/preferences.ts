@@ -193,11 +193,13 @@ interface Saved extends Choices {
   shell: ShellChoices;
   canvasDoubleClickNote: boolean;
   canvasZoomPlaceholders: boolean;
+  canvasOutlineTextLabels: boolean;
   spellcheck: boolean;
   weekStart: WeekStartPreference;
   timeFormat: TimeFormatPreference;
   dateFormat: DateFormatPreference;
   openLinksIn: OpenLinksInPreference;
+  pageGoogleFont: string | null;
 }
 
 const KEYS = Object.keys(CHOICES) as ChoiceKey[];
@@ -258,14 +260,16 @@ function read(): Saved {
     const windowControlsSide: WindowControlsSide = v.windowControlsSide === "left" ? "left" : "right";
     const canvasDoubleClickNote = v.canvasDoubleClickNote === true;
     const canvasZoomPlaceholders = v.canvasZoomPlaceholders === true;
+    const canvasOutlineTextLabels = v.canvasOutlineTextLabels === true;
     const spellcheck = v.spellcheck !== false;
     const weekStart: WeekStartPreference = v.weekStart === "sunday" ? "sunday" : "monday";
     const timeFormat: TimeFormatPreference = v.timeFormat === "12h" ? "12h" : "24h";
     const dateFormat: DateFormatPreference = v.dateFormat === "iso" ? "iso" : "short";
     const openLinksIn: OpenLinksInPreference = v.openLinksIn === "peek" ? "peek" : "current";
-    return { ...sanitize(v), theme, windowCorners: windowCornersFrom(v), windowControls, windowControlsSide, shell, canvasDoubleClickNote, canvasZoomPlaceholders, spellcheck, weekStart, timeFormat, dateFormat, openLinksIn };
+    const pageGoogleFont = typeof v.pageGoogleFont === "string" && v.pageGoogleFont.trim() ? v.pageGoogleFont.trim() : null;
+    return { ...sanitize(v), theme, windowCorners: windowCornersFrom(v), windowControls, windowControlsSide, shell, canvasDoubleClickNote, canvasZoomPlaceholders, canvasOutlineTextLabels, spellcheck, weekStart, timeFormat, dateFormat, openLinksIn, pageGoogleFont };
   } catch {
-    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS, canvasDoubleClickNote: false, canvasZoomPlaceholders: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current" };
+    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS, canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null };
   }
 }
 
@@ -279,11 +283,13 @@ interface PreferencesState extends Saved {
   setShell: (shell: ShellChoices) => void;
   setCanvasDoubleClickNote: (enabled: boolean) => void;
   setCanvasZoomPlaceholders: (enabled: boolean) => void;
+  setCanvasOutlineTextLabels: (enabled: boolean) => void;
   setSpellcheck: (enabled: boolean) => void;
   setWeekStart: (weekStart: WeekStartPreference) => void;
   setTimeFormat: (timeFormat: TimeFormatPreference) => void;
   setDateFormat: (dateFormat: DateFormatPreference) => void;
   setOpenLinksIn: (openLinksIn: OpenLinksInPreference) => void;
+  setPageGoogleFont: (family: string | null) => void;
   /** Back to the defaults for every reading and layout choice. */
   reset: () => void;
 }
@@ -293,7 +299,7 @@ export const usePreferences = create<PreferencesState>((set, get) => {
   const save = (patch: Partial<Saved>) => {
     set(patch);
     try {
-      const { set: _s, setTheme: _t, adoptTheme: _a, setWindowCorners: _w, setWindowControls: _wc, setWindowControlsSide: _wcs, setShell: _h, setCanvasDoubleClickNote: _cdc, setCanvasZoomPlaceholders: _czp, setSpellcheck: _sc, setWeekStart: _ws, setTimeFormat: _tf, setDateFormat: _df, setOpenLinksIn: _oli, reset: _r, ...data } = get();
+      const { set: _s, setTheme: _t, adoptTheme: _a, setWindowCorners: _w, setWindowControls: _wc, setWindowControlsSide: _wcs, setShell: _h, setCanvasDoubleClickNote: _cdc, setCanvasZoomPlaceholders: _czp, setCanvasOutlineTextLabels: _cot, setSpellcheck: _sc, setWeekStart: _ws, setTimeFormat: _tf, setDateFormat: _df, setOpenLinksIn: _oli, setPageGoogleFont: _pgf, reset: _r, ...data } = get();
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch {
       /* Convenience only: the choice still applies for this session. */
@@ -307,6 +313,8 @@ export const usePreferences = create<PreferencesState>((set, get) => {
       if (key === "uiScale") {
         const scale = parseUiScale(id);
         if (scale !== null) save({ uiScale: scale });
+      } else if (key === "pageFont") {
+        save({ pageFont: id, pageGoogleFont: null });
       } else save({ [key]: id } as Partial<Saved>);
     },
     setWindowCorners: (windowCorners) => save({ windowCorners }),
@@ -315,11 +323,13 @@ export const usePreferences = create<PreferencesState>((set, get) => {
     setShell: (shell) => save({ shell }),
     setCanvasDoubleClickNote: (canvasDoubleClickNote) => save({ canvasDoubleClickNote }),
     setCanvasZoomPlaceholders: (canvasZoomPlaceholders) => save({ canvasZoomPlaceholders }),
+    setCanvasOutlineTextLabels: (canvasOutlineTextLabels) => save({ canvasOutlineTextLabels }),
     setSpellcheck: (spellcheck) => save({ spellcheck }),
     setWeekStart: (weekStart) => save({ weekStart }),
     setTimeFormat: (timeFormat) => save({ timeFormat }),
     setDateFormat: (dateFormat) => save({ dateFormat }),
     setOpenLinksIn: (openLinksIn) => save({ openLinksIn }),
-    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", canvasDoubleClickNote: false, canvasZoomPlaceholders: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current" }),
+    setPageGoogleFont: (pageGoogleFont) => save({ pageGoogleFont }),
+    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null }),
   };
 });

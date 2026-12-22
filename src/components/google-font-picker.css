@@ -1,0 +1,71 @@
+.gfont-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 210px;
+}
+
+.gfont-picker.is-compact {
+  min-width: 0;
+  width: 100%;
+}
+
+.gfont-select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md, 6px);
+  background: var(--field, var(--background));
+  color: var(--fg, var(--text-primary));
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.gfont-select:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent-ui));
+  outline-offset: -1px;
+  border-color: var(--accent-ui);
+}
+
+.gfont-select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gfont-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.gfont-picker.is-compact .gfont-actions {
+  align-items: stretch;
+}
+
+.gfont-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gfont-save-btn.is-saved {
+  color: var(--success, var(--accent-ui));
+  border-color: color-mix(in srgb, var(--success, var(--accent-ui)) 45%, var(--border));
+}
+
+.gfont-status {
+  font-size: 0.6875rem;
+  color: var(--muted, var(--text-muted));
+  line-height: 1.3;
+}
+
+.gfont-status.is-error {
+  color: var(--danger);
+}
