@@ -178,7 +178,7 @@ export function render(html, file) {
   <div class="wiki-shell">
     <aside class="sidebar" id="sidebar" aria-label="Wiki pages">
       <nav>${sidebar(root, slug)}</nav>
-      <a class="sidebar-demo" href="${root}demo/">${icon("play")}<span><b>Try the live demo</b>A read-only copy of the real app with sample data</span></a>
+      <a class="sidebar-demo" href="${root}demo/">${icon("play")}<span><b>Try the live demo</b>An interactive sandbox with sample data (resets on refresh)</span></a>
     </aside>
     <div class="sidebar-scrim" hidden></div>
     <main id="main" class="doc-main">

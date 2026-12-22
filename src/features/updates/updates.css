@@ -75,7 +75,8 @@
 :is(.cl, .changelog-notes) a { color: var(--accent-ui); text-decoration: underline; text-underline-offset: 2px; }
 
 /* all versions, folded */
-.palette.changelog-history { width: min(680px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - 48px)); display: flex; flex-direction: column; -webkit-user-select: none; user-select: none; }
+.palette.changelog-history { width: min(680px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - 48px)); -webkit-user-select: none; user-select: none; }
+.palette.changelog-history[open] { display: flex; flex-direction: column; }
 .clh-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px 12px 24px; border-bottom: 1px solid var(--border-subtle); }
 .clh-head h2 { margin: 0; font-size: 1.125rem; font-weight: 650; letter-spacing: -0.01em; }
 .clh-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 16px 16px; }

@@ -199,43 +199,87 @@ function touchPage(id: string) {
 }
 
 const BOARD_ID = "0198f0aa-0000-7000-8000-00000000b0a4";
-const READ_COMMANDS = new Set([
-  "calendar_snapshot",
-  "workspace_list", "workspace_get", "workspace_stats", "page_list_children", "page_list_favorites",
-  "page_list_trash", "page_list_recent", "page_get", "page_ancestors", "page_titles", "page_backlinks", "page_preview", "canvas_load", "canvas_apply", "canvas_board_list", "canvas_board_load", "canvas_board_apply",
-  "block_list", "history_list", "search_workspace", "database_get", "database_list", "query_records",
-  "group_counts", "chart_data", "record_previews", "record_get", "record_lookup", "record_template_list",
-  "automation_list", "automation_runs", "dashboard_get", "template_list", "backup_list", "attachment_list",
-  "shell_get_behavior", "formula_preview", "export_shape",
-  "maintenance_health", "diagnostics_report", "backup_mirror_get", "app_safe_mode",
-  "reminder_list", "tag_list", "tag_pages", "link_graph", "node_map_snapshot",
-  "card_review_get", "canvas_review_get", "canvas_archived_list", "agent_asset_roots_get",
-  ...AGENT_READ_COMMANDS,
+
+export function resolveAttachmentUrl(_hash: string): string | null {
+  return null;
+}
+
+interface CanvasStore { items: any[]; edges: any[]; }
+const canvasBoards: any[] = [
+  { id: BOARD_ID, workspaceId: db.workspaces[0].id, name: "Studio map", settingsJson: "{}", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+];
+const canvasStates = new Map<string, CanvasStore>();
+const reminders: any[] = [];
+
+function getOrSeedViewCanvas(viewId: string): CanvasStore {
+  const key = `view:${viewId}`;
+  const existing = canvasStates.get(key);
+  if (existing) return existing;
+  const view = db.views.find((v) => v.id === viewId);
+  const recs = db.records.filter((r) => r.databaseId === view?.databaseId);
+  const items: any[] = recs.map((r, n) => ({ id: `c_${viewId}_${n}`, kind: "record", recordId: r.id, text: "", attachmentHash: null, x: (n % 4) * 280, y: Math.floor(n / 4) * 170, w: 240, h: 120, z: n, color: null }));
+  const rows = Math.ceil(recs.length / 4);
+  items.push({ id: `n_${viewId}`, kind: "note", recordId: null, text: "Drag cards anywhere, draw arrows between them, and pin notes like this one.", attachmentHash: null, x: 0, y: rows * 170 + 20, w: 280, h: 110, z: 99, color: "yellow" });
+  const edges = items.length > 2 ? [{ id: `e_${viewId}`, fromItem: items[0].id, toItem: items[1].id, label: "blocks" }] : [];
+  const state = { items, edges };
+  canvasStates.set(key, state);
+  return state;
+}
+
+function getOrSeedBoardCanvas(boardId: string): CanvasStore {
+  const key = `board:${boardId}`;
+  const existing = canvasStates.get(key);
+  if (existing) return existing;
+  const pages = db.pages.filter((p) => live(p) && p.kind === "page" && db.blocks.some((b) => b.pageId === p.id)).slice(0, 6);
+  const items: any[] = pages.map((p, n) => ({ id: `bp_${n}`, kind: "page", recordId: null, pageId: p.id, text: "", attachmentHash: null, x: (n % 3) * 320, y: Math.floor(n / 3) * 240, w: 260, h: 190, z: n, color: null }));
+  items.push({ id: "bn_0", kind: "note", recordId: null, pageId: null, text: "Drag pages in from the sidebar, sketch with ink, or connect cards with arrows. Edits reset on refresh.", attachmentHash: null, x: 0, y: Math.ceil(pages.length / 3) * 240 + 10, w: 280, h: 110, z: 99, color: "yellow" });
+  const edges = pages.slice(1).map((_, n) => ({ id: `be_${n}`, fromItem: `bp_${n}`, toItem: `bp_${n + 1}`, label: n === 0 ? "leads to" : "" }));
+  const state = { items, edges };
+  canvasStates.set(key, state);
+  return state;
+}
+
+function applyCanvasOps(state: CanvasStore, ops: any[]) {
+  for (const op of ops ?? []) {
+    if (op.op === "upsert_item" && op.item) {
+      const idx = state.items.findIndex((x) => x.id === op.item.id);
+      if (idx >= 0) state.items[idx] = structuredClone(op.item);
+      else state.items.push(structuredClone(op.item));
+    } else if (op.op === "delete_item") {
+      state.items = state.items.filter((x) => x.id !== op.id);
+      state.edges = state.edges.filter((e) => e.fromItem !== op.id && e.toItem !== op.id);
+    } else if (op.op === "upsert_edge" && op.edge) {
+      const idx = state.edges.findIndex((x) => x.id === op.edge.id);
+      if (idx >= 0) state.edges[idx] = structuredClone(op.edge);
+      else state.edges.push(structuredClone(op.edge));
+    } else if (op.op === "delete_edge") {
+      state.edges = state.edges.filter((x) => x.id !== op.id);
+    }
+  }
+}
+
+const DESKTOP_ONLY_COMMANDS = new Set([
+  "backup_create", "backup_restore", "backup_mirror_choose", "backup_mirror_clear",
+  "import_pick", "export_write", "attachment_import", "attachment_import_bytes", "attachment_import_url",
+  "attachment_save_as", "workspace_create_with_image",
+  "maintenance_sweep", "maintenance_compact", "maintenance_check",
+  "agent_create", "agent_update", "agent_delete", "agent_token_rotate", "agent_token_revoke",
+  "client_connect", "client_disconnect", "agents_save_settings", "agents_jev_health",
+  "session_link_create", "session_link_revoke", "workspace_delete",
 ]);
 
-/** Only read commands and temporary display preferences cross the showcase boundary. */
-export async function handle(cmd: string, a: any): Promise<unknown> {
-  if (cmd === "page_touch" || cmd === "history_checkpoint") return null;
+/** Interactive in-memory sandbox: text edits and arrangements live in this browser tab and reset on refresh. File uploads are disabled. */
+export async function handle(cmd: string, a: any, _options?: { headers?: Record<string, string> }): Promise<unknown> {
+  if (DESKTOP_ONLY_COMMANDS.has(cmd)) {
+    const isUpload = /^(attachment_import|workspace_create_with_image)/.test(cmd);
+    throw {
+      code: "sandbox_unsupported",
+      message: isUpload
+        ? "File uploads are disabled in the browser sandbox. Text edits and arrangements work in memory and reset on refresh."
+        : "This desktop feature is unavailable in the browser sandbox. All edits stay in memory and reset on refresh.",
+    };
+  }
   if (cmd === "shell_set_behavior") return structuredClone(a.behavior);
-  if (cmd === "workspace_update_settings") {
-    const settings = JSON.parse(db.workspaces[0].settingsJson);
-    const requested = JSON.parse(a.input.settingsJson);
-    if (["light", "dark", "system"].includes(requested.theme)) settings.theme = requested.theme;
-    db.workspaces[0].settingsJson = JSON.stringify(settings);
-    return structuredClone(db.workspaces[0]);
-  }
-  if (cmd === "view_update") {
-    const input = a.input;
-    const view = db.views.find((v) => v.id === input.viewId);
-    if (!view) throw { code: "not_found", message: "View not found." };
-    if (input.name !== undefined) throw { code: "read_only", message: "This showcase is read-only." };
-    const displayKeys = new Set(["columns", "sorts", "filter", "group", "subgroup", "hideEmptyGroups", "datePropertyId", "cardSize", "zoom", "feedOrder"]);
-    const config = Object.fromEntries(Object.entries(input.config ?? {}).filter(([key]) => displayKeys.has(key)));
-    view.config = { ...view.config, ...structuredClone(config) };
-    return structuredClone(view);
-  }
-  if (!READ_COMMANDS.has(cmd)) throw { code: "read_only", message: "This showcase is read-only. Explore pages, search, and switch views freely." };
-  // Read results never expose references that a caller can use to mutate the sample workspace.
   return structuredClone(await dispatch(cmd, a));
 }
 
@@ -295,19 +339,46 @@ function dispatch(cmd: string, a: any): unknown {
     case "page_titles":
       return a.ids.map((id: string) => { const p = db.pages.find((x) => x.id === id); return { id, title: p?.title ?? "", icon: p?.icon ?? null, deleted: !p || !live(p) }; });
     case "page_touch": touchPage(a.id); return null;
-    case "canvas_load": {
-      // A sample board: every record as a card on a grid, with a note and an arrow between the first two.
-      const view = db.views.find((v) => v.id === a.viewId);
-      const recs = db.records.filter((r) => r.databaseId === view?.databaseId);
-      const items: any[] = recs.map((r, n) => ({ id: `c_${a.viewId}_${n}`, kind: "record", recordId: r.id, text: "", attachmentHash: null, x: (n % 4) * 280, y: Math.floor(n / 4) * 170, w: 240, h: 120, z: n, color: null }));
-      const rows = Math.ceil(recs.length / 4);
-      items.push({ id: `n_${a.viewId}`, kind: "note", recordId: null, text: "Drag cards anywhere, draw arrows between them, and pin notes like this one.", attachmentHash: null, x: 0, y: rows * 170 + 20, w: 280, h: 110, z: 99, color: "yellow" });
-      const edges = items.length > 2 ? [{ id: `e_${a.viewId}`, fromItem: items[0].id, toItem: items[1].id, label: "blocks" }] : [];
-      return { items, edges };
+    case "canvas_load": return getOrSeedViewCanvas(a.viewId);
+    case "canvas_apply": { applyCanvasOps(getOrSeedViewCanvas(a.viewId), a.ops); return null; }
+    case "canvas_board_list": return canvasBoards;
+    case "canvas_board_create": {
+      const board = { id: nid("board"), workspaceId: a.workspaceId ?? db.workspaces[0].id, name: a.name ?? "Untitled canvas", settingsJson: "{}", createdAt: now(), updatedAt: now() };
+      canvasBoards.push(board);
+      canvasStates.set(`board:${board.id}`, { items: [], edges: [] });
+      return board;
     }
-    case "canvas_apply": return null;
-    case "canvas_board_apply": return null;
-    case "canvas_board_settings_set": return { id: BOARD_ID, workspaceId: db.workspaces[0].id, name: "Studio map", settingsJson: "{}", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" };
+    case "canvas_board_rename": {
+      const b = canvasBoards.find((x) => x.id === a.id);
+      if (!b) return err("not_found", "Canvas board not found.");
+      b.name = a.name;
+      b.updatedAt = now();
+      return b;
+    }
+    case "canvas_board_duplicate": {
+      const src = canvasBoards.find((x) => x.id === a.id);
+      if (!src) return err("not_found", "Canvas board not found.");
+      const copy = { ...src, id: nid("board"), name: `${src.name} (copy)`, createdAt: now(), updatedAt: now() };
+      canvasBoards.push(copy);
+      canvasStates.set(`board:${copy.id}`, structuredClone(getOrSeedBoardCanvas(src.id)));
+      return copy;
+    }
+    case "canvas_board_delete": {
+      const idx = canvasBoards.findIndex((x) => x.id === a.id);
+      if (idx >= 0) canvasBoards.splice(idx, 1);
+      canvasStates.delete(`board:${a.id}`);
+      return null;
+    }
+    case "canvas_board_load": return getOrSeedBoardCanvas(a.id);
+    case "canvas_board_item_count": return getOrSeedBoardCanvas(a.id).items.length;
+    case "canvas_board_apply": { applyCanvasOps(getOrSeedBoardCanvas(a.id), a.ops); return null; }
+    case "canvas_board_settings_set": {
+      const b = canvasBoards.find((x) => x.id === a.id);
+      if (!b) return err("not_found", "Canvas board not found.");
+      b.settingsJson = a.settingsJson ?? "{}";
+      b.updatedAt = now();
+      return b;
+    }
     case "canvas_archived_list": return [];
     case "canvas_item_restore": return null;
     case "canvas_review_get": return { boardState: null, itemStates: [], threads: [] };
@@ -316,21 +387,13 @@ function dispatch(cmd: string, a: any): unknown {
     case "canvas_question_answer":
     case "canvas_review_decide":
       return null;
-    case "canvas_board_list": return [{ id: BOARD_ID, workspaceId: db.workspaces[0].id, name: "Studio map", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }];
-    case "canvas_board_load": {
-      // A sample whiteboard: a handful of real pages as cards, a note and arrows between neighbours.
-      const pages = db.pages.filter((p) => live(p) && p.kind === "page" && db.blocks.some((b) => b.pageId === p.id)).slice(0, 6);
-      const items: any[] = pages.map((p, n) => ({ id: `bp_${n}`, kind: "page", recordId: null, pageId: p.id, text: "", attachmentHash: null, x: (n % 3) * 320, y: Math.floor(n / 3) * 240, w: 260, h: 190, z: n, color: null }));
-      items.push({ id: "bn_0", kind: "note", recordId: null, pageId: null, text: "Drag pages in from the sidebar, then connect them with arrows.", attachmentHash: null, x: 0, y: Math.ceil(pages.length / 3) * 240 + 10, w: 280, h: 110, z: 99, color: "yellow" });
-      const edges = pages.slice(1).map((_, n) => ({ id: `be_${n}`, fromItem: `bp_${n}`, toItem: `bp_${n + 1}`, label: n === 0 ? "leads to" : "" }));
-      return { items, edges };
-    }
     case "page_preview": {
       const p = db.pages.find((x) => x.id === a.pageId);
       if (!p) return null;
       const lines = db.blocks.filter((b) => b.pageId === p.id).slice(0, 8).map((b) => ({ kind: b.type, text: blockText(b).slice(0, 220) })).filter((l) => l.text);
       return { id: p.id, title: p.title, icon: p.icon ?? null, deleted: !live(p), lines, imageHash: null };
     }
+    case "page_unlinked_mentions": return [];
     case "page_backlinks": {
       const out: any[] = [];
       for (const b of db.blocks) {
@@ -343,19 +406,43 @@ function dispatch(cmd: string, a: any): unknown {
     case "page_create": {
       const i = a.input;
       const siblings = db.pages.filter((p) => p.parentPageId === (i.parentPageId ?? null));
-      const p = { id: nid("pg"), workspaceId: i.workspaceId, parentPageId: i.parentPageId ?? null, title: i.title ?? "", icon: null, cover: null, position: siblings.length, favorite: false, archived: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "page" as const };
+      const p = { id: nid("pg"), workspaceId: i.workspaceId ?? db.workspaces[0].id, parentPageId: i.parentPageId ?? null, title: i.title ?? "", icon: null, cover: null, position: siblings.length, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: (i.kind ?? "page") as any };
       db.pages.push(p);
+      return p;
+    }
+    case "page_create_canvas": {
+      const siblings = db.pages.filter((p) => p.parentPageId === (a.parentPageId ?? null));
+      const p = { id: nid("pg"), workspaceId: a.workspaceId ?? db.workspaces[0].id, parentPageId: a.parentPageId ?? null, title: a.title ?? "Untitled canvas", icon: null, cover: null, position: siblings.length, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "canvas" as any };
+      db.pages.push(p);
+      canvasStates.set(`board:${p.id}`, { items: [], edges: [] });
       return p;
     }
     case "page_update": {
       const i = a.input;
-      const p = db.pages.find((x) => x.id === i.id)!;
-      for (const k of ["title", "favorite", "icon", "cover"]) if (k in i && i[k] !== undefined) (p as any)[k] = i[k];
+      const p = db.pages.find((x) => x.id === i.id);
+      if (!p) return err("not_found", "Page not found.");
+      for (const k of ["title", "favorite", "icon", "cover", "locked"]) if (k in i && i[k] !== undefined) (p as any)[k] = i[k];
       p.updatedAt = now();
       return withCount(p);
     }
-    case "page_delete": { db.pages.find((x) => x.id === a.id)!.deletedAt = now(); return null; }
-    case "page_restore": { const p = db.pages.find((x) => x.id === a.id)!; p.deletedAt = null; return withCount(p); }
+    case "page_duplicate": {
+      const i = a.input;
+      const src = db.pages.find((x) => x.id === i.id);
+      if (!src) return err("not_found", "Page not found.");
+      const copy = { ...structuredClone(src), id: nid("pg"), title: `${src.title} (copy)`, parentPageId: i.parentPageId ?? src.parentPageId, position: db.pages.length, createdAt: now(), updatedAt: now() };
+      db.pages.push(copy);
+      const srcBlocks = db.blocks.filter((b) => b.pageId === src.id);
+      for (const b of srcBlocks) db.blocks.push({ ...structuredClone(b), id: nid("blk"), pageId: copy.id, createdAt: now(), updatedAt: now() });
+      return { page: withCount(copy), pages: 1, skipped: 0 };
+    }
+    case "page_delete": { const p = db.pages.find((x) => x.id === a.id); if (p) p.deletedAt = now(); return null; }
+    case "page_delete_permanent": {
+      db.pages = db.pages.filter((x) => x.id !== a.id);
+      db.blocks = db.blocks.filter((b) => b.pageId !== a.id);
+      db.records = db.records.filter((r) => r.pageId !== a.id);
+      return null;
+    }
+    case "page_restore": { const p = db.pages.find((x) => x.id === a.id); if (!p) return err("not_found", "Page not found."); p.deletedAt = null; return withCount(p); }
     case "page_move": {
       const i = a.input;
       const p = db.pages.find((x) => x.id === i.id)!;
@@ -417,6 +504,17 @@ function dispatch(cmd: string, a: any): unknown {
       const i = a.input;
       return i.recordIds.map((id: string) => { const r = db.records.find((x) => x.id === id)!; r.values[i.propertyId] = i.value; return r; });
     }
+    case "record_duplicate": {
+      const src = db.records.find((x) => x.id === a.id);
+      if (!src) return err("not_found", "Record not found.");
+      const d = db.databases.find((x) => x.id === src.databaseId)!;
+      d.nextUniqueId++;
+      const pg = { id: nid("pg"), workspaceId: db.workspaces[0].id, parentPageId: d.pageId, title: `${src.title} (copy)`, icon: null, cover: null, position: 0, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "record" as const };
+      db.pages.push(pg);
+      const copy = { ...structuredClone(src), id: nid("rec"), pageId: pg.id, title: pg.title, uniqueId: d.nextUniqueId - 1, createdAt: now(), updatedAt: now() };
+      db.records.push(copy);
+      return copy;
+    }
     case "record_lookup": return [];
     case "record_template_list": return [];
     case "automation_list": return [];
@@ -454,10 +552,20 @@ function dispatch(cmd: string, a: any): unknown {
       blocks: db.blocks.length, records: db.records.length, attachments: 0, attachmentBytes: 0, thumbnailBytes: 0,
       searchDocuments: db.pages.length, backups: 0, backupBytes: 0, lastBackup: null, leftovers: { files: 0, bytes: 0 },
     };
-    case "diagnostics_report": return "Suivelle showcase (read-only mock)";
+    case "diagnostics_report": return "Suivelle browser sandbox (in-memory mock; resets on refresh)";
     case "backup_mirror_get": return { folder: null };
     case "app_safe_mode": return null;
-    case "reminder_list": return [];
+    case "reminder_list": return reminders;
+    case "reminder_create": {
+      const r = { id: nid("rem"), pageId: a.pageId, remindAt: a.remindAt, note: a.note ?? "", createdAt: now() };
+      reminders.push(r);
+      return r;
+    }
+    case "reminder_delete": {
+      const idx = reminders.findIndex((r) => r.id === a.id);
+      if (idx >= 0) reminders.splice(idx, 1);
+      return null;
+    }
     case "tag_list": case "tag_pages": {
       // The sample content has no stored tag index; derive it from block text the same way.
       const found = new Map<string, Set<string>>();
@@ -477,7 +585,18 @@ function dispatch(cmd: string, a: any): unknown {
       return { nodes: pages.map((p) => ({ id: p.id, title: p.title, icon: p.icon, deleted: false })), edges: pages.filter((p) => p.parentPageId && ids.has(p.parentPageId)).map((p) => [p.parentPageId, p.id]) };
     }
     case "node_map_snapshot": return nodeMapSnapshot(db, a.input);
+    case "node_map_edit": return a.input;
     case "attachment_list": return [];
+    case "attachment_delete_unused": return { deleted: 0, bytes: 0 };
+    case "record_set_cells": return [];
+    case "calendar_create": {
+      const p = { id: nid("pg"), workspaceId: a.workspaceId ?? db.workspaces[0].id, parentPageId: null, title: a.title ?? "Untitled Calendar", icon: null, cover: null, position: db.pages.length, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "page" as const };
+      db.pages.push(p);
+      db.blocks.push({ id: nid("blk"), pageId: p.id, parentBlockId: null, position: 0, type: "calendar", dataJson: JSON.stringify({ isCollection: true, title: p.title }), revision: 1, createdAt: now(), updatedAt: now() });
+      return p;
+    }
+    case "calendar_save": return { pageId: a.input?.pageId ?? nid("pg"), blockId: nid("blk"), revision: 1 };
+    case "calendar_import": return [];
     case "shell_get_behavior": return { tray: false, closeToTray: false, minimizeToTray: false, startWithSystem: false, startMinimized: false };
     case "shell_set_behavior": return a.behavior;
     case "formula_preview": return { resultType: null, error: null, samples: [], properties: [] };

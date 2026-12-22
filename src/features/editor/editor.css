@@ -179,7 +179,8 @@
 .slash-menu { width: 304px; max-height: 340px; padding: 4px; z-index: 55; }
 .slash-group { padding: 8px 8px 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
 .slash-item { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: var(--r-sm); cursor: pointer; }
-.slash-item.active { background: var(--hover); }
+.slash-item.active { background: var(--select); }
+.slash-item.active .kind-icon { border-color: color-mix(in srgb, var(--accent-ui) 35%, var(--border)); color: var(--fg); }
 .kind-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--muted); background: var(--surface-1); }
 .kind-glyph { font-size: 0.8125rem; font-weight: 700; }
 .slash-text { display: flex; flex-direction: column; min-width: 0; }

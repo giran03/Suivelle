@@ -7,7 +7,7 @@ The public site at https://suivelle.cafetako.com has two parts, built into `show
   index, and `site/nav.mjs` is the table of contents (sidebar, prev/next, search and the home
   page's turning page map all read it). Screenshots come from `docs/images/`. The animated
   interface demos (`site/src/demos.js`) are re-enactments with the demo's sample data.
-- `/demo/`: the read-only showcase of the real app described below.
+- `/demo/`: the interactive in-memory sandbox of the real app described below (resets on refresh).
 
 ```bash
 npm run showcase:build     # site, then the demo into dist/demo
@@ -24,9 +24,9 @@ published after the last deploy is picked up without rebuilding. While no releas
 To add a wiki page, write `site/wiki/<slug>.html` (a `<title>`, an `<h1>`, a `.lede` paragraph
 and `<h2>` sections), then add it to `site/nav.mjs` with a blurb and the pages it links to.
 
-## The read-only demo
+## The interactive sandbox demo
 
-A read-only showcase of Suivelle, plus a 60 fps product film.
+An interactive in-memory showcase of Suivelle, plus a 60 fps product film. Every text edit, created page, canvas arrangement, and ink stroke lives strictly inside the visitor's browser tab and resets completely on refresh. File uploads are disabled, and nothing is sent to or saved on the web server.
 
 - `suivelle-motion-showcase.mp4`: 1920x1080, 60 fps, about two minutes. Every motion in it is the real app's.
 - `mock/`: an in-memory stand-in for the Rust backend (workspace "Hollow Orbit": pages, a sprint database with 18 records, a dashboard, search, tagged notes, and a native calendar with five fictional sessions). The frontend in `src/` is untouched; only `@tauri-apps/api/core` is swapped for `mock/tauri-core.ts`.
@@ -41,7 +41,7 @@ npx vite preview --config showcase/vite.config.ts
 
 Then open http://localhost:1488. (Built this way, the demo lives in `showcase/dist/demo`; `npm run showcase:preview` serves it at `/demo/` under the site.) Browse pages and records, press Ctrl+K to search, explore board/table/calendar/timeline views and dashboards, or open Settings to try themes and motion preferences.
 
-The showcase blocks content creation, edits, deletion, reordering, imports, uploads, and schema changes. Page text remains selectable and links remain navigable. Filters, sorting, column display, and appearance preferences are available for exploration; sample content stays unchanged.
+All text editing, canvas drawing, and record/layout arrangements work in memory for the current tab and reset completely when the page is refreshed. File uploads and desktop-only features (native file dialogs, SQLite backups, system tray, local MCP server) remain disabled.
 
 (The mock-up is served from a production build. In dev mode React StrictMode double-mounts the editor's block-handle plugin; that is a dev-only quirk of the app, not of the mock.)
 

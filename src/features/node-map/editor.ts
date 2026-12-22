@@ -23,18 +23,30 @@ async function run(edit: MapEdit): Promise<MapEdit | null> {
 }
 export async function performEdit(edit: MapEdit) {
   const inverse = await run(edit);
-  if (inverse) useNodeMap.setState(s => ({ undo: [...s.undo.slice(-29), inverse], redo: [] }));
+  if (inverse) useNodeMap.setState(s => ({ undo: [...s.undo.slice(-29), { kind: "edit", edit: inverse }], redo: [] }));
   return !!inverse;
 }
 export async function undoEdit() {
+  if (lock) return;
   const undo = useNodeMap.getState().undo;
-  const edit = undo[undo.length - 1]; if (!edit) return;
-  const inverse = await run(edit);
-  if (inverse) useNodeMap.setState(s => ({ undo: s.undo.slice(0, -1), redo: [...s.redo, inverse] }));
+  const entry = undo[undo.length - 1]; if (!entry) return;
+  if (entry.kind === "pin") {
+    useNodeMap.getState().pin(entry.id, entry.before, false);
+    useNodeMap.setState(s => ({ undo: s.undo.slice(0, -1), redo: [...s.redo, entry] }));
+    return;
+  }
+  const inverse = await run(entry.edit);
+  if (inverse) useNodeMap.setState(s => ({ undo: s.undo.slice(0, -1), redo: [...s.redo, { kind: "edit", edit: inverse }] }));
 }
 export async function redoEdit() {
+  if (lock) return;
   const redo = useNodeMap.getState().redo;
-  const edit = redo[redo.length - 1]; if (!edit) return;
-  const inverse = await run(edit);
-  if (inverse) useNodeMap.setState(s => ({ redo: s.redo.slice(0, -1), undo: [...s.undo, inverse] }));
+  const entry = redo[redo.length - 1]; if (!entry) return;
+  if (entry.kind === "pin") {
+    useNodeMap.getState().pin(entry.id, entry.after, false);
+    useNodeMap.setState(s => ({ redo: s.redo.slice(0, -1), undo: [...s.undo, entry] }));
+    return;
+  }
+  const inverse = await run(entry.edit);
+  if (inverse) useNodeMap.setState(s => ({ redo: s.redo.slice(0, -1), undo: [...s.undo, { kind: "edit", edit: inverse }] }));
 }

@@ -3331,10 +3331,16 @@ fn project_manager_builds_linked_databases_with_working_views() {
             "Backlog",
             "Current sprint",
             "Calendar",
-            "Timeline"
+            "Timeline",
+            "Summary",
+            "Intake form",
+            "Canvas"
         ]
     );
-    assert_eq!(view_names(&projects), ["All projects", "Board", "Timeline"]);
+    assert_eq!(
+        view_names(&projects),
+        ["All projects", "Board", "Timeline", "Canvas"]
+    );
 
     // Every saved view of every database can be queried.
     for d in [&projects, &milestones, &sprints, &tasks] {

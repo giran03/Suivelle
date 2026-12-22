@@ -18,7 +18,7 @@ export const SECTIONS = [
     title: "Organize",
     pages: [
       { slug: "databases", title: "Databases", blurb: "Eighteen property types, relations, rollups, formulas, record templates and project starters.", links: ["views", "dashboards-and-automation"] },
-      { slug: "views", title: "Database views", blurb: "Table, board, list, gallery, calendar, timeline, feed, chart, form and canvas over the same records.", links: ["canvases", "calendar"] },
+      { slug: "views", title: "Database views", blurb: "Table, board, list, gallery, calendar, timeline, feed, chart, pivot, form and canvas over the same records.", links: ["canvases", "calendar"] },
       { slug: "canvases", title: "Canvases", blurb: "Freeform boards for records, notes, images, arrows and full editable pages.", links: ["views", "node-map"] },
       { slug: "calendar", title: "Calendar and time", blurb: "Calendar blocks, events as pages, recurrence, a Master Calendar and drag-to-schedule time blocking.", links: ["databases", "navigation"] },
       { slug: "dashboards-and-automation", title: "Dashboards and automation", blurb: "Charts, live dashboards, forms and local automations with triggers, conditions and actions.", links: ["databases"] },
@@ -53,7 +53,7 @@ export const SECTIONS = [
   {
     title: "Releases",
     pages: [
-      { slug: "whats-new", title: "What's new", blurb: "Highlights of 0.1.7, 0.1.6 and earlier.", links: ["agents", "node-map", "canvases"] },
+      { slug: "whats-new", title: "What's new", blurb: "Highlights of 0.2.1, 0.2.0, 0.1.7 and earlier.", links: ["agents", "node-map", "canvases"] },
     ],
   },
 ];

@@ -133,6 +133,12 @@ export interface CanvasNodeProps {
   onExpandPaper: (item: CanvasItem) => void;
 }
 
+function moveCaretToEnd(el: HTMLInputElement | HTMLTextAreaElement) {
+  const end = el.value.length;
+  el.setSelectionRange(end, end);
+  if (el instanceof HTMLTextAreaElement) el.scrollTop = el.scrollHeight;
+}
+
 export const CanvasNode = memo(function CanvasNode({
   item,
   card,
@@ -247,6 +253,7 @@ export const CanvasNode = memo(function CanvasNode({
                 autoFocus
                 defaultValue={item.text}
                 aria-label="Note text"
+                onFocus={(e) => moveCaretToEnd(e.currentTarget)}
                 onPointerDown={(e) => e.stopPropagation()}
                 onBlur={(e) => onEdit(null, e.currentTarget.value)}
                 onKeyDown={(e) => {
@@ -289,6 +296,7 @@ export const CanvasNode = memo(function CanvasNode({
                   autoFocus
                   defaultValue={item.text}
                   aria-label="Frame title"
+                  onFocus={(e) => moveCaretToEnd(e.currentTarget)}
                   onPointerDown={(e) => e.stopPropagation()}
                   onBlur={(e) => onEdit(null, e.currentTarget.value)}
                   onKeyDown={(e) => {

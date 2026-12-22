@@ -9,12 +9,20 @@
   <dt>Database canvas</dt><dd>A <a href="views.html">view</a> of a database. Record cards are placed freely, alongside notes and images, and stay live: change a record and its card updates.</dd>
   <dt>Workspace canvas</dt><dd>A whiteboard for any pages. Make as many as you like from the <strong>Canvases</strong> section in the sidebar, next to the page tree controls.</dd>
 </dl>
+<p>Opening a canvas board automatically fits its contents to view, and direct-DOM 60/120 Hz panning, zooming and dragging with viewport culling keep large boards responsive.</p>
 
 <h2>Pages you can edit on the board</h2>
 <p>Drag pages from the sidebar onto a workspace canvas, or use <strong>Add page</strong>. Each becomes a panel showing the page's full blocks, with an editable title, the usual block tools and autosave. Panel bodies scroll; drag the header to move one. New panels open at a comfortable reading size, and removing a panel leaves its page untouched. Text and blocks stay sharp at every zoom level.</p>
 
-<h2>Notes, images and arrows</h2>
-<p>Double-click the background for a note. Paste or add images. Draw arrows between any two items and give them labels, so a canvas can be a flowchart, a story map or a system diagram. Everything moves, resizes and connects.</p>
+<h2>Notes, images, media and arrows</h2>
+<p>Double-click the background for a note. Paste or drop images, audio, video, PDFs, files and web link cards. Draw straight, curved or elbow arrows between any two items and give them labels, so a canvas can be a flowchart, a story map or a system diagram. Group items inside tinted frames (which drag their children together), lock items in place, start from starter templates, search locally with <kbd>Ctrl</kbd> <kbd>F</kbd>, or browse the board from the <strong>Outline</strong> drawer.</p>
+
+<h2>Ink and paper sheets</h2>
+<p>Draw directly on any canvas with a pressure-sensitive pen, fountain pen, smooth pencil, blended highlighter and fading laser pointer (<kbd>1</kbd>–<kbd>5</kbd> or <kbd>P</kbd>/<kbd>M</kbd>). Pin three pen presets (<kbd>Shift</kbd>-click to save), lasso-select strokes (<kbd>L</kbd>) to move, recolor, duplicate or delete them, hold <kbd>Shift</kbd> for straight lines, snap shapes on hold, and adjust brush width with <kbd>[</kbd> and <kbd>]</kbd>. Palm-rejection pen-only mode keeps accidental touches out of the way.</p>
+<p>Add multi-template paper sheets directly on the board—changing a paper card's template, size or tone in the Inspector updates its live preview immediately. Ink layers also render cleanly in PNG and SVG exports and support non-destructive redlining over images.</p>
+
+<h2>Collaborating with agents</h2>
+<p>Connected MCP agents can collaborate directly on a canvas via <code>canvas_collab</code> or a temporary session link from the topbar <strong>Share</strong> button. Agents can post interactive question cards with quick replies, drop spatial pin comments, draw card-snapped shapes and callouts, arrange masonry photo galleries, fit frames snugly and wait for your reply in the collapsible review rail.</p>
 
 <h2>Moving around</h2>
 <div class="table-wrap"><table>
@@ -29,11 +37,11 @@
 </table></div>
 <p>Each canvas remembers where you left it.</p>
 
-<h2>Arranging</h2>
-<p>Drag across the background to select several items, then align them, space them evenly, restack or duplicate them. Alignment guides appear as you drag. <kbd>Ctrl</kbd> <kbd>Z</kbd> and <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> undo and redo, and right-click opens a menu for items and for the background.</p>
+<h2>Arranging and fitting</h2>
+<p>Drag across the background to select several items, then align them, space them evenly, restack or duplicate them. Alignment guides appear as you drag. Right-click unlocked cards and choose <strong>Resize to fit content</strong>, or click the <strong>Auto-fit</strong> wand to fit your selection (or every card on screen) and arrange connected cards and frames into clean topological workflows with generous connector gutters. <kbd>Ctrl</kbd> <kbd>Z</kbd> and <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> undo and redo each fit or edit in one step, and right-click opens a menu for items and for the background.</p>
 
-<h2>Keeping canvases</h2>
-<p>Canvases can be renamed, duplicated and deleted. Workspace canvases are included in workspace exports, and duplicating a database canvas view copies its layout.</p>
+<h2>Keeping and exporting canvases</h2>
+<p>Canvases can be renamed, duplicated, locked and deleted. Export any board as PNG, SVG (including ink layers) or Markdown. Workspace canvases are included in workspace exports, and duplicating a database canvas view copies its layout.</p>
 
 <p class="see-also"><span>Related</span><a href="views.html">Database views</a><a href="node-map.html">Node Map</a><a href="pages-and-blocks.html">Pages and blocks</a></p>
 </body></html>

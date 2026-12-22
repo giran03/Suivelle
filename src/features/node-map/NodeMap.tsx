@@ -8,6 +8,7 @@ import { thumbUrl } from "../../lib/attachments";
 import { useWorkspace } from "../../stores/workspace";
 import type { PagePreview, Workspace } from "../../types";
 import { usePeek } from "../peek/store";
+import { useSplit } from "../split/store";
 import { useShortcutScope } from "../shortcuts/runtime";
 import { useShortcut } from "../shortcuts/useShortcut";
 import { workspaceColor, workspaceOptions } from "../workspaces/model";
@@ -59,16 +60,6 @@ const mergeData = (base: MapData, ...extras: (MapData | null)[]): MapData => {
 
 /** Refreshes (window focus, graph events) usually return the same graph; keeping the old object skips a rebuild. */
 const unchanged = (next: MapData) => (prev: MapData | null) => prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
-
-/** A CSS colour (such as a theme variable) as the browser resolves it, for the WebGL renderer. */
-function resolveColor(css: string): string {
-  const probe = document.createElement("span");
-  probe.style.color = css;
-  document.body.appendChild(probe);
-  const color = getComputedStyle(probe).color;
-  probe.remove();
-  return color || "#888";
-}
 
 function IconButton({ icon, label, shortcut, pressed, disabled, onClick, className = "" }: { icon: IconName; label: string; shortcut?: string; pressed?: boolean; disabled?: boolean; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; className?: string }) {
   const keys = useShortcut(shortcut ?? "");
@@ -131,12 +122,25 @@ export function NodeMap() {
   const nodePalettes = useNodePalette();
   const scope = useNodeMap(s => s.scope), layout = useNodeMap(s => s.layout), mapStyle = useNodeMap(s => s.style), flat = useNodeMap(s => s.flat), records = useNodeMap(s => s.records);
   const selected = useNodeMap(s => s.selected), pins = useNodeMap(s => s.pins), propertyId = useNodeMap(s => s.propertyId), refresh = useNodeMap(s => s.refresh);
-  const showAll = useNodeMap(s => s.showAll), showLabels = useNodeMap(s => s.labels), hiddenEdges = useNodeMap(s => s.hiddenEdges), hiddenWorkspaces = useNodeMap(s => s.hiddenWorkspaces), inspectorOpen = useNodeMap(s => s.inspector);
+  const showAll = useNodeMap(s => s.showAll), showLabels = useNodeMap(s => s.labels), hiddenEdges = useNodeMap(s => s.hiddenEdges), hiddenWorkspaces = useNodeMap(s => s.hiddenWorkspaces), inspectorOpen = useNodeMap(s => s.inspector), avoidWorkspaceOverlap = useNodeMap(s => s.avoidWorkspaceOverlap);
   const workspaces = useWorkspace(s => s.workspaces), dataEpoch = useWorkspace(s => s.dataEpoch);
   const workspaceColors = useMemo(() => Object.fromEntries(workspaces.map(w => [w.id, workspaceColor(workspaceOptions(w).accent)])), [workspaces]);
   const workspaceNames = useMemo(() => Object.fromEntries(workspaces.map(w => [w.id, w.name])), [workspaces]);
   const follow = useNodeMap(s => s.follow), bookmarks = useNodeMap(s => s.bookmarks);
-  const activePage = useWorkspace(s => s.selectedPageId), peekPage = usePeek(s => s.pageId);
+  const activePage = useWorkspace(s => s.selectedPageId), workspaceView = useWorkspace(s => s.view), peekPage = usePeek(s => s.pageId), splitPanes = useSplit(s => s.panes);
+  const [focusedPage, setFocusedPage] = useState<string | null>(null);
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.closest(".map-root, .topbar, [data-popover], dialog[open]")) return;
+      const pageId = target.closest<HTMLElement>("[data-context-page]")?.dataset.contextPage;
+      if (pageId) setFocusedPage(pageId);
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, []);
+  const focusedOpen = !!focusedPage && ((workspaceView === "page" && focusedPage === activePage) || splitPanes.includes(focusedPage));
+  const followedPage = focusedOpen ? focusedPage : (peekPage ?? activePage);
   const dependencyProperties = useNodeMap(s => s.dependencyProperties);
   const [pair, setPair] = useState<[string, string] | null>(null);
   const [universe, setUniverse] = useState<MapData | null>(null), [scoped, setScoped] = useState<MapData | null>(null), [found, setFound] = useState<MapData | null>(null);
@@ -167,12 +171,13 @@ export function NodeMap() {
     return () => { alive = false; };
   }, [allWorkspaces, records, limit, refresh, dataEpoch]);
   // The focus, fetched on its own so it is complete even when the universe is truncated; missing nodes merge in.
+  const universeComplete = !!universe && !universe.truncated;
   useEffect(() => {
-    if (global) { setScoped(null); return; }
+    if (global || (!scope.pageId && universeComplete)) { setScoped(null); return; }
     let alive = true; setLoading(n => n + 1);
     void ipc.nodeMapSnapshot({ ...scope, includeRecords: records, limit }).then(result => { if (alive) setScoped(unchanged(result)); }, e => { if (alive) setError(toAppError(e).message); }).finally(() => setLoading(n => n - 1));
     return () => { alive = false; };
-  }, [scope, global, records, limit, refresh, dataEpoch]);
+  }, [scope, global, universeComplete, records, limit, refresh, dataEpoch]);
   // Search highlights in place: matches light up and the camera visits them.
   useEffect(() => {
     if (!query) { setFound(null); setSearching(false); return; }
@@ -181,20 +186,13 @@ export function NodeMap() {
     return () => { alive = false; };
   }, [query, records, refresh, dataEpoch]);
   const data = useMemo(() => universe ? mergeData(universe, scoped, found) : null, [universe, scoped, found]);
-  const {positions, working: layoutWorking, failed: layoutFailed} = usePositions(data, layout, flat, propertyId, pins, `${key}:${propertyId}`);
+  const { positions, ready: layoutReady, working: layoutWorking, failed: layoutFailed } = usePositions(data, layout, flat, propertyId, pins, avoidWorkspaceOverlap);
   const displayData = useMemo(() => data ? {...data, edges: data.edges.map(e => e.kind === "relation" && e.propertyId && dependencyProperties.includes(e.propertyId) ? {...e, kind: "dependency" as const, label: `Blocks · ${e.label}`} : e)} : null, [data, dependencyProperties]);
   const at = useMemo(() => new Map((data?.nodes ?? []).map(n => [n.id, n])), [data]);
-  const baseTones = useMemo(() => nodeTones(data?.nodes ?? [], nodePalettes), [data, nodePalettes]);
-  // The agent lens greys out everything people made, so agent-created pages stand out.
+  const tones = useMemo(() => nodeTones(data?.nodes ?? [], nodePalettes), [data, nodePalettes]);
+  // The agent lens dims everything people made via the existing focus system, keeping agent-created pages lit.
   const [agentLens, setAgentLens] = useState(false);
   const agentPages = useMemo(() => (data?.nodes ?? []).filter(n => n.createdBy).length, [data]);
-  const tones = useMemo(() => {
-    if (!agentLens) return baseTones;
-    const dim = resolveColor("var(--tone-gray)");
-    const out = { ...baseTones };
-    for (const n of data?.nodes ?? []) if (n.kind !== "workspace" && !n.createdBy) out[n.id] = dim;
-    return out;
-  }, [agentLens, baseTones, data]);
   const matches = useMemo(() => (found?.nodes ?? []).filter(n => n.kind !== "workspace" && at.has(n.id)).sort((a, b) => (a.title || "Untitled").localeCompare(b.title || "Untitled")), [found, at]);
   const scopeFocus = useMemo(() => {
     if (global || !data) return null;
@@ -203,17 +201,30 @@ export function NodeMap() {
     const set = new Set(ids); for (const id of ids) { const n = at.get(id); if (n) set.add(workspaceNode(n.workspaceId)); }
     return set;
   }, [global, data, scope, scoped, at]);
-  const focus = useMemo(() => matches.length ? new Set([...matches.map(n => n.id), ...matches.map(n => workspaceNode(n.workspaceId))]) : scopeFocus, [matches, scopeFocus]);
-  const focusKey = matches.length ? `search:${query}:${matches.length}` : scopeFocus ? key : "";
-  // Fly to a new focus once its nodes have positions.
+  const baseFocus = useMemo(() => matches.length ? new Set([...matches.map(n => n.id), ...matches.map(n => workspaceNode(n.workspaceId))]) : scopeFocus, [matches, scopeFocus]);
+  const focus = useMemo(() => {
+    if (!agentLens || !data) return baseFocus;
+    const set = new Set<string>();
+    for (const n of data.nodes) {
+      if (n.kind === "workspace" || !n.createdBy) continue;
+      if (!baseFocus || baseFocus.has(n.id)) {
+        set.add(n.id);
+        set.add(workspaceNode(n.workspaceId));
+      }
+    }
+    return set;
+  }, [agentLens, data, baseFocus]);
+  const focusKey = matches.length ? `search:${query}:${matches.map(m => m.id).join(",")}` : scopeFocus ? key : "";
+  // Fly to a new focus once its nodes have positions. For search, frame the matching nodes directly rather than their workspace hubs.
   const framed = useRef("");
   useEffect(() => {
     if (!focusKey) { framed.current = ""; return; }
     if (framed.current === focusKey || !focus || asList) return;
-    const ids = [...focus].filter(id => positions[id]);
+    const frameIds = matches.length ? matches.map(n => n.id) : [...focus];
+    const ids = frameIds.filter(id => positions[id]);
     if (ids.length && api.current) { framed.current = focusKey; api.current.frame(ids); }
-  }, [focusKey, focus, positions, asList]);
-  useEffect(() => { const id = peekPage ?? activePage; if (follow && id) { useNodeMap.getState().select([id]); if (at.has(id)) api.current?.focus(id); else useNodeMap.getState().scopeTo({ workspaceIds: [], pageId: id, hops: 1 }); } }, [follow, peekPage, activePage]);
+  }, [focusKey, focus, matches, positions, asList]);
+  useEffect(() => { if (follow && followedPage) { useNodeMap.getState().select([followedPage]); if (at.has(followedPage)) api.current?.focus(followedPage); else useNodeMap.getState().scopeTo({ workspaceIds: [], pageId: followedPage, hops: useNodeMap.getState().defaultHops }); } }, [follow, followedPage]);
   const node = at.get(selected[0]);
   useEffect(() => {
     let alive = true; setPreview(null); setPreviewError("");
@@ -229,7 +240,7 @@ export function NodeMap() {
   const stepOut = () => { const parent = parentScope(); if (parent) scopeTo(parent); };
   const dive = useCallback((n: MapNode) => {
     if (n.kind === "workspace") scopeTo({ workspaceIds: [n.workspaceId] });
-    else scopeTo({ workspaceIds: [], pageId: n.id, hops: useNodeMap.getState().scope.hops ?? 1 });
+    else scopeTo({ workspaceIds: [], pageId: n.id, hops: useNodeMap.getState().defaultHops });
     setSearch(""); setQuery("");
   }, [scopeTo]);
   const openNode = useCallback(async (n: MapNode, main = false) => {
@@ -249,10 +260,16 @@ export function NodeMap() {
   const toggleList = () => { setWebglFailed(false); setAsList(v => !v); };
   const followActive = () => {
     if (follow) { configure({ follow: false }); return; }
-    configure({ follow: true, ...(useWorkspace.getState().selectedPage?.kind === "record" ? { records: true } : {}) });
+    const isRecord = (followedPage && at.get(followedPage)?.kind === "record") || (!focusedOpen && useWorkspace.getState().selectedPage?.kind === "record");
+    configure({ follow: true, ...(isRecord ? { records: true } : {}) });
   };
   useShortcutScope(section, "map", {
-    "map-search": target => { if (typing(target)) return false; searchInput.current?.focus(); searchInput.current?.select(); },
+    "map-search": (target, event) => {
+      const hasMod = "ctrlKey" in event && (event.ctrlKey || event.metaKey);
+      if (typing(target) && (!hasMod || target !== searchInput.current)) return false;
+      searchInput.current?.focus();
+      searchInput.current?.select();
+    },
     "map-fit": target => { if (typing(target) || asList) return false; api.current?.fit(); },
     "map-dive": target => { if (!target.closest(".map-canvas") || !node) return false; dive(node); },
     "map-out": target => { if (typing(target) || !parentScope()) return false; stepOut(); },
@@ -287,17 +304,16 @@ export function NodeMap() {
   const firstLoad = !universe && !error;
   const canvasOff = asList || webglFailed;
   const empty = !!data && !data.nodes.some(n => n.kind !== "workspace");
+  const awaitingLayout = !canvasOff && !!data && !empty && !layoutReady;
 
   return <section ref={section} className="node-map" aria-label="Node Map" onKeyDown={onKeyDown}>
     <header className="map-header">
       <div className="map-heading">
-        <h1>Node Map</h1>
         <nav className="map-crumbs" aria-label="Map focus"><ol>
-          <li>{global ? <span aria-current="location">All workspaces</span> : <button type="button" onClick={() => scopeTo({ workspaceIds: [] })}>All workspaces</button>}</li>
+          <li>{global ? <span aria-current="location">All workspaces</span> : <button type="button" onClick={() => { scopeTo({ workspaceIds: [] }); requestAnimationFrame(() => api.current?.fit()); }}>All workspaces</button>}</li>
           {crumbWorkspace && <li><Icon name="chevron" size={12} />{scope.pageId ? <button type="button" onClick={() => scopeTo({ workspaceIds: [crumbWorkspace] })}>{workspaceNames[crumbWorkspace] ?? "Workspace"}</button> : <span aria-current="location">{workspaceNames[crumbWorkspace] ?? "Workspace"}</span>}</li>}
           {!crumbWorkspace && scope.workspaceIds.length > 1 && <li><Icon name="chevron" size={12} /><span aria-current="location">{scope.workspaceIds.map(id => workspaceNames[id]).filter(Boolean).join(", ")}</span></li>}
-          {scope.pageId && <li><Icon name="chevron" size={12} /><span aria-current="location">{pageCrumb?.title || "Untitled"}</span>
-            <select className="map-hops" aria-label="Neighborhood depth" value={scope.hops ?? 1} onChange={e => scopeTo({ ...scope, hops: Number(e.target.value) })}><option value={1}>1 hop</option><option value={2}>2 hops</option><option value={3}>3 hops</option></select></li>}
+          {scope.pageId && <li><Icon name="chevron" size={12} /><span aria-current="location">{pageCrumb?.title || "Untitled"}</span></li>}
         </ol></nav>
       </div>
       <div className="map-header-tools">
@@ -308,16 +324,16 @@ export function NodeMap() {
           {query && !searching && <span className="map-search-count" role="status">{matches.length ? `${match + 1} of ${matches.length}` : "No matches"}</span>}
           {matches.length > 1 && <><button type="button" className="map-icon-btn small" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => cycle(-1)}><Icon name="arrowUp" size={14} /></button><button type="button" className="map-icon-btn small" aria-label="Next match" title="Next match (Enter)" onClick={() => cycle(1)}><Icon name="arrowDown" size={14} /></button></>}
         </label>
-        <IconButton icon="agent" label={agentLens ? "Show every page in colour" : agentPages ? `Highlight the ${agentPages} page${agentPages === 1 ? "" : "s"} agents created` : "No pages were created by agents"} pressed={agentLens} disabled={!agentPages && !agentLens} onClick={() => setAgentLens(v => !v)} />
-        <IconButton icon="target" label={follow ? "Stop following the active page" : "Follow the active page"} pressed={follow} disabled={!activePage && !follow} onClick={followActive} />
+        <IconButton icon="agent" label={agentLens ? `Showing ${agentPages} agent-created page${agentPages === 1 ? "" : "s"} · Click to reset` : agentPages ? `Highlight the ${agentPages} page${agentPages === 1 ? "" : "s"} agents created` : "No pages were created by agents"} pressed={agentLens} disabled={!agentPages && !agentLens} onClick={() => setAgentLens(v => !v)} />
+        <IconButton icon="target" label={follow ? "Stop following the active page" : "Follow the active page"} pressed={follow} disabled={!followedPage && !follow} onClick={followActive} />
         <IconButton icon="sidebar" label={inspectorOpen ? "Hide details" : "Show details"} pressed={inspectorOpen} onClick={() => configure({ inspector: !inspectorOpen })} />
       </div>
     </header>
     {error && <p className="map-notice field-error" role="alert">{error} <button className="btn ghost" type="button" onClick={reload}>Retry</button></p>}
     {webglFailed && <p className="map-notice" role="status">3D rendering is unavailable. The list provides the same navigation. <button type="button" className="btn ghost" onClick={() => setWebglFailed(false)}>Try the map again</button></p>}
-    <div className="map-body" aria-busy={loading > 0}>
+    <div className="map-body" aria-busy={loading > 0 || awaitingLayout}>
       <div className="map-stage">
-        {firstLoad ? <Loading label="Loading map…" /> : !data ? null : empty ? <p className="empty">No pages yet. Pages and records you create appear here, grouped by workspace.</p> : canvasOff ?
+        {firstLoad || awaitingLayout ? <Loading label="Loading map…" /> : !data ? null : empty ? <p className="empty">No pages yet. Pages and records you create appear here, grouped by workspace.</p> : canvasOff ?
           <MapList nodeTones={tones} nodes={data.nodes.filter(n => !hiddenWorkspaces.includes(n.workspaceId) && (!focus || showAll || focus.has(n.id)))} selected={selected} workspaces={workspaces} onSelect={ids => useNodeMap.getState().select(ids)} onOpen={n => dive(n)} />
           : <Suspense fallback={<Loading label="Loading renderer…" />}><MapCanvas style={mapStyle} autoOrbit={autoOrbit} onOrbitState={setOrbitState} nodeTones={tones} data={displayData!} workspaceColors={workspaceColors} workspaceNames={workspaceNames} positions={positions} flat={flat} selected={selected} tool={tool}
               focus={focus} showAll={showAll} labels={showLabels} hiddenEdges={hiddenEdges} hiddenWorkspaces={hiddenWorkspaces} initialCamera={initialCamera} api={api}

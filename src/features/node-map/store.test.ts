@@ -14,6 +14,7 @@ describe("node map preferences", () => {
     expect(fresh.useNodeMap.getState().layout).toBe("organic");
     expect(fresh.useNodeMap.getState().style).toBe("galaxy");
     expect(fresh.useNodeMap.getState().propertyId).toBe("");
+    expect(fresh.useNodeMap.getState().avoidWorkspaceOverlap).toBe(true);
 
     localStorage.setItem("suivelle.node-map", JSON.stringify({ layout: "invalid", style: "neon", propertyId: 42 }));
     vi.resetModules();
@@ -37,6 +38,7 @@ describe("node map preferences", () => {
       hiddenWorkspaces: ["ws-2"],
       autoOrbit: false,
       inspector: false,
+      avoidWorkspaceOverlap: false,
     });
 
     vi.resetModules();
@@ -52,5 +54,6 @@ describe("node map preferences", () => {
     expect(reloaded.hiddenWorkspaces).toEqual(["ws-2"]);
     expect(reloaded.autoOrbit).toBe(false);
     expect(reloaded.inspector).toBe(false);
+    expect(reloaded.avoidWorkspaceOverlap).toBe(false);
   });
 });

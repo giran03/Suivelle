@@ -7,8 +7,8 @@
 
 <h2>Opening the map</h2>
 <p>Open <strong>Node Map</strong> from its planet-and-orbits icon in the sidebar or from the command palette. Every workspace appears at once; focusing on a workspace or a page's neighbourhood keeps that group bright and dims the rest. The eye button (<kbd>H</kbd>) hides everything outside the focus.</p>
-<p>In 3D, workspaces spread evenly over a sphere and each workspace's pages fill a sphere around it, with hierarchy levels as rings around each tree. Nodes are coloured by family (pages, databases, records, dashboards) and every page tree gets its own shade within that family, so related pages read as a group. Switch to 2D with <kbd>2</kbd> and back with <kbd>3</kbd>, instantly.</p>
-<p>The orbit icon beside the zoom controls turns the camera slowly around the map, about one revolution every two minutes. It keeps going while you work until you switch it off, and stays still in 2D, in hidden windows and with reduced motion.</p>
+<p>In 3D, the map opens directly in <strong>Organic links</strong> layout with the <strong>Galaxy</strong> style—caching positions per workspace so layouts appear without flickering and dynamically spacing dense workspaces apart so orbital rings never overlap. Switch between <strong>Clean</strong>, <strong>Constellation</strong> and <strong>Galaxy</strong> in <strong>Layers and legend</strong>. In Galaxy style, workspace hubs glow like warm incandescent suns surrounded by subtle radial coronas, nebula clouds, spectral stars, distant ringed gas giants, crescent moons, exoplanets and occasional shooting stars or drifting comets (which sleep between appearances and pause in Clean style, hidden tabs or reduced motion). Nodes are coloured by family (pages, databases, records, dashboards) and every page tree gets its own shade within that family. Switch to 2D with <kbd>2</kbd> and back with <kbd>3</kbd>, instantly.</p>
+<p>The orbit icon beside the zoom controls turns the camera slowly around the map, about one revolution every two minutes. Fitting to view (<kbd>F</kbd>) runs smoothly alongside auto-orbit without jitter, and orbiting stays still in 2D, in hidden windows and with reduced motion.</p>
 
 <h2>Exploring</h2>
 <div class="table-wrap"><table>
@@ -18,12 +18,12 @@
     <tr><td>Dive into a neighbourhood</td><td>Double-click, or <kbd>Enter</kbd>. Step back out with the breadcrumb, <kbd>Esc</kbd> or <kbd>Backspace</kbd>.</td></tr>
     <tr><td>Follow connections</td><td>Arrow keys</td></tr>
     <tr><td>Open a page</td><td><kbd>O</kbd> opens it beside the map, <kbd>Shift</kbd> <kbd>O</kbd> in the main view</td></tr>
-    <tr><td>Search</td><td><kbd>/</kbd> lights up matches in place across all workspaces; <kbd>Enter</kbd> steps through them</td></tr>
+    <tr><td>Search</td><td><kbd>/</kbd> or <kbd>Ctrl</kbd> <kbd>F</kbd> focuses search, lights up matches in place and frames them directly; <kbd>Enter</kbd> steps through them</td></tr>
     <tr><td>Fit everything</td><td><kbd>F</kbd> or <kbd>Home</kbd></td></tr>
     <tr><td>Switch to the list</td><td><kbd>L</kbd>, a keyboard-friendly list with the same navigation</td></tr>
   </tbody>
 </table></div>
-<p>Workspace chips along the bar focus a workspace, and <kbd>Alt</kbd>-click hides one. Hovering a node shows its kind, workspace and number of connections. The Layers panel hides labels or connection types and doubles as the legend.</p>
+<p>Workspace chips along the bar focus a workspace, and <kbd>Alt</kbd>-click hides one. Toggling <strong>Highlight pages agents created</strong> uses smooth focus dimming to recede non-agent nodes and edges instead of repainting them gray. Hovering a node shows its kind, workspace and number of connections. The Layers panel switches visual styles, hides labels or connection types and doubles as the legend. Neighborhood depth (hops) and <strong>Prevent overlapping workspaces</strong> live in <strong>Settings › Editor &amp; Canvas › Node Map</strong>.</p>
 
 <h2>Layouts and saved views</h2>
 <p>Choose a layout: workspace clusters, hierarchy, an organic layout driven by links, records grouped by a chosen property, or a timeline by date. Layout is calculated away from the editor, so typing stays smooth. Save named views that remember scope, layout, records, search and camera, and optionally let the map follow the page you have open.</p>
@@ -35,7 +35,7 @@
   <li><strong>Connect</strong> draws a live line from source to target. Add a reference, change which page a page is nested under, or choose a relation property; marking a relation as <em>blocks</em> makes it a dependency, and cycles are refused.</li>
   <li><strong>Bulk edits</strong> apply tags, status or date changes to selected pages or records together.</li>
 </ul>
-<p>Every map edit saves open editors first, applies as one change and can be undone and redone, even after you leave the map. Undo checks that nothing newer has changed in the meantime and refuses to overwrite it.</p>
+<p>Every map edit—including moving, pinning and unpinning nodes—saves open editors first, applies as one change and shares the map's undo and redo history (<kbd>Ctrl</kbd> <kbd>Z</kbd>, <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> and <kbd>Ctrl</kbd> <kbd>Y</kbd>), even after you leave the map. Undo checks that nothing newer has changed in the meantime and refuses to overwrite it.</p>
 
 <h2>Large workspaces</h2>
 <p>The map shows up to 5,000 page nodes at once and says so when a result is larger, rather than silently hiding pages. Search still covers everything, including pages outside the current view. Records are optional. If 3D rendering isn't available on a machine, the list view offers the same navigation.</p>

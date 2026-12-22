@@ -5,7 +5,7 @@ import { GoogleFontPicker } from "../../../components/GoogleFontPicker";
 import { parseGoogleFontValue, toGoogleFontValue } from "../../../lib/googleFonts";
 import { useWorkspace } from "../../../stores/workspace";
 import type { CanvasItem, CanvasOp } from "../../../types";
-import type { PaperSize, PaperTemplate, PaperTone } from "../../ink/inkEngine";
+import { PAPER_DIMS, type PaperSize, type PaperTemplate, type PaperTone } from "../../ink/inkEngine";
 import { parseJsonObj } from "./CanvasNode";
 import { getFrameMediaHashes, isFrameAutoColor, useAutoColorForKey } from "./autoColor";
 import { groupToneColor, outlineItemLabel, parseItemGroupId } from "./canvasVisibility";
@@ -961,40 +961,82 @@ function readInspectorSections() {
               </div>
 
               <div className="cv-insp-two-col">
-                <label className="cv-insp-field">
+                <div className="cv-insp-field">
                   <span className="cv-insp-label">Border (px)</span>
-                  <input
-                    type="number"
-                    className="cv-insp-input cv-insp-num"
-                    min={0}
-                    max={6}
-                    step={1}
-                    value={borderWidthVal === MIXED ? "" : String(resolvedBorderW)}
-                    placeholder={borderWidthVal === MIXED ? "Mix" : "1"}
-                    disabled={!editable}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (Number.isFinite(n)) patchStyle({ borderWidth: Math.round(clampNumber(n, 0, 6)) });
-                    }}
-                  />
-                </label>
-                <label className="cv-insp-field">
+                  <div className="cv-insp-stepper">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Decrease border width"
+                      disabled={!editable}
+                      onClick={() => patchStyle({ borderWidth: Math.round(clampNumber(resolvedBorderW - 1, 0, 6)) })}
+                    >
+                      <Icon name="minus" size={12} />
+                    </button>
+                    <input
+                      type="number"
+                      className="cv-insp-input cv-insp-num"
+                      aria-label="Border width in pixels"
+                      min={0}
+                      max={6}
+                      step={1}
+                      value={borderWidthVal === MIXED ? "" : String(resolvedBorderW)}
+                      placeholder={borderWidthVal === MIXED ? "Mix" : "1"}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n)) patchStyle({ borderWidth: Math.round(clampNumber(n, 0, 6)) });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Increase border width"
+                      disabled={!editable}
+                      onClick={() => patchStyle({ borderWidth: Math.round(clampNumber(resolvedBorderW + 1, 0, 6)) })}
+                    >
+                      <Icon name="plus" size={12} />
+                    </button>
+                  </div>
+                </div>
+                <div className="cv-insp-field">
                   <span className="cv-insp-label">Radius (px)</span>
-                  <input
-                    type="number"
-                    className="cv-insp-input cv-insp-num"
-                    min={0}
-                    max={48}
-                    step={1}
-                    value={resolvedRadiusPx === undefined ? "" : String(resolvedRadiusPx)}
-                    placeholder={radiusVal === MIXED ? "Mix" : "10"}
-                    disabled={!editable}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (Number.isFinite(n)) patchStyle({ radius: Math.round(clampNumber(n, 0, 48)) });
-                    }}
-                  />
-                </label>
+                  <div className="cv-insp-stepper">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Decrease corner radius"
+                      disabled={!editable}
+                      onClick={() => patchStyle({ radius: Math.round(clampNumber((resolvedRadiusPx ?? 10) - 1, 0, 48)) })}
+                    >
+                      <Icon name="minus" size={12} />
+                    </button>
+                    <input
+                      type="number"
+                      className="cv-insp-input cv-insp-num"
+                      aria-label="Corner radius in pixels"
+                      min={0}
+                      max={48}
+                      step={1}
+                      value={resolvedRadiusPx === undefined ? "" : String(resolvedRadiusPx)}
+                      placeholder={radiusVal === MIXED ? "Mix" : "10"}
+                      disabled={!editable}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n)) patchStyle({ radius: Math.round(clampNumber(n, 0, 48)) });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Increase corner radius"
+                      disabled={!editable}
+                      onClick={() => patchStyle({ radius: Math.round(clampNumber((resolvedRadiusPx ?? 10) + 1, 0, 48)) })}
+                    >
+                      <Icon name="plus" size={12} />
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="cv-insp-seg" role="group" aria-label="Corner radius presets">
@@ -1062,7 +1104,7 @@ function readInspectorSections() {
                   <GoogleFontPicker
                     compact
                     label="Google Font for selection"
-                    emptyLabel="Google Font…"
+                    emptyLabel="Default"
                     value={typeof fontVal === "string" ? parseGoogleFontValue(fontVal) : null}
                     disabled={!editable}
                     onChange={(family) => patchStyle({ fontFamily: family ? toGoogleFontValue(family) : null })}
@@ -1070,7 +1112,7 @@ function readInspectorSections() {
                 </div>
 
                 <div className="cv-insp-two-col">
-                  <label className="cv-insp-field">
+                  <div className="cv-insp-field">
                     <span className="cv-insp-label">Size (px)</span>
                     <div className="cv-insp-stepper">
                       <button
@@ -1085,6 +1127,7 @@ function readInspectorSections() {
                       <input
                         type="number"
                         className="cv-insp-input cv-insp-num"
+                        aria-label="Font size in pixels"
                         min={10}
                         max={72}
                         value={fontSizeVal === MIXED ? "" : String(resolvedFontSize)}
@@ -1105,19 +1148,19 @@ function readInspectorSections() {
                         <Icon name="plus" size={12} />
                       </button>
                     </div>
-                  </label>
+                  </div>
                   <label className="cv-insp-field">
                     <span className="cv-insp-label">Weight</span>
                     <select
                       className="cv-insp-select"
-                      value={fontWeightVal === MIXED || fontWeightVal === undefined ? "" : String(fontWeightVal)}
+                      value={fontWeightVal === MIXED ? "" : String(fontWeightVal ?? 400)}
                       disabled={!editable}
                       onChange={(e) => {
                         const n = Number(e.target.value);
                         if ([400, 500, 600, 700].includes(n)) patchStyle({ fontWeight: n as CardFontWeight });
                       }}
                     >
-                      <option value="">{fontWeightVal === MIXED ? "Mixed" : "Default"}</option>
+                      {fontWeightVal === MIXED && <option value="">Mixed</option>}
                       {WEIGHT_OPTIONS.map((w) => (
                         <option key={w.value} value={w.value}>
                           {w.label}
@@ -1164,14 +1207,14 @@ function readInspectorSections() {
                     <span className="cv-insp-label">Line height</span>
                     <select
                       className="cv-insp-select"
-                      value={leadingVal === MIXED || leadingVal === undefined ? "" : String(leadingVal)}
+                      value={leadingVal === MIXED ? "" : String(leadingVal ?? 1.45)}
                       disabled={!editable}
                       onChange={(e) => {
                         const n = Number(e.target.value);
                         if (Number.isFinite(n) && n >= 1.1) patchStyle({ lineHeight: n });
                       }}
                     >
-                      <option value="">{leadingVal === MIXED ? "Mixed" : "Default"}</option>
+                      {leadingVal === MIXED && <option value="">Mixed</option>}
                       {LINE_HEIGHT_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
@@ -1422,7 +1465,7 @@ function readInspectorSections() {
                         className="cv-insp-select"
                         value={typeof singleMeta.template === "string" ? singleMeta.template : "dot"}
                         disabled={!editable}
-                        onChange={(e) => patchMeta({ template: e.target.value }, [single])}
+                        onChange={(e) => patchMeta({ template: e.target.value, previewDirty: single.attachmentHash ? true : undefined }, [single])}
                       >
                         {PAPER_TEMPLATES.map((tpl) => (
                           <option key={tpl} value={tpl}>
@@ -1438,7 +1481,22 @@ function readInspectorSections() {
                           className="cv-insp-select"
                           value={typeof singleMeta.pageSize === "string" ? singleMeta.pageSize : "a4"}
                           disabled={!editable}
-                          onChange={(e) => patchMeta({ pageSize: e.target.value }, [single])}
+                          onChange={(e) => {
+                            const nextSize = e.target.value as PaperSize;
+                            const [pw, ph] = PAPER_DIMS[nextSize] ?? PAPER_DIMS.a4;
+                            const nextH = Math.round((single.w - 2) * (ph / pw)) + 34;
+                            onCommitOps([{
+                              op: "upsert_item",
+                              item: {
+                                ...single,
+                                h: nextH,
+                                metaJson: patchItemMeta(single.metaJson, {
+                                  pageSize: nextSize,
+                                  previewDirty: single.attachmentHash ? true : undefined,
+                                }),
+                              },
+                            }]);
+                          }}
                         >
                           {PAPER_SIZES.map((sz) => (
                             <option key={sz} value={sz}>
@@ -1453,7 +1511,7 @@ function readInspectorSections() {
                           className="cv-insp-select"
                           value={typeof singleMeta.tone === "string" ? singleMeta.tone : "auto"}
                           disabled={!editable}
-                          onChange={(e) => patchMeta({ tone: e.target.value }, [single])}
+                          onChange={(e) => patchMeta({ tone: e.target.value, previewDirty: single.attachmentHash ? true : undefined }, [single])}
                         >
                           {PAPER_TONES.map((t) => (
                             <option key={t} value={t}>

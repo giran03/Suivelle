@@ -4,6 +4,52 @@
 <h1>What's new</h1>
 <p class="lede">Highlights from recent versions. The full notes live in the <a href="https://github.com/giran03/Suivelle/tree/main/docs/changelog">changelog</a>, and installed copies show them once after each upgrade.</p>
 
+<h2>0.2.1 · upcoming</h2>
+<h3>Canvases, ink and agent collaboration</h3>
+<ul>
+  <li><strong>Interactive collaborative canvases:</strong> Agents connect directly through <code>canvas_collab</code>, with question cards and quick replies, rich media (images, audio, video, PDFs, files), spatial pin comments, a collapsible review rail, starter templates, frames with color tints and child dragging, locking, grouping, curved and elbow connectors, canvas-local <kbd>Ctrl</kbd> <kbd>F</kbd> search, an outline drawer, and PNG, SVG and Markdown export.</li>
+  <li><strong>Per-session agent links and page collaboration:</strong> Share any canvas board or regular page from the topbar <strong>Share</strong> button with a session-only link (<code>suivelle://session/…</code>) in read-only, propose or collaborate mode, with instant revocation and automatic disconnect cleanup. Agents collaborate on regular pages with <code>page_collab</code>.</li>
+  <li><strong>Agent drawing and layout tools:</strong> Crisp card-snapped lines, arrows, shapes and polylines with labels, soft clearing of agent-only ink, archiving and restore, masonry photo galleries, snugly fit frames, link cards, board renaming, thread resolution, batch updates and topic-filtered guides.</li>
+  <li><strong>Smarter Auto-fit and resize to fit:</strong> Right-click cards to resize them to fit their content, or click the wand button to auto-fit your selection (or the whole board) and arrange connected cards and frames into clean topological workflows with generous connector gutters and single-step undo.</li>
+  <li><strong>Direct pen-tablet ink and paper sheets:</strong> Draw directly on canvases with pressure-sensitive pen, fountain, pencil, blended highlighter and fading laser pointer (<kbd>1</kbd>–<kbd>5</kbd> or <kbd>P</kbd>/<kbd>M</kbd>), 3 pinned presets, lasso select (<kbd>L</kbd>), straight lines, shape snapping, palm-rejection pen-only mode, live brush cursor, multi-template paper sheets with live inspector updates, image redlining and ink in SVG/PNG exports.</li>
+  <li><strong>Faster canvas and stronger Kanban:</strong> Direct-DOM 60/120 Hz pan, zoom and drag with viewport culling, automatic fit on open, plus Kanban inline card search, hide-empty-columns, card aging badges, bulk review status updates and one-click canvas jumping.</li>
+</ul>
+<h3>Node Map</h3>
+<ul>
+  <li><strong>Instant, flicker-free layout and Galaxy style:</strong> Defaults to <strong>Organic links</strong> in the new <strong>Galaxy</strong> style (switch between <strong>Clean</strong>, <strong>Constellation</strong> and <strong>Galaxy</strong> in Layers and legend). Workspace hubs glow like suns, dense neighboring workspaces stay separated so galaxies don't overlap, and positions cache per workspace.</li>
+  <li><strong>Expanded cosmos and sky events:</strong> Spectral stars, diffraction-spiked hero stars, distant spiral and elliptical galaxies, nebula clouds, ringed gas giants, crescent moons, exoplanets and occasional shooting stars, meteor showers and drifting comets—sleeping between appearances and pausing in Clean style, hidden tabs or reduced motion.</li>
+  <li><strong>Undo, redo, lens dimming and search framing:</strong> Moving, pinning and unpinning share the map's undo/redo history; agent-pages highlighting dims non-agent nodes smoothly; <kbd>Ctrl</kbd> <kbd>F</kbd> focuses search and frames matches directly; fit-to-view stays smooth while auto-orbit is active; and neighborhood depth (hops) lives in Settings.</li>
+</ul>
+<h3>Writing, navigation and safety</h3>
+<ul>
+  <li><strong>Per-page read-only lock and calmer topbar:</strong> Toggle <strong>Lock page</strong> from the page <code>…</code> menu (or the locked pill) to prevent edits across sessions. Save status is now a compact dot beside the title, and <strong>Open in canvas / Open as page</strong> sits in the topbar.</li>
+  <li><strong>Per-page search (<kbd>Ctrl</kbd> <kbd>F</kbd>):</strong> Highlight matches across title and content, jump with <kbd>Enter</kbd> / <kbd>F3</kbd> (opening collapsed toggles), and toggle exact, case-sensitive, whole-word or fuzzy matching.</li>
+  <li><strong>Multi-pane polish:</strong> <strong>Follow the active page</strong> tracks whichever split pane has focus, and middle-clicking a pane's title bar closes it.</li>
+  <li><strong>Reorganized Settings and instant theme saving:</strong> Top-level <strong>General</strong> tab, consolidated tabs, instant auto-save with session revert on Appearance, filtered theme gallery with <em>More themes</em>, spellcheck toggle, keyboard-navigable Settings search, and inline destructive confirmations.</li>
+  <li><strong>Flags, emoji picker and backups:</strong> 262 bundled offline flag SVGs, scrollable emoji grids with category icon buttons, a download button for each saved backup, and a zero-WebView2 tray mode that unloads browser memory while keeping tray, backups and MCP running.</li>
+</ul>
+
+<h2>0.2.0 · released 2026</h2>
+<h3>New look and logo</h3>
+<ul>
+  <li><strong>New Suivelle logo:</strong> A rounded frame left open at the top right with a dot stepping into the gap, replacing the S and star everywhere—title bar, app icon, taskbar, installer, favicon and website.</li>
+  <li><strong>Octopolis app chrome and 17 curated themes:</strong> Pages, toolbars and tabs sit on a raised card over the window frame with Google Material Symbols icons, tighter corners, customisable titlebar controls (Windows buttons or macOS traffic lights), and 17 themes grouped as Light, Dark, High contrast, Minimal, Vibrant and Pastel. Defaults are <strong>Octopolis Midnight</strong> (dark) and <strong>Paper</strong> (light).</li>
+  <li><strong>Native Win32 tray menu:</strong> Opens instantly without extra background memory, synced live with your theme, accent, spacing, corners and scaling.</li>
+</ul>
+<h3>Spreadsheet-style databases</h3>
+<ul>
+  <li><strong>Range selection and clipboard:</strong> Select blocks of cells with <kbd>Shift</kbd>+arrows or drag, copy/paste TSV with automatic type matching and new-row expansion, fill down/right (<kbd>Ctrl</kbd> <kbd>D</kbd> / <kbd>Ctrl</kbd> <kbd>R</kbd> or drag handle), clear with <kbd>Delete</kbd>, and undo/redo edits.</li>
+  <li><strong>Excel-style formulas:</strong> Added logic, math, text, date and list functions with autocomplete, argument hints and inline error markers.</li>
+  <li><strong>Totals, formatting and data checks:</strong> Column totals and group summaries over every matching record, number display formatting (decimals, separators, percent, currency, units, progress bar), conditional formatting rules, data checks and default values, row height and frozen columns.</li>
+  <li><strong>Search, replace, deduplicate and Pivot view:</strong> Database view search (<kbd>Ctrl</kbd> <kbd>F</kbd>), find and replace, duplicate removal, a new cross-table <strong>Pivot</strong> view, CSV export per view, paste-a-table import, live-synced views, and ten new database templates with starter overview pages.</li>
+</ul>
+<h3>Navigation, split panes and Settings</h3>
+<ul>
+  <li><strong>Fuzzy command palette (<kbd>Ctrl</kbd> <kbd>P</kbd>):</strong> Matches fuzzily and puts what you use most first. Browser shortcuts that could pop up over the app are switched off.</li>
+  <li><strong>Octopolis split panes and tabs:</strong> Edge-glow drag-and-drop docking, swap previews, drag-over tab opening, minimum pane sizes and middle-button hand scrolling on pages and boards.</li>
+  <li><strong>Organised Settings and Updates:</strong> Titled sections with cards, drag-to-scroll in Settings, tabbed Agents settings (General, Agents, Usage, Memory, Files), icon customisation, and an Octopolis Updates page with full Markdown changelogs.</li>
+</ul>
+
 <h2>0.1.7 · released 21 October 2026</h2>
 <h3>Editor</h3>
 <ul>

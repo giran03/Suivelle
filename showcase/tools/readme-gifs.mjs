@@ -160,7 +160,7 @@ try {
       await delay(250);
       await page.keyboard.press("Enter");
     }
-    await delay(1100);
+    await delay(1800);
     await page.mouse.move(640, 420);
     await page.mouse.down();
     await page.mouse.move(760, 360, { steps: 14 });

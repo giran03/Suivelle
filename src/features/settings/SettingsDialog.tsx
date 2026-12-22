@@ -13,6 +13,7 @@ import { useWorkspace } from "../../stores/workspace";
 import { useWorkspaceDialog } from "../workspaces/store";
 import type { ThemeSetting } from "../../types";
 import { useBackupsDialog } from "../backup/store";
+import { useNodeMap } from "../node-map/store";
 import { useFilesDialog } from "../files/store";
 import { syncDialog } from "../../lib/dialog";
 import { installDragScroll } from "../../lib/dragScroll";
@@ -598,6 +599,23 @@ function SettingsBody() {
                 />
               </Row>
             </SettingsSection>
+            <SettingsSection title="Node Map" icon="layers" hint="How page focus neighborhoods behave in the Node Map.">
+              <Row title="Neighborhood depth (hops)" hint="How many connection steps away from a focused page stay lit.">
+                <Segmented
+                  label="Neighborhood depth"
+                  value={String(useNodeMap((s) => s.defaultHops)) as "1" | "2" | "3"}
+                  options={[["1", "1 hop"], ["2", "2 hops"], ["3", "3 hops"]]}
+                  onChange={(v) => useNodeMap.getState().configure({ defaultHops: Number(v) })}
+                />
+              </Row>
+              <Row title="Prevent overlapping workspaces" hint="Dynamically space workspace galaxies apart so their nodes and rings do not overlap.">
+                <Switch
+                  label="Prevent overlapping workspaces"
+                  checked={useNodeMap((s) => s.avoidWorkspaceOverlap)}
+                  onChange={(on) => useNodeMap.getState().configure({ avoidWorkspaceOverlap: on })}
+                />
+              </Row>
+            </SettingsSection>
             <div className="set-reset">
               <ConfirmButton
                 label="Restore default reading settings"
@@ -611,6 +629,7 @@ function SettingsBody() {
                   usePreferences.getState().setCanvasDoubleClickNote(false);
                   usePreferences.getState().setCanvasZoomPlaceholders(false);
                   usePreferences.getState().setCanvasOutlineTextLabels(false);
+                  useNodeMap.getState().configure({ defaultHops: 1, avoidWorkspaceOverlap: true });
                 }}
               />
             </div>

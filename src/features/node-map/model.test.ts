@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coordinates, neighborhood, tether, TETHER, type MapData, type MapNode } from "./model";
+import { coordinates, neighborhood, separateWorkspaces, tether, TETHER, WORKSPACE_GAP, type MapData, type MapNode } from "./model";
 const node = (id: string, parentId: string | null = null): MapNode => ({ id, parentId, workspaceId: "w", title: id, kind: "page", icon: null, favorite: false, archived: false, createdAt: "2026-01-01", updatedAt: "2026-01-01", count: 0, recordId: null, databaseId: null, tags: [], values: {} });
 const data: MapData = { nodes: [node("a"), node("b", "a"), node("c")], edges: [{ id: "ab", source: "a", target: "b", kind: "contains", label: "Contains", propertyId: null, count: 1 }, { id: "wc", source: "workspace:w", target: "c", kind: "contains", label: "Contains", propertyId: null, count: 1 }], properties: [], totalNodes: 3, truncated: false };
 describe("map navigation geometry", () => {
@@ -45,5 +45,37 @@ describe("map navigation geometry", () => {
   it("does not expand neighborhoods through workspace membership", () => {
     expect([...neighborhood(data, "a", 3)].sort()).toEqual(["a", "b"]);
     expect([...neighborhood(data, "c", 3)]).toEqual(["c"]);
+  });
+  it("separates overlapping workspace galaxies while preserving internal offsets and pinned hubs", () => {
+    const ws = (id: string, kind: MapNode["kind"], wsId: string): MapNode => ({ ...node(id), kind, workspaceId: wsId });
+    const galaxy: MapData = {
+      ...data,
+      nodes: [
+        ws("workspace:a", "workspace", "a"),
+        ws("a1", "page", "a"),
+        ws("workspace:b", "workspace", "b"),
+        ws("b1", "page", "b"),
+      ],
+    };
+    const overlapping = {
+      "workspace:a": { x: 0, y: 0, z: 0 },
+      a1: { x: 300, y: 0, z: 0 },
+      "workspace:b": { x: 100, y: 0, z: 0 },
+      b1: { x: 100, y: 200, z: 0 },
+    };
+    const separated = separateWorkspaces(galaxy, overlapping, true);
+    const dist = Math.hypot(
+      separated["workspace:b"].x - separated["workspace:a"].x,
+      separated["workspace:b"].y - separated["workspace:a"].y,
+    );
+    expect(dist).toBeGreaterThanOrEqual(300 + 200 + WORKSPACE_GAP - 1e-4);
+    // Internal offsets stay intact
+    expect(separated.a1.x - separated["workspace:a"].x).toBeCloseTo(300, 5);
+    expect(separated.b1.y - separated["workspace:b"].y).toBeCloseTo(200, 5);
+
+    // Pinned hub stays fixed
+    const pinned = separateWorkspaces(galaxy, overlapping, true, { "workspace:a": { x: 0, y: 0, z: 0 } });
+    expect(pinned["workspace:a"]).toEqual({ x: 0, y: 0, z: 0 });
+    expect(Math.hypot(pinned["workspace:b"].x, pinned["workspace:b"].y)).toBeGreaterThanOrEqual(300 + 200 + WORKSPACE_GAP - 1e-4);
   });
 });

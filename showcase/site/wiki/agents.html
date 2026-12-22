@@ -6,6 +6,7 @@
 <div class="note"><p>New in 0.1.5. Suivelle never runs a model and never starts an agent. Agents connect over a private connection on your own machine, only while you have it switched on, and nothing is sent over a network.</p></div>
 
 <h2>How it works</h2>
+<p><strong>Settings › Agents</strong> is organised into five tabs: <strong>General</strong> (with a waiting-proposals count), <strong>Agents</strong>, <strong>Usage</strong>, <strong>Memory</strong> and <strong>Files</strong>.</p>
 <ol class="steps">
   <li><strong>Turn it on</strong> in <strong>Settings › Agents › Let local agents connect</strong>.</li>
   <li><strong>Connect an app.</strong> <strong>Connect apps</strong> finds agent apps on this computer and connects one in a single step, showing exactly which file it will change first.</li>
@@ -41,8 +42,15 @@
   <dt>Permissions</dt><dd>Choose which workspaces each agent can see and what it may use: pages, links and tags, databases, memory, tasks and vault health checks.</dd>
 </dl>
 
+<h2>Per-session links &amp; direct collaboration</h2>
+<p>Click <strong>Share</strong> in any page or canvas topbar to generate a temporary session link (<code>suivelle://session/…</code>) for a connected MCP agent. Choose read-only, propose or collaborate mode (plus optional embedded-page access), revoke instantly, and let disconnect cleanup end access automatically.</p>
+<ul>
+  <li><strong>Canvas collaboration (<code>canvas_collab</code>):</strong> Agents create interactive boards, post question cards with quick replies, drop spatial pin comments, draw card-snapped shapes and arrows with labels, arrange masonry photo galleries, fit frames snugly, clear their own ink annotations, restore archived items and wake up automatically when you answer or sketch.</li>
+  <li><strong>Page collaboration (<code>page_collab</code>):</strong> Agents patch sections, upload files, ask inline questions and wait for your input directly on regular pages.</li>
+</ul>
+
 <h2>Plain-text mirror</h2>
-<p>Optionally keep a folder of Markdown files in step with a workspace, so agents, editors, search tools and git can use your notes as plain text. Pages link with <code>[[wikilinks]]</code>. Edits made in the folder come back through the Review inbox, or apply directly if you choose. When a page changed in both places, the folder's version is kept beside it as a <code>.conflict.md</code> file.</p>
+<p>Optionally keep a folder of Markdown files in step with a workspace (configured under <strong>Settings › Data &amp; Backups</strong>), so agents, editors, search tools and git can use your notes as plain text. Pages link with <code>[[wikilinks]]</code>. Edits made in the folder come back through the Review inbox, or apply directly if you choose. When a page changed in both places, the folder's version is kept beside it as a <code>.conflict.md</code> file.</p>
 
 <h2>Vault health</h2>
 <p>Vault health checks a workspace for broken links, <code>[[links]]</code> to missing pages with likely matches, duplicate titles, empty and isolated pages, tag spellings, and stale agent memories and tasks. Pick the fixes you want, apply them together, and revert them from Activity if needed.</p>

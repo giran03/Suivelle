@@ -1,9 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { BoxGeometry, BufferGeometry, Color, ConeGeometry, Float32BufferAttribute, Fog, InstancedMesh, LineBasicMaterial, LineDashedMaterial, LineSegments, Matrix4, MeshBasicMaterial, OctahedronGeometry, OrthographicCamera, PerspectiveCamera, Plane, Quaternion, Raycaster, Scene, ShaderMaterial, SphereGeometry, Vector2, Vector3, WebGLRenderer } from "three";
 import { createAtmosphere, createNodeMaterial } from "./atmosphere";
+import { createCelestial } from "./celestial";
 import { createOrbit, type OrbitState } from "./orbit";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { bezier, readProfile } from "../../lib/motion";
+import { readProfile } from "../../lib/motion";
 import { NODE_COLORS, type CameraState, type EdgeKind, type MapData, type MapEdge, type MapNode, type MapStyle, type Position } from "./model";
 
 export type MapTool = "navigate" | "move" | "connect" | "select";
@@ -55,7 +56,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     let motionAllowed = readProfile().loops > 0;
     controls.minPolarAngle = 0.1; controls.maxPolarAngle = Math.PI - 0.1;
     // Separate probes: a transition duration on the colour probe would make token reads return in-between colours.
-    const probe = document.createElement("span"), timer = document.createElement("span"); probe.hidden = timer.hidden = true; el.append(probe, timer);
+    const probe = document.createElement("span"); probe.hidden = true; el.append(probe);
     const palette = new Map<string, Color>();
     const nodeColors = new Map<string, Color>();
     const color = (token: string): Color => {
@@ -77,6 +78,22 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     const atmosphere = createAtmosphere(scene);
     let activeStyle: MapStyle = current.current.style ?? "galaxy";
     let isDark = false;
+    let raf = 0, eventRaf = 0, tween = 0, dead = false, themeDirty = true, fitReference = 1000, lastZoom = -1;
+    const renderEvents = (now: number) => {
+      eventRaf = 0;
+      if (dead || document.hidden || !el.clientWidth || !el.clientHeight) return;
+      if (celestial.tick(now)) {
+        if (!raf && !orbitFrame) renderer.render(scene, camera);
+        if (celestial.hasActiveEvents()) eventRaf = requestAnimationFrame(renderEvents);
+      }
+    };
+    const wakeEvents = () => {
+      if (!eventRaf && !dead && !document.hidden && el.clientWidth && el.clientHeight) {
+        eventRaf = requestAnimationFrame(renderEvents);
+      }
+    };
+    const celestial = createCelestial(scene, wakeEvents);
+    celestial.setMotionAllowed(motionAllowed);
     const luminanceOf = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
     const makeNodeMaterial = (style: MapStyle, isHub = false) => style === "clean" ? new MeshBasicMaterial() : createNodeMaterial(isDark, style === "galaxy", isHub);
     let data: MapData = current.current.data, positions: Record<string, Position> = {};
@@ -85,7 +102,6 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     let lines: { line: LineSegments<BufferGeometry, LineBasicMaterial | LineDashedMaterial>; heads: InstancedMesh<ConeGeometry, MeshBasicMaterial> | null; token: string; role: "normal" | "dim" | "lit" }[] = [];
     let states = new Map<string, NodeState>();
     let stateInputs: unknown[] = [], litKey = "", labelKey = "";
-    let raf = 0, tween = 0, dead = false, themeDirty = true, fitReference = 1000, lastZoom = -1;
     // Instance colours are rewritten only when something that colours a node changes, never for camera moves alone.
     let nodeColorsDirty = true, colorsDirty = true, colorKey = "", colorSources: unknown = null;
     let hover: string | null = null;
@@ -229,6 +245,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
         for (const l of lines) { l.line.material.color.copy(color(l.token)); l.line.material.opacity = l.role === "dim" ? .28 : 1; l.heads?.material.color.copy(l.line.material.color); }
         for (const m of meshes) if (m.material instanceof ShaderMaterial) m.material.uniforms.uDark.value = isDark ? 1 : 0;
         atmosphere.setTheme(isDark, activeStyle);
+        celestial.setTheme(isDark, activeStyle);
         themeDirty = false; nodeColorsDirty = true;
       }
       if (nodeColorsDirty) {
@@ -260,7 +277,9 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
           if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         }
         atmosphere.update(data, positions, workspaceColors ?? {}, hiddenWorkspaces, focus, showAll, activeStyle, flat, isDark, color);
+        celestial.update(activeStyle, isDark);
       }
+      if (celestial.hasActiveEvents()) celestial.tick(performance.now());
       renderer.render(scene, camera);
       const occupied: { x: number; y: number; w: number }[] = [];
       const ordering = [...labelElements].sort(([a],[b]) => Number(selected.includes(b) || b === hover) - Number(selected.includes(a) || a === hover));
@@ -272,7 +291,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
         const important = selected.includes(id) || id === hover || n.kind === "workspace";
         const close = camera.position.distanceTo(worldPt) < 900 / camera.zoom;
         const w = Math.min(180, button.textContent!.length * 7 + 12);
-        const visible = Math.abs(proj.x) < 0.95 && Math.abs(proj.y) < 0.95 && proj.z > -1 && proj.z < 1 && (important || close || n.count >= 4 || (degree.get(id) ?? 0) >= 4 || !!focus) && (important || !occupied.some(o => Math.abs(o.y-y)<22 && x<o.x+o.w && x+w>o.x));
+        const visible = Math.abs(proj.x) < 0.95 && Math.abs(proj.y) < 0.95 && proj.z > -1 && proj.z < 1 && (important || close || n.count >= 4 || (degree.get(id) ?? 0) >= 4 || (!!focus && states.get(id) !== "dim")) && (important || !occupied.some(o => Math.abs(o.y-y)<22 && x<o.x+o.w && x+w>o.x));
         button.hidden = !visible;
         if (visible) { occupied.push({x,y,w}); button.style.transform = `translate(${x}px,${y}px)`; button.dataset.selected = String(selected.includes(id)); button.dataset.dim = String(states.get(id) === "dim" && !important); }
       }
@@ -292,7 +311,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       const percent = Math.round(zoomPercent() * 100);
       if (percent !== lastZoom) { lastZoom = percent; current.current.onZoom(percent); }
       updateConnection();
-      if (!orbitFrame) current.current.onCamera(capture());
+      if (!orbitFrame && !activeFly) current.current.onCamera(capture());
     };
     const request = () => { if (!raf && !dead && !orbitFrame && !document.hidden) raf = requestAnimationFrame(draw); };
     const resize = () => {
@@ -305,24 +324,73 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     const theme = () => {
       themeDirty = true; request();
       const allowed = readProfile().loops > 0;
-      if (motionAllowed !== allowed) { motionAllowed = allowed; orbit?.refresh(); }
+      if (motionAllowed !== allowed) { motionAllowed = allowed; celestial.setMotionAllowed(allowed); orbit?.refresh(); }
+    };
+    type ActiveFly = {
+      lastNow: number;
+      target: Vector3;
+      distance: number;
+      currentDist: number;
+      zoom?: number;
+      offsetDir: Vector3;
+      instant: boolean;
+    };
+    const FLY_DAMPING = 8.5;
+    const orbitAxis = new Vector3(0, 1, 0);
+    let activeFly: ActiveFly | null = null;
+    const isOrbitRunning = () => !!current.current.autoOrbit && motionAllowed && !flat && !dead && !document.hidden && !!el.clientWidth && !!el.clientHeight;
+    const cancelFly = () => { cancelAnimationFrame(tween); tween = 0; activeFly = null; };
+    const advanceFly = (now: number, orbitSeconds = 0) => {
+      const f = activeFly;
+      if (!f) return false;
+      const dt = Math.min(0.05, Math.max(0, (now - f.lastNow) / 1000));
+      f.lastNow = now;
+      if (orbitSeconds > 0) f.offsetDir.applyAxisAngle(orbitAxis, -Math.PI / 60 * orbitSeconds);
+      const alpha = f.instant ? 1 : 1 - Math.exp(-FLY_DAMPING * dt);
+      controls.target.lerp(f.target, alpha);
+      f.currentDist += (f.distance - f.currentDist) * alpha;
+      let zoomDone = true;
+      if (f.zoom !== undefined) {
+        camera.zoom += (f.zoom - camera.zoom) * alpha;
+        zoomDone = Math.abs(f.zoom - camera.zoom) < 0.002;
+        if (zoomDone) camera.zoom = f.zoom;
+        camera.updateProjectionMatrix();
+      }
+      const targetDone = controls.target.distanceToSquared(f.target) < 0.0625;
+      const distDone = Math.abs(f.distance - f.currentDist) < 0.5;
+      if (f.instant || (targetDone && distDone && zoomDone)) {
+        controls.target.copy(f.target);
+        f.currentDist = f.distance;
+        activeFly = null;
+      }
+      camera.position.copy(controls.target).addScaledVector(f.offsetDir, f.currentDist);
+      return true;
     };
     const fly = (target: Vector3, distance: number, zoom?: number) => {
-      cancelAnimationFrame(tween);
-      const from = camera.position.clone(), startTarget = controls.target.clone(), startZoom = camera.zoom;
-      const direction = flat ? new Vector3(0,0,1) : from.clone().sub(startTarget).normalize();
-      const to = target.clone().addScaledVector(direction, distance);
-      timer.style.transitionDuration = "var(--duration-slow, var(--duration-fast))";
-      const duration = readProfile().dist === 0 ? 0 : parseFloat(getComputedStyle(timer).transitionDuration) * 1000;
-      const ease = bezier(getComputedStyle(document.documentElement).getPropertyValue("--ease-smooth-out"));
-      const start = performance.now();
-      const step = (now: number) => {
-        const t = duration ? Math.min(1,(now-start)/duration) : 1; const eased = ease(t);
-        camera.position.lerpVectors(from,to,eased); controls.target.lerpVectors(startTarget,target,eased);
-        if (zoom !== undefined) { camera.zoom = startZoom + (zoom - startZoom) * eased; camera.updateProjectionMatrix(); }
-        controls.update(); request(); if (t<1 && !dead) tween=requestAnimationFrame(step);
+      cancelAnimationFrame(tween); tween = 0;
+      const startTarget = controls.target.clone();
+      const offset = camera.position.clone().sub(startTarget);
+      const startDist = offset.length();
+      const offsetDir = flat ? new Vector3(0, 0, 1) : startDist > 1e-6 ? offset.divideScalar(startDist) : new Vector3(0, 0.12, 1).normalize();
+      const instant = readProfile().dist === 0;
+      const now = performance.now();
+      activeFly = { lastNow: now, target: target.clone(), distance, currentDist: startDist || distance, zoom, offsetDir, instant };
+      if (isOrbitRunning()) {
+        // Let the orbit loop drive both rotation and damped fly in the same frame (zero jitter).
+        advanceFly(now, 0);
+        controls.update();
+        return;
+      }
+      const step = (ts: number) => {
+        if (!activeFly || dead) { tween = 0; return; }
+        advanceFly(ts, 0);
+        controls.update();
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        draw();
+        if (activeFly && !dead) tween = requestAnimationFrame(step);
+        else tween = 0;
       };
-      step(start);
+      step(now);
     };
     const frame = (ids: string[]) => {
       const ps = ids.map(id => positions[id]).filter((p): p is Position => !!p); if (!ps.length) return;
@@ -355,7 +423,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       return best;
     };
     const setFlat = (next: boolean) => {
-      if (next === flat) return false; flat = next; cancelAnimationFrame(tween);
+      if (next === flat) return false; flat = next; cancelFly();
       const target = controls.target.clone();
       camera = flat ? orthographic : perspective; controls.object = camera; controls.enableRotate = !flat;
       if (flat) { camera.position.set(target.x, target.y, target.z + 1000); camera.up.set(0, 1, 0); }
@@ -367,7 +435,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     const restore = () => {
       applyStates(); stateInputs = [current.current.focus, current.current.showAll, current.current.hiddenEdges, current.current.hiddenWorkspaces];
       const saved = current.current.initialCamera;
-      if (saved && [...saved.position, ...saved.target, saved.zoom].every(Number.isFinite)) { cancelAnimationFrame(tween); camera.position.fromArray(saved.position); controls.target.fromArray(saved.target); camera.zoom = saved.zoom; camera.updateProjectionMatrix(); controls.update(); request(); }
+      if (saved && [...saved.position, ...saved.target, saved.zoom].every(Number.isFinite)) { cancelFly(); camera.position.fromArray(saved.position); controls.target.fromArray(saved.target); camera.zoom = saved.zoom; camera.updateProjectionMatrix(); controls.update(); request(); }
       else fit();
     };
 
@@ -408,7 +476,7 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       request();
     };
     const down = (e: PointerEvent) => {
-      cancelAnimationFrame(tween); if(e.button!==0) return;
+      cancelFly(); if(e.button!==0) return;
       const node=pick(e);drag={x:e.clientX,y:e.clientY,cursorX:e.clientX,cursorY:e.clientY,node,moved:false};
       if(current.current.tool!=="navigate") {
         controls.enabled=false;canvas.setPointerCapture(e.pointerId);
@@ -447,13 +515,23 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
       },
       tick: seconds => {
         orbitFrame = true;
-        try { controls.rotateLeft(Math.PI / 60 * seconds); controls.update(); if (raf) cancelAnimationFrame(raf); draw(); }
+        try {
+          if (activeFly) advanceFly(performance.now(), seconds);
+          else controls.rotateLeft(Math.PI / 60 * seconds);
+          controls.update();
+          if (raf) cancelAnimationFrame(raf);
+          draw();
+        }
         finally { orbitFrame = false; }
       },
       stopped: () => { if (!dead) current.current.onCamera(capture()); },
       status: state => current.current.onOrbitState?.(state),
     });
-    const visibility = () => { request(); orbit?.refresh(); };
+    const visibility = () => {
+      if (document.hidden) { cancelAnimationFrame(eventRaf); eventRaf = 0; }
+      else { celestial.update(activeStyle, isDark); if (celestial.hasActiveEvents()) wakeEvents(); }
+      request(); orbit?.refresh();
+    };
     const reduced = matchMedia("(prefers-reduced-motion: reduce)"); reduced.addEventListener("change", theme);
     controls.addEventListener("change",request);
     const observer=new ResizeObserver(resize);observer.observe(el);
@@ -464,14 +542,14 @@ export function MapCanvas(input: Omit<Props, DisplayOptions> & Partial<Pick<Prop
     return () => {
       current.current.onCamera(capture()); dead=true; orbit?.dispose();
       reduced.removeEventListener("change", theme);
-      cancelAnimationFrame(raf);cancelAnimationFrame(tween);current.current.api.current=null;engine.current=null;
+      cancelAnimationFrame(raf);cancelAnimationFrame(eventRaf);cancelFly();current.current.api.current=null;engine.current=null;
       canvas.removeEventListener("pointerdown",down,true);canvas.removeEventListener("pointermove",move);canvas.removeEventListener("pointerup",up);canvas.removeEventListener("pointerleave",leave);canvas.removeEventListener("dblclick",double);canvas.removeEventListener("webglcontextlost",lost);
       canvas.removeEventListener("pointercancel",cancelDrag);canvas.removeEventListener("lostpointercapture",cancelDrag);window.removeEventListener("keydown",cancelKey);
       controls.removeEventListener("change",request);
       observer.disconnect();themeObserver.disconnect();document.removeEventListener("visibilitychange",visibility);scheme.removeEventListener("change",theme);controls.dispose();
-      meshes.forEach(m=>{m.geometry.dispose();(m.material as MeshBasicMaterial | ShaderMaterial).dispose();m.dispose();});atmosphere.dispose();disposeLines();head.dispose();renderer.dispose();
+      meshes.forEach(m=>{m.geometry.dispose();(m.material as MeshBasicMaterial | ShaderMaterial).dispose();m.dispose();});atmosphere.dispose();celestial.dispose();disposeLines();head.dispose();renderer.dispose();
       // dispose() keeps the GL context alive; release it so a remount never accumulates contexts.
-      renderer.forceContextLoss();canvas.remove();probe.remove();timer.remove();box.remove();connection.remove();hovercard.remove();layer.replaceChildren();
+      renderer.forceContextLoss();canvas.remove();probe.remove();box.remove();connection.remove();hovercard.remove();layer.replaceChildren();
     };
   }, []);
   useEffect(() => engine.current?.setStyle(), [props.style]);

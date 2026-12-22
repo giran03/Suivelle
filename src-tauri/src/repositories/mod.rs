@@ -111,7 +111,8 @@ const PAGE_COLS: &str =
     "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind";
 /// Read projection: the stored columns plus the derived live child count.
 const PAGE_SELECT: &str = "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind,
-    (SELECT COUNT(*) FROM page c WHERE c.parent_page_id = page.id AND c.deleted_at IS NULL AND c.kind <> 'record')";
+    (SELECT COUNT(*) FROM page c WHERE c.parent_page_id = page.id AND c.deleted_at IS NULL AND c.kind <> 'record'
+     AND NOT (c.parent_page_id IS NOT NULL AND EXISTS(SELECT 1 FROM calendar_collection cc WHERE cc.page_id = c.id)))";
 
 fn page_row(r: &Row) -> rusqlite::Result<Page> {
     Ok(Page {
@@ -355,6 +356,7 @@ pub mod page {
         let mut stmt = conn.prepare(&format!(
             "SELECT {PAGE_SELECT} FROM page
              WHERE workspace_id = ?1 AND parent_page_id IS ?2 AND deleted_at IS NULL AND kind <> 'record'
+             AND NOT (parent_page_id IS NOT NULL AND EXISTS(SELECT 1 FROM calendar_collection cc WHERE cc.page_id = page.id))
              ORDER BY position, id"
         ))?;
         let rows = stmt.query_map(params![workspace_id, parent], page_row)?;

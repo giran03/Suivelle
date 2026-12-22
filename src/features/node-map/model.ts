@@ -34,15 +34,16 @@ export function hash(id: string) { let value = 2166136261; for (const c of id) v
 export function coordinates(data: MapData, layout: Layout, flat: boolean, propertyId = "", pins: Record<string, Position> = {}): Record<string, Position> {
   const at = new Map(data.nodes.map(n => [n.id, n]));
   const positions: Record<string, Position> = {};
-  const clusters = [...new Set(data.nodes.map(n => layout === "property" ? propertyGroup(n, data.properties.find(p => p.id === propertyId)) : n.workspaceId))].sort();
-  const dateProperty = data.properties.find(p => p.id === propertyId);
-  const dateOf = (node: MapNode) => { const raw = dateProperty ? node.values[dateProperty.id] : node.createdAt; const time = typeof raw === "object" && raw !== null ? (raw as { start?: string }).start : raw; return typeof time === "string" ? Date.parse(time) : Number.NaN; };
+  const prop = propertyId ? data.properties.find(p => p.id === propertyId) : undefined;
+  const clusters = [...new Set(data.nodes.map(n => layout === "property" ? propertyGroup(n, prop) : n.workspaceId))].sort();
+  const clusterIndex = new Map(clusters.map((c, i) => [c, i]));
+  const dateOf = (node: MapNode) => { const raw = prop ? node.values[prop.id] : node.createdAt; const time = typeof raw === "object" && raw !== null ? (raw as { start?: string }).start : raw; return typeof time === "string" ? Date.parse(time) : Number.NaN; };
   const dates = layout === "timeline" ? data.nodes.filter(n => n.kind !== "workspace").map(dateOf).filter(Number.isFinite) : [];
   const minDate = Math.min(...dates), maxDate = Math.max(...dates);
   for (const node of data.nodes) {
     if (pins[node.id]) { positions[node.id] = { ...pins[node.id], z: flat ? 0 : pins[node.id].z }; continue; }
-    const group = layout === "property" ? propertyGroup(node, data.properties.find(p => p.id === propertyId)) : node.workspaceId;
-    const index = clusters.indexOf(group), angle = index * Math.PI * 2 / Math.max(1, clusters.length);
+    const group = layout === "property" ? propertyGroup(node, prop) : node.workspaceId;
+    const index = clusterIndex.get(group) ?? 0, angle = index * Math.PI * 2 / Math.max(1, clusters.length);
     const spread = clusters.length > 1 ? 260 + clusters.length * 50 : 0;
     // 2D (and the timeline, whose depth is time) keeps workspaces on a ring; 3D spreads them evenly
     // over a sphere (a Fibonacci lattice) so the universe has depth at every scale.
@@ -99,6 +100,116 @@ export function tether(data: MapData, positions: Record<string, Position>): Reco
     if (distance > limit) { const k = limit / distance; result[node.id] = { x: anchor.x + dx * k, y: anchor.y + dy * k, z: anchor.z + dz * k }; }
   }
   return result;
+}
+
+/** Minimum gap between two workspace bounding spheres (or discs in 2D) so galaxies and rings do not collide. */
+export const WORKSPACE_GAP = 180;
+
+/**
+ * Dynamically shifts entire workspace galaxies apart when their bounding spheres (plus halo gap)
+ * overlap. Each workspace's internal node arrangement is preserved verbatim, pinned workspace hubs
+ * stay fixed, and the universe re-centers around its original centroid.
+ */
+export function separateWorkspaces(
+  data: MapData,
+  positions: Record<string, Position>,
+  flat: boolean,
+  pins: Record<string, Position> = {},
+  gap = WORKSPACE_GAP,
+): Record<string, Position> {
+  const byWs = new Map<string, MapNode[]>();
+  const hubByWs = new Map<string, MapNode>();
+  for (const node of data.nodes) {
+    let list = byWs.get(node.workspaceId);
+    if (!list) { list = []; byWs.set(node.workspaceId, list); }
+    list.push(node);
+    if (node.kind === "workspace") hubByWs.set(node.workspaceId, node);
+  }
+  if (byWs.size < 2) return positions;
+
+  const galaxies: { id: string; nodes: MapNode[]; cx: number; cy: number; cz: number; origX: number; origY: number; origZ: number; radius: number; pinned: boolean }[] = [];
+  for (const id of [...byWs.keys()].sort()) {
+    const nodes = byWs.get(id)!;
+    const hub = hubByWs.get(id);
+    const hp = hub ? positions[hub.id] : undefined;
+    let cx = 0, cy = 0, cz = 0;
+    if (hp) {
+      cx = hp.x; cy = hp.y; cz = flat ? 0 : hp.z;
+    } else {
+      let count = 0;
+      for (const n of nodes) {
+        const p = positions[n.id];
+        if (!p) continue;
+        cx += p.x; cy += p.y; cz += flat ? 0 : p.z;
+        count++;
+      }
+      if (!count) continue;
+      cx /= count; cy /= count; cz /= count;
+    }
+    let radius = 0;
+    for (const n of nodes) {
+      if (n.kind === "workspace") continue;
+      const p = positions[n.id];
+      if (!p) continue;
+      const d = Math.hypot(p.x - cx, p.y - cy, (flat ? 0 : p.z) - cz);
+      if (d > radius) radius = d;
+    }
+    // Match the minimum orbital ring/halo radius in atmosphere.ts (180).
+    radius = Math.max(180, radius);
+    galaxies.push({ id, nodes, cx, cy, cz, origX: cx, origY: cy, origZ: cz, radius, pinned: !!(hub && pins[hub.id]) });
+  }
+  if (galaxies.length < 2) return positions;
+
+  const anyPinned = galaxies.some(g => g.pinned);
+  const meanX = galaxies.reduce((s, g) => s + g.origX, 0) / galaxies.length;
+  const meanY = galaxies.reduce((s, g) => s + g.origY, 0) / galaxies.length;
+  const meanZ = galaxies.reduce((s, g) => s + g.origZ, 0) / galaxies.length;
+
+  let moved = false;
+  for (let iter = 0; iter < 48; iter++) {
+    let iterMoved = false;
+    for (let i = 0; i < galaxies.length; i++) {
+      for (let j = i + 1; j < galaxies.length; j++) {
+        const a = galaxies[i], b = galaxies[j];
+        if (a.pinned && b.pinned) continue;
+        let dx = b.cx - a.cx, dy = b.cy - a.cy, dz = flat ? 0 : b.cz - a.cz;
+        let dist = Math.hypot(dx, dy, dz);
+        const minDist = a.radius + b.radius + gap;
+        if (dist >= minDist) continue;
+        if (dist < 1e-3) {
+          const seed = hash(`${a.id}:${b.id}`);
+          const angle = (seed / 0xffffffff) * Math.PI * 2;
+          dx = Math.cos(angle); dy = Math.sin(angle); dz = flat ? 0 : ((seed >>> 8) % 1000) / 1000 - 0.5;
+          dist = Math.hypot(dx, dy, dz) || 1;
+        }
+        const push = minDist - dist;
+        const nx = dx / dist, ny = dy / dist, nz = dz / dist;
+        const wa = a.pinned ? 0 : b.pinned ? 1 : 0.5;
+        const wb = b.pinned ? 0 : a.pinned ? 1 : 0.5;
+        a.cx -= nx * push * wa; a.cy -= ny * push * wa; a.cz -= nz * push * wa;
+        b.cx += nx * push * wb; b.cy += ny * push * wb; b.cz += nz * push * wb;
+        iterMoved = true; moved = true;
+      }
+    }
+    if (!iterMoved) break;
+  }
+  if (!moved) return positions;
+
+  const shiftX = anyPinned ? 0 : meanX - galaxies.reduce((s, g) => s + g.cx, 0) / galaxies.length;
+  const shiftY = anyPinned ? 0 : meanY - galaxies.reduce((s, g) => s + g.cy, 0) / galaxies.length;
+  const shiftZ = anyPinned || flat ? 0 : meanZ - galaxies.reduce((s, g) => s + g.cz, 0) / galaxies.length;
+
+  const next: Record<string, Position> = { ...positions };
+  for (const g of galaxies) {
+    const ox = g.cx + shiftX - g.origX, oy = g.cy + shiftY - g.origY, oz = flat ? 0 : g.cz + shiftZ - g.origZ;
+    if (Math.abs(ox) < 1e-6 && Math.abs(oy) < 1e-6 && Math.abs(oz) < 1e-6) continue;
+    for (const n of g.nodes) {
+      const p = positions[n.id];
+      if (!p || (pins[n.id] && n.kind !== "workspace")) continue;
+      next[n.id] = { x: p.x + ox, y: p.y + oy, z: flat ? 0 : p.z + oz };
+    }
+  }
+  return next;
 }
 
 export function propertyGroup(node: MapNode, property?: MapProperty): string {

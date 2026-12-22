@@ -106,6 +106,7 @@ export function CanvasStudioModals({
             onAutoSave={(res) => {
               const live = itemsRef.current.find((i) => i.id === paperTarget.item.id) ?? paperTarget.item;
               const prevMeta = parseJsonObj(live.metaJson);
+              delete prevMeta.previewDirty;
               const [pw, ph] = PAPER_DIMS[res.pageSize];
               const nextH = Math.round((live.w - PAPER_CHROME_X) * (ph / pw)) + PAPER_CHROME_Y;
               canvas.apply([
@@ -120,6 +121,8 @@ export function CanvasStudioModals({
                       ...prevMeta,
                       strokesHash: res.strokesHash,
                       pageSize: res.pageSize,
+                      template: res.template,
+                      tone: res.tone,
                       pageCount: res.pageCount,
                       transcript: res.transcript,
                     }),
@@ -130,6 +133,7 @@ export function CanvasStudioModals({
             onSave={async (res) => {
               const live = itemsRef.current.find((i) => i.id === paperTarget.item.id) ?? paperTarget.item;
               const prevMeta = parseJsonObj(live.metaJson);
+              delete prevMeta.previewDirty;
               const [pw, ph] = PAPER_DIMS[res.pageSize];
               const nextH = Math.round((live.w - PAPER_CHROME_X) * (ph / pw)) + PAPER_CHROME_Y;
               canvas.commit([
@@ -144,6 +148,8 @@ export function CanvasStudioModals({
                       ...prevMeta,
                       strokesHash: res.strokesHash,
                       pageSize: res.pageSize,
+                      template: res.template,
+                      tone: res.tone,
                       pageCount: res.pageCount,
                       transcript: res.transcript,
                     }),

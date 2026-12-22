@@ -24,9 +24,9 @@ export function WorkspaceCanvas({ page }: { page: Page }) {
 }
 
 /** What each page card shows, read live from the page itself and refreshed when the window comes back into focus. */
-function useCanvasPages(ids: string[]) {
+function useCanvasPages(ids: string[], loaded: boolean) {
   const [byId, setById] = useState<ReadonlyMap<string, Page | null>>(new Map());
-  const [settled, setSettled] = useState(false);
+  const [settledKey, setSettledKey] = useState<string | null>(null);
   const key = ids.join(",");
 
   const read = useCallback(async (wanted: string[]) => {
@@ -39,18 +39,19 @@ function useCanvasPages(ids: string[]) {
   }, []);
 
   useEffect(() => {
+    if (!loaded) return;
     let alive = true;
     const wanted = key ? key.split(",") : [];
-    void read(wanted).then(() => alive && setSettled(true));
+    void read(wanted).then(() => alive && setSettledKey(key));
     const onFocus = () => void read(wanted);
     window.addEventListener("focus", onFocus);
     return () => {
       alive = false;
       window.removeEventListener("focus", onFocus);
     };
-  }, [key, read]);
+  }, [key, loaded, read]);
 
-  return { byId, settled };
+  return { byId, settled: loaded && settledKey === key };
 }
 
 function BoardPage({ page }: { page: Page }) {
@@ -60,7 +61,7 @@ function BoardPage({ page }: { page: Page }) {
 
   const pageIds = useMemo(() => (canvas.data?.items ?? []).flatMap((i) => (i.kind === "page" && i.pageId ? [i.pageId] : [])), [canvas.data]);
   const taken = useMemo(() => new Set([page.id, ...pageIds]), [page.id, pageIds]);
-  const { byId, settled } = useCanvasPages(pageIds);
+  const { byId, settled } = useCanvasPages(pageIds, canvas.data !== null);
   const cards = useMemo(() => {
     const live = new Map<string, unknown>();
     for (const [id, p] of byId) if (p && !p.deletedAt) live.set(id, p);

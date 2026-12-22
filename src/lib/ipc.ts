@@ -99,7 +99,7 @@ async function track<T>(pending: Promise<T>): Promise<T> {
 
 export const ipc = {
   calendarSnapshot: (workspaceId:string,from:string,to:string,calendarIds?:string[]) => call<{collections:Page[];events:CalendarEvent[];occurrences:CalendarOccurrence[];truncated:boolean;invalid:number}>("calendar_snapshot",{workspaceId,from,to,calendarIds}),
-  calendarCreate: (workspaceId:string,title:string) => call<Page>("calendar_create",{workspaceId,title}),
+  calendarCreate: (workspaceId:string,title:string,parentId?:string|null) => call<Page>("calendar_create",{workspaceId,title,parentId:parentId??null}),
   calendarImport: (workspaceId:string,events:{title:string;data:CalendarSchedule}[]) => call<CalendarEvent[]>("calendar_import",{workspaceId,events:events.map(event=>({...event,workspaceId}))}),
   calendarSave: async (input:{workspaceId:string;pageId?:string;revision?:number;title:string;data:CalendarSchedule;splitDate?:string;templateId?:string}) => {
     const {flushAllEditors}=await import("../features/editor/flushRegistry");

@@ -3,19 +3,37 @@ import { Icon } from "../../components/Icon";
 import { READ_ONLY } from "../../lib/access";
 import { performEdit, redoEdit, undoEdit } from "./editor";
 import type { MapData } from "./model";
-import { useNodeMap } from "./store";
+import { useNodeMap, type HistoryEntry } from "./store";
 
-/** Undo and redo for map edits, as icon buttons in the tool rail. Ctrl+Z works while the map has focus. */
+const historyAction = (entry: HistoryEntry | undefined) => {
+  if (!entry) return "";
+  if (entry.kind === "edit") return "map edit";
+  return entry.after === null ? "unpin node" : "move node";
+};
+
+/** Undo and redo for map edits and node pins, as icon buttons in the tool rail. Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y work while the map has focus. */
 export function MapHistory() {
   const undo=useNodeMap(s=>s.undo),redo=useNodeMap(s=>s.redo),busy=useNodeMap(s=>s.editBusy);
+  const nextUndo=undo[undo.length-1],nextRedo=redo[redo.length-1];
+  const undoDisabled=busy||!nextUndo||(READ_ONLY&&nextUndo.kind==="edit");
+  const redoDisabled=busy||!nextRedo||(READ_ONLY&&nextRedo.kind==="edit");
   useEffect(()=>{
-    const onKey=(e:KeyboardEvent)=>{if(READ_ONLY||(!e.ctrlKey&&!e.metaKey)||e.key.toLowerCase()!=="z"||!document.activeElement?.closest(".node-map")||(e.target as Element).closest("input,textarea,select,[contenteditable=true]")||document.querySelector("dialog[open]"))return;e.preventDefault();e.stopPropagation();void (e.shiftKey?redoEdit():undoEdit());};
+    const onKey=(e:KeyboardEvent)=>{
+      if(!e.ctrlKey&&!e.metaKey)return;
+      const k=e.key.toLowerCase();
+      const isUndo=k==="z"&&!e.shiftKey,isRedo=(k==="z"&&e.shiftKey)||(k==="y"&&!e.shiftKey);
+      if((!isUndo&&!isRedo)||!document.activeElement?.closest(".node-map")||(e.target as Element).closest("input,textarea,select,[contenteditable=true]")||document.querySelector("dialog[open]"))return;
+      const state=useNodeMap.getState();
+      const entry=isUndo?state.undo[state.undo.length-1]:state.redo[state.redo.length-1];
+      if(READ_ONLY&&entry?.kind==="edit")return;
+      e.preventDefault();e.stopPropagation();void (isRedo?redoEdit():undoEdit());
+    };
     document.addEventListener("keydown",onKey,true);return()=>document.removeEventListener("keydown",onKey,true);
   },[]);
-  if(READ_ONLY||(!undo.length&&!redo.length))return null;
+  const undoLabel=historyAction(nextUndo),redoLabel=historyAction(nextRedo);
   return <div className="map-rail-group" role="group" aria-label="Map edit history">
-    <button type="button" className="map-icon-btn" aria-label="Undo map edit" title="Undo map edit (Ctrl+Z)" disabled={busy||!undo.length} onClick={()=>void undoEdit()}><Icon name="undo"/></button>
-    <button type="button" className="map-icon-btn" aria-label="Redo map edit" title="Redo map edit (Ctrl+Shift+Z)" disabled={busy||!redo.length} onClick={()=>void redoEdit()}><Icon name="redo"/></button>
+    <button type="button" className="map-icon-btn" aria-label="Undo map edit" title={undoLabel?`Undo ${undoLabel} (Ctrl+Z)`:"Undo (Ctrl+Z)"} disabled={undoDisabled} onClick={()=>void undoEdit()}><Icon name="undo"/></button>
+    <button type="button" className="map-icon-btn" aria-label="Redo map edit" title={redoLabel?`Redo ${redoLabel} (Ctrl+Shift+Z / Ctrl+Y)`:"Redo (Ctrl+Shift+Z / Ctrl+Y)"} disabled={redoDisabled} onClick={()=>void redoEdit()}><Icon name="redo"/></button>
   </div>;
 }
 

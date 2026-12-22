@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import FullCalendar, {
   type CalendarRef,
   type EventInput,
@@ -18,7 +17,7 @@ import "@fullcalendar/react/themes/monarch/theme.css";
 import { DateTime } from "luxon";
 import { ipc, toAppError } from "../../lib/ipc";
 import { READ_ONLY } from "../../lib/access";
-import { Icon } from "../../components/Icon";
+import { Icon, iconCharacter } from "../../components/Icon";
 import { TimezoneField } from "../../components/TimezoneField";
 import { syncDialog } from "../../lib/dialog";
 import { useWorkspace } from "../../stores/workspace";
@@ -204,7 +203,8 @@ function Sources({
                 if (!workspaceId) return;
                 setBusy(true);
                 try {
-                  const p = await ipc.calendarCreate(workspaceId, name.trim());
+                  const parentId = useWorkspace.getState().selectedPageId;
+                  const p = await ipc.calendarCreate(workspaceId, name.trim(), parentId);
                   add({ kind: "calendar", pageId: p.id, label: p.title });
                   setName("");
                   calendarChanged();
@@ -384,19 +384,46 @@ export function CalendarBlock({
   const timedView = config.view === "timeGridDay" || config.view === "timeGridWeek";
   const { today, day, setDay } = useCalendarDay(config.timezone);
   const calendarNow = useMemo(() => () => new Date(), [today, config.timezone]);
-  const [dayCells, setDayCells] = useState<Map<HTMLElement, string>>(() => new Map());
+  const dayCellsRef = useRef<Map<HTMLElement, string>>(new Map());
+  const dayRef = useRef(day);
+  dayRef.current = day;
   const mountDayCell = useCallback(({ el }: { el: HTMLElement }) => {
     const date = el.getAttribute("data-date");
-    if (date) setDayCells((cells) => new Map(cells).set(el, date));
+    if (!date) return;
+    dayCellsRef.current.set(el, date);
+    el.toggleAttribute("data-selected", date === dayRef.current);
+    const host = el.firstElementChild ?? el;
+    if (host.querySelector(".calendar-day-add")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "calendar-day-add";
+    btn.dataset.addDate = date;
+    btn.disabled = READ_ONLY;
+    btn.setAttribute("aria-label", `Add event on ${date}`);
+    btn.setAttribute("data-tooltip", "Add event");
+    const stop = (e: Event) => e.stopPropagation();
+    btn.addEventListener("pointerdown", stop);
+    btn.addEventListener("mousedown", stop);
+    const icon = document.createElement("i");
+    icon.className = "app-icon";
+    icon.dataset.icon = "plus";
+    icon.dataset.glyph = iconCharacter("plus");
+    icon.dataset.fallback = "+";
+    icon.setAttribute("aria-hidden", "true");
+    icon.style.cssText = "width:12px;height:12px;font-size:12px";
+    btn.append(icon);
+    host.append(btn);
   }, []);
   const unmountDayCell = useCallback(({ el }: { el: HTMLElement }) => {
-    setDayCells((cells) => { const next = new Map(cells); next.delete(el); return next; });
+    dayCellsRef.current.delete(el);
+    el.querySelector(".calendar-day-add")?.remove();
   }, []);
   const [narrow, setNarrow] = useState(false);
   const displayView = narrow && !timedView ? "listWeek" : config.view;
   const [limit, setLimit] = useState(1000);
   const [truncated, setTruncated] = useState(false);
   const [full, setFull] = useState(false);
+  const [agendaOpen, setAgendaOpen] = useState(false);
   const [databaseEdit, setDatabaseEdit] = useState<DisplayItem | null>(null);
   const [dateDraft, setDateDraft] = useState("");
   const [dateBusy, setDateBusy] = useState(false);
@@ -411,7 +438,10 @@ export function CalendarBlock({
   }, [today, day, range.from, range.to]);
   const root = useRef<HTMLDivElement>(null);
   const fullRef = useRef<HTMLDialogElement>(null);
+  const agendaRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const hasConfiguredSources = useRef(config.sources.length > 0);
+  if (config.sources.length > 0) hasConfiguredSources.current = true;
   const reload = useCallback(() => setVersion((n) => n + 1), []);
   useEffect(() => {
     window.addEventListener("calendar-changed", reload);
@@ -429,6 +459,9 @@ export function CalendarBlock({
     if (fullRef.current) syncDialog(fullRef.current, full);
   }, [full]);
   useEffect(() => {
+    if (agendaRef.current) syncDialog(agendaRef.current, agendaOpen);
+  }, [agendaOpen]);
+  useEffect(() => {
     ref.current?.getApi().changeView(displayView);
   }, [displayView]);
   useEffect(() => {
@@ -445,6 +478,27 @@ export function CalendarBlock({
           .filter((s) => s.kind === "calendar")
           .map((s) => s.pageId),
       );
+      if (
+        alive &&
+        !READ_ONLY &&
+        config.sources.length === 0 &&
+        !hasConfiguredSources.current &&
+        snap.collections.length > 0
+      ) {
+        hasConfiguredSources.current = true;
+        const first = snap.collections[0];
+        update({
+          sources: [
+            {
+              kind: "calendar",
+              pageId: first.id,
+              label: first.title,
+              color: COLORS[0],
+            },
+          ],
+        });
+        return;
+      }
       if (!alive) return;
       setSnapshot(snap);
       const next: DisplayItem[] = [];
@@ -630,33 +684,44 @@ export function CalendarBlock({
       ),
     [items, hidden, hideCompleted, query],
   );
-  const dayItems = visible.filter((i) => {
-    const start = i.input.allDay
-      ? String(i.input.start).slice(0, 10)
-      : DateTime.fromISO(String(i.input.start))
-          .setZone(config.timezone)
-          .toISODate()!;
-    const end = i.input.allDay
-      ? addDays(String(i.input.end).slice(0, 10), -1)
-      : DateTime.fromISO(String(i.input.end))
-          .setZone(config.timezone)
-          .toISODate()!;
-    return start <= day && end >= day;
-  });
-  const summary = daySummary(
-    dayItems
-      .filter((i) => i.native)
-      .map((i) => ({
-        start: String(i.input.start),
-        end: String(i.input.end),
-        allDay: i.input.allDay,
-        busy: i.native!.data.busy,
-        completed: i.native!.data.completed,
-      })),
-    day,
-    config.timezone,
-    config.workStart,
-    config.workEnd,
+  const coversDay = useCallback(
+    (i: DisplayItem, target: string) => {
+      const start = i.input.allDay
+        ? String(i.input.start).slice(0, 10)
+        : DateTime.fromISO(String(i.input.start))
+            .setZone(config.timezone)
+            .toISODate()!;
+      const end = i.input.allDay
+        ? addDays(String(i.input.end).slice(0, 10), -1)
+        : DateTime.fromISO(String(i.input.end))
+            .setZone(config.timezone)
+            .toISODate()!;
+      return start <= target && end >= target;
+    },
+    [config.timezone],
+  );
+  const dayItems = useMemo(
+    () => visible.filter((i) => coversDay(i, day)),
+    [visible, coversDay, day],
+  );
+  const summary = useMemo(
+    () =>
+      daySummary(
+        dayItems
+          .filter((i) => i.native)
+          .map((i) => ({
+            start: String(i.input.start),
+            end: String(i.input.end),
+            allDay: i.input.allDay,
+            busy: i.native!.data.busy,
+            completed: i.native!.data.completed,
+          })),
+        day,
+        config.timezone,
+        config.workStart,
+        config.workEnd,
+      ),
+    [dayItems, day, config.timezone, config.workStart, config.workEnd],
   );
   const events = useMemo(() => visible.map((i) => i.input), [visible]);
   const dayRows = useMemo(() => {
@@ -713,21 +778,94 @@ export function CalendarBlock({
     if (next < range.from || next >= range.to)
       ref.current?.getApi().gotoDate(next);
   };
-  const goToToday = () => {
+  const scrollToNow = useCallback(
+    (api = ref.current?.getApi()) => {
+      if (!api) return;
+      const now = DateTime.local().setZone(config.timezone);
+      const target = now.hour > 0 ? now.minus({ hours: 1 }) : now.startOf("day");
+      const timeStr = target.toFormat("HH:mm:ss");
+      requestAnimationFrame(() => api.scrollToTime(timeStr));
+    },
+    [config.timezone],
+  );
+  const goToToday = useCallback(() => {
     const next = currentCalendarDay(config.timezone);
     setDay(next);
-    ref.current?.getApi().gotoDate(next);
-  };
+    const api = ref.current?.getApi();
+    api?.gotoDate(next);
+    if (timedView) scrollToNow(api);
+  }, [config.timezone, setDay, timedView, scrollToNow]);
+  const goToTodayRef = useRef(goToToday);
+  goToTodayRef.current = goToToday;
+  const headerToolbar = useMemo(
+    () => ({ start: "title", center: "", end: "prev,next jumpToday" }),
+    [],
+  );
+  const businessHours = useMemo(
+    () => ({
+      daysOfWeek: [1, 2, 3, 4, 5],
+      startTime: config.workStart,
+      endTime: config.workEnd,
+    }),
+    [config.workStart, config.workEnd],
+  );
+  const calendarButtons = useMemo(
+    () => ({
+      prev: { iconContent: () => <Icon name="chevronLeft" size={20} /> },
+      next: { iconContent: () => <Icon name="chevron" size={20} /> },
+      prevYear: { iconContent: () => <Icon name="chevronDoubleLeft" size={20} /> },
+      nextYear: { iconContent: () => <Icon name="chevronDoubleRight" size={20} /> },
+      jumpToday: {
+        text: timedView ? "Now" : "Today",
+        click: () => goToTodayRef.current(),
+      },
+    }),
+    [timedView],
+  );
   useEffect(() => {
-    dayCells.forEach((date, el) =>
+    if (!timedView) return;
+    scrollToNow();
+  }, [timedView, scrollToNow]);
+  useEffect(() => {
+    dayCellsRef.current.forEach((date, el) =>
       el.toggleAttribute("data-selected", date === day),
     );
-  }, [dayCells, day]);
+  }, [day]);
   const add = (start = day, end?: string, allDay = true) => {
     const calendarId =
+      config.sources.find(
+        (s) => s.kind === "calendar" && !hidden.has(sourceKey(s)),
+      )?.pageId ??
       config.sources.find((s) => s.kind === "calendar")?.pageId ??
       snapshot?.collections[0]?.id;
-    useCalendarComposer.getState().show({ calendarId, start, end, allDay });
+    useCalendarComposer.getState().show({
+      calendarId,
+      start,
+      end,
+      allDay,
+      parentPageId: useWorkspace.getState().selectedPageId,
+      onSaved: (savedCalendarId, savedCalendarTitle) => {
+        if (
+          READ_ONLY ||
+          config.sources.some(
+            (s) => s.kind === "calendar" && s.pageId === savedCalendarId,
+          )
+        )
+          return;
+        hasConfiguredSources.current = true;
+        update({
+          sources: [
+            ...config.sources,
+            {
+              kind: "calendar",
+              pageId: savedCalendarId,
+              label: savedCalendarTitle,
+              color: COLORS[config.sources.length % COLORS.length],
+            },
+          ],
+        });
+      },
+    });
   };
   const move = async (info: EventDropInfo | EventResizeDoneInfo) => {
     const item = items.find((i) => i.input.id === info.event.id);
@@ -959,6 +1097,25 @@ export function CalendarBlock({
         className="calendar-surface"
         aria-busy={loading}
         onClick={(e) => {
+          if (!(e.target instanceof Element)) return;
+          const addBtn = e.target.closest<HTMLButtonElement>(".calendar-day-add");
+          if (addBtn) {
+            const addDate = addBtn.dataset.addDate;
+            if (addDate && !READ_ONLY) {
+              e.preventDefault();
+              e.stopPropagation();
+              setDay(addDate);
+              add(addDate);
+            }
+            return;
+          }
+          if (e.target.closest("[data-cal-event], button, a")) return;
+          const date = e.target
+            .closest<HTMLElement>('[role="cell"][data-date]')
+            ?.getAttribute("data-date");
+          if (date) setDay(date.slice(0, 10));
+        }}
+        onDoubleClick={(e) => {
           if (
             !(e.target instanceof Element) ||
             e.target.closest("[data-cal-event], button, a")
@@ -966,8 +1123,12 @@ export function CalendarBlock({
             return;
           const date = e.target
             .closest<HTMLElement>('[role="cell"][data-date]')
-            ?.getAttribute("data-date");
-          if (date) setDay(date.slice(0, 10));
+            ?.getAttribute("data-date")
+            ?.slice(0, 10);
+          if (date && visible.some((i) => coversDay(i, date))) {
+            setDay(date);
+            setAgendaOpen(true);
+          }
         }}
         onPointerOver={(e) => linkEvent(e.currentTarget, e.target, true)}
         onPointerOut={(e) => {
@@ -982,15 +1143,9 @@ export function CalendarBlock({
           plugins={PLUGINS}
           initialView={displayView}
           initialDate={initialDate}
-          height={timedView ? (expanded ? 720 : config.height) : expanded || narrow ? "auto" : config.height}
-          headerToolbar={{ start: "prev,next jumpToday", center: "title", end: "" }}
-          buttons={{
-            prev: { iconContent: () => <Icon name="chevronLeft" size={20} /> },
-            next: { iconContent: () => <Icon name="chevron" size={20} /> },
-            prevYear: { iconContent: () => <Icon name="chevronDoubleLeft" size={20} /> },
-            nextYear: { iconContent: () => <Icon name="chevronDoubleRight" size={20} /> },
-            jumpToday: { text: "Today", click: goToToday },
-          }}
+          height={expanded && !narrow ? "100%" : timedView ? config.height : narrow ? "auto" : config.height}
+          headerToolbar={headerToolbar}
+          buttons={calendarButtons}
           popoverCloseContent={() => <Icon name="close" size={20} />}
           now={calendarNow}
           timeZone={config.timezone}
@@ -1008,17 +1163,14 @@ export function CalendarBlock({
           scrollTime={config.workStart}
           selectMinDistance={5}
           nowIndicator
-          dayMaxEvents={3}
-          businessHours={{
-            daysOfWeek: [1, 2, 3, 4, 5],
-            startTime: config.workStart,
-            endTime: config.workEnd,
-          }}
+          dayMaxEvents={2}
+          businessHours={businessHours}
           select={(info) => add(info.startStr, info.endStr, info.allDay)}
           dateClick={(info) => setDay(info.dateStr.slice(0, 10))}
-          eventDidMount={({ el, event }) => {
+          eventDidMount={({ el, event, timeText }) => {
             el.dataset.calEvent = event.id;
-            watchLabel(el, event.title);
+            const tooltip = timeText ? `${timeText} · ${event.title}` : event.title;
+            watchLabel(el, tooltip);
           }}
           eventWillUnmount={({ el }) => unwatchLabel(el)}
           dayCellDidMount={mountDayCell}
@@ -1071,16 +1223,6 @@ export function CalendarBlock({
         {drawerItems.length > drawerLimit && <button type="button" className="btn" onClick={() => setDrawerLimit((n) => n + 100)}>Show more tasks ({drawerItems.length - drawerLimit})</button>}
       </aside>}
       </div>
-      {[...dayCells].map(([cell, date]) => createPortal(
-        <button type="button" className="calendar-day-add" disabled={READ_ONLY}
-          aria-label={`Add event on ${DateTime.fromISO(date).toLocaleString(DateTime.DATE_FULL)}`}
-          title="Add event"
-          onPointerDown={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDay(date); add(date); }}>
-          <Icon name="plus" size={12} />
-        </button>, cell.firstElementChild ?? cell, date,
-      ))}
       <section className="calendar-day" aria-label="Selected day">
         <header className="calendar-day-head">
           <button
@@ -1138,11 +1280,11 @@ export function CalendarBlock({
             type="button"
             className="icon-btn"
             aria-label="Open daily note"
-            title="Open daily note"
+            data-tooltip="Open daily note"
             disabled={READ_ONLY}
             onClick={() => void openDailyNote(DateTime.fromISO(day).toJSDate())}
           >
-            <Icon name="note" />
+            <Icon name="page" />
           </button>
           <button
             type="button"
@@ -1410,6 +1552,161 @@ export function CalendarBlock({
             ))}
           </ul>
         </details>
+      )}
+      {!expanded && (
+        <dialog
+          ref={agendaRef}
+          className="palette calendar-agenda-dialog"
+          closedby="any"
+          aria-label="Day agenda"
+          onClick={(e) => {
+            if ("closedBy" in HTMLDialogElement.prototype || e.target !== e.currentTarget) return;
+            const r = e.currentTarget.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+              setAgendaOpen(false);
+          }}
+          onCancel={(e) => {
+            e.preventDefault();
+            setAgendaOpen(false);
+          }}
+          onClose={() => setAgendaOpen(false)}
+        >
+          <header className="calendar-agenda-head">
+            <div className="calendar-agenda-title">
+              <Icon name="calendar" size={18} />
+              <div>
+                <h2>
+                  {DateTime.fromISO(day).toLocaleString({
+                    weekday: "long",
+                    month: "long",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                </h2>
+                <span className="calendar-agenda-sub">
+                  {dayRows.length === 1 ? "1 event" : `${dayRows.length} events`}
+                  {summary.busyMinutes > 0
+                    ? ` · ${(summary.busyMinutes / 60).toFixed(1)} h planned`
+                    : ""}
+                </span>
+              </div>
+            </div>
+            <div className="calendar-agenda-nav">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Previous day"
+                data-tooltip="Previous day"
+                onClick={() => goToDay(addDays(day, -1))}
+              >
+                <Icon name="back" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Next day"
+                data-tooltip="Next day"
+                onClick={() => goToDay(addDays(day, 1))}
+              >
+                <Icon name="forward" size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close day agenda"
+                data-tooltip="Close (Esc)"
+                onClick={() => setAgendaOpen(false)}
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          </header>
+          <div className="calendar-agenda-body">
+            {dayRows.length === 0 ? (
+              <p className="calendar-agenda-empty">No events scheduled for this day.</p>
+            ) : (
+              <ul className="calendar-agenda-list">
+                {dayRows.map(({ item, time, note, overlapping }) => (
+                  <li key={item.input.id}>
+                    <button
+                      type="button"
+                      className="calendar-agenda-item"
+                      data-completed={item.native?.data.completed || undefined}
+                      onClick={() => {
+                        setAgendaOpen(false);
+                        if (item.native && !READ_ONLY)
+                          useCalendarComposer
+                            .getState()
+                            .show({ event: item.native, occurrence: item.occurrence });
+                        else
+                          void useWorkspace
+                            .getState()
+                            .openPage(item.native?.pageId ?? item.row!.pageId);
+                      }}
+                    >
+                      <i
+                        aria-hidden="true"
+                        className="calendar-legend-dot"
+                        style={{
+                          background: String(
+                            item.input.color ?? item.source.color ?? "",
+                          ),
+                        }}
+                      />
+                      <div className="calendar-agenda-content">
+                        <div className="calendar-agenda-row-top">
+                          <span className="calendar-agenda-name">
+                            {item.input.title || "Untitled"}
+                          </span>
+                          <span className="calendar-agenda-time">{time}</span>
+                        </div>
+                        {(note || overlapping || item.native?.data.location || item.native?.notes) && (
+                          <div className="calendar-agenda-meta">
+                            {item.native?.data.location && (
+                              <span className="calendar-agenda-location">
+                                <Icon name="minimap" size={12} />
+                                {item.native.data.location}
+                              </span>
+                            )}
+                            {note && <span className="calendar-agenda-chip">{note}</span>}
+                            {overlapping && (
+                              <span className="calendar-agenda-chip is-warn">Overlaps</span>
+                            )}
+                            {item.native?.notes && (
+                              <p className="calendar-agenda-notes">{item.native.notes}</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <footer className="calendar-agenda-foot">
+            {!READ_ONLY && (
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => {
+                  setAgendaOpen(false);
+                  add(day, undefined, true);
+                }}
+              >
+                <Icon name="plus" size={15} />
+                <span>Add event</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => setAgendaOpen(false)}
+            >
+              Close
+            </button>
+          </footer>
+        </dialog>
       )}
       {!expanded && (
         <dialog

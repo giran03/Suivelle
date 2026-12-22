@@ -44,6 +44,8 @@ const STATIC_ITEMS: SettingsSearchItem[] = [
   { id: "spellcheck", page: "editor", title: "Spellcheck", hint: "Check spelling as you write in pages and synced blocks.", keywords: "spellcheck spelling grammar editor writing", scope: "device", selector: '[aria-label="Spellcheck"]' },
   { id: "canvas-sticky", page: "editor", title: "Double-click to create a sticky note", hint: "Create a sticky note on empty canvas space.", keywords: "canvas sticky note double click board", scope: "device", selector: '[aria-label="Double-click to create a sticky note"]' },
   { id: "canvas-zoom", page: "editor", title: "Zoom-out skeletons and placeholders", hint: "Simplify distant canvas items when zoomed out.", keywords: "canvas zoom placeholders skeletons performance", scope: "device", selector: '[aria-label="Zoom-out skeletons and placeholders"]' },
+  { id: "node-map-hops", page: "editor", title: "Neighborhood depth (hops)", hint: "How many connection steps away from a focused page stay lit in the Node Map.", keywords: "node map hops neighborhood depth focus graph connections", scope: "device", selector: '[aria-label="Neighborhood depth"]' },
+  { id: "node-map-overlap", page: "editor", title: "Prevent overlapping workspaces", hint: "Dynamically space workspace galaxies apart in the Node Map.", keywords: "node map overlap spacing gap galaxies workspaces separate collision", scope: "device", selector: '[aria-label="Prevent overlapping workspaces"]' },
 
   // Shortcuts & Input
   { id: "shortcuts-overview", page: "keyboard", title: "Keyboard & mouse shortcuts", hint: "Customize bindings, conflicts, and test input.", keywords: "shortcuts keybindings hotkeys mouse buttons focus", scope: "device", selector: '[aria-label="Filter shortcuts"]' },

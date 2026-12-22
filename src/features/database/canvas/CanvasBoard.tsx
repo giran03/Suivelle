@@ -241,7 +241,7 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
   }, []);
   const { vp, vpRef, jump, animateTo, zoomBy, cancel } = useViewportMotion(stored.current ?? DEFAULT_VIEWPORT, applyCameraDom);
   useEffect(() => () => window.clearTimeout(movingTimer.current), []);
-  const framed = useRef(!!stored.current);
+  const framed = useRef(scopeKind === "board" ? false : !!stored.current);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const sizeRef = useRef(size);
   sizeRef.current = size;
@@ -529,8 +529,12 @@ export function CanvasBoard({ scopeId, scopeKind = "view", canvas, ready, awaiti
     // Wait for cards that are about to be placed before framing what is there.
     if (!items.length && awaitingPlacement) return;
     framed.current = true;
+    if (scopeKind === "board") {
+      const id = requestAnimationFrame(() => fitAll());
+      return () => cancelAnimationFrame(id);
+    }
     fitAll(true);
-  }, [canvas.data, ready, awaitingPlacement, items.length, fitAll]);
+  }, [canvas.data, ready, awaitingPlacement, items.length, size.w, scopeKind, fitAll]);
 
   // The wheel zooms at the pointer, easing to the new zoom (a pinch arrives the same way, as Ctrl + wheel).
   // Shift + wheel pans sideways and Alt + wheel pans up and down; dragging with Space or the Hand tool pans freely.
@@ -841,7 +845,7 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
     const world = worldRef.current;
     if (!world) return;
     const all = itemsRef.current;
-    const picked = explicit ?? (selItems.length ? selItems : null);
+    const picked = explicit ?? (selItems.length >= 2 ? selItems : null);
     let scope = all;
     if (picked) {
       // A selected frame brings its children along.
@@ -1279,11 +1283,23 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         h = Math.max(minH, Math.round((w * d.start.h) / d.start.w));
         w = Math.max(minW, Math.round((h * d.start.w) / d.start.h));
       }
+      const prevW = d.w;
+      const prevH = d.h;
       d.w = w;
       d.h = h;
       if (d.el) {
         d.el.style.width = `${w}px`;
         d.el.style.height = `${h}px`;
+        if ((w !== prevW || h !== prevH) && !moveRafRef.current) {
+          moveRafRef.current = requestAnimationFrame(() => {
+            moveRafRef.current = 0;
+            const cur = drag.current;
+            if (cur?.mode === "resize") {
+              const overrides = new Map<string, Box>([[cur.start.id, { x: cur.start.x, y: cur.start.y, w: cur.w, h: cur.h }]]);
+              syncEdgesDom(undefined, 0, 0, overrides);
+            }
+          });
+        }
       } else {
         canvas.apply([{ op: "upsert_item", item: { ...d.start, w, h } }]);
       }
@@ -1296,21 +1312,38 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
   };
 
   const syncEdgesDom = useCallback(
-    (moving?: ReadonlyMap<string, CanvasItem>, dx = 0, dy = 0) => {
+    (moving?: ReadonlyMap<string, CanvasItem>, dx = 0, dy = 0, overrides?: ReadonlyMap<string, Box>) => {
       const world = worldRef.current;
       if (!world) return;
-      const movedBox = moving && moving.size > 0 ? bounds([...moving.values()]) : null;
-      const liveMovedBox = movedBox ? { x: movedBox.x + dx, y: movedBox.y + dy, w: movedBox.w, h: movedBox.h } : null;
+      const origBoxes: Box[] = [];
+      const liveBoxes: Box[] = [];
+      if (moving && moving.size > 0) {
+        for (const it of moving.values()) {
+          origBoxes.push(it);
+          liveBoxes.push({ x: it.x + dx, y: it.y + dy, w: it.w, h: it.h });
+        }
+      }
+      if (overrides && overrides.size > 0) {
+        for (const [id, box] of overrides) {
+          const raw = itemById.get(id);
+          if (raw) origBoxes.push(raw);
+          liveBoxes.push(box);
+        }
+      }
+      const movedBox = origBoxes.length > 0 ? bounds(origBoxes) : null;
+      const liveMovedBox = liveBoxes.length > 0 ? bounds(liveBoxes) : null;
       const liveObstaclesAll: Array<{ id: string; box: Box }> = [];
       for (const it of itemsRef.current) {
         if (it.kind === "ink" || it.kind === "frame" || it.archivedAt) continue;
         liveObstaclesAll.push({
           id: it.id,
-          box: moving?.has(it.id) ? { x: it.x + dx, y: it.y + dy, w: it.w, h: it.h } : it,
+          box: overrides?.get(it.id) ?? (moving?.has(it.id) ? { x: it.x + dx, y: it.y + dy, w: it.w, h: it.h } : it),
         });
       }
 
       const movedBoxFor = (id: string): Box | undefined => {
+        const over = overrides?.get(id);
+        if (over) return over;
         const raw = itemById.get(id);
         if (!raw) return undefined;
         return moving?.has(id) ? { ...raw, x: raw.x + dx, y: raw.y + dy } : raw;
@@ -1322,8 +1355,8 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
       );
 
       for (const x of visibleEdges) {
-        const fromMoved = moving?.has(x.fromItem) ?? false;
-        const toMoved = moving?.has(x.toItem) ?? false;
+        const fromMoved = (moving?.has(x.fromItem) ?? false) || (overrides?.has(x.fromItem) ?? false);
+        const toMoved = (moving?.has(x.toItem) ?? false) || (overrides?.has(x.toItem) ?? false);
         const baseRoute = routedEdges.get(x.id);
         const crossesMoved =
           Boolean(baseRoute && movedBox && liveMovedBox) &&
@@ -1761,10 +1794,38 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
     if (readOnly || item.locked) return;
     let doc: InkDocument | null = null;
     try {
-      const m = JSON.parse(item.metaJson || "{}") as { strokesHash?: string };
+      const m = JSON.parse(item.metaJson || "{}") as {
+        strokesHash?: string;
+        template?: PaperTemplate;
+        pageSize?: PaperSize;
+        tone?: PaperTone;
+      };
       if (m.strokesHash) {
         const res = await fetch(attachmentUrl(m.strokesHash)).catch(() => null);
         if (res?.ok) doc = (await res.json()) as InkDocument;
+      }
+      if (doc) {
+        doc = {
+          ...doc,
+          pageSize: m.pageSize && m.pageSize in PAPER_DIMS ? m.pageSize : doc.pageSize,
+          pages: (doc.pages ?? []).map((p, idx) =>
+            idx === 0
+              ? {
+                  ...p,
+                  template: m.template ?? p.template,
+                  tone: m.tone ?? p.tone,
+                }
+              : p,
+          ),
+        };
+      } else {
+        doc = {
+          version: 1,
+          title: item.text || "Paper sheet",
+          pageSize: m.pageSize && m.pageSize in PAPER_DIMS ? m.pageSize : "a4",
+          pages: [{ id: newId(), template: m.template ?? "dot", tone: m.tone ?? "auto", strokes: [] }],
+          transcript: "",
+        };
       }
     } catch {
       // start fresh doc
@@ -2244,7 +2305,14 @@ function paperDimsFromMeta(metaJson?: string): [number, number] {
         )}
 
         {searchOpen && (
-          <div className="cv-pill cv-search-bar" role="search" onPointerDown={(e) => e.stopPropagation()}>
+          <div
+            className="cv-pill cv-search-bar"
+            role="search"
+            onPointerDown={(e) => e.stopPropagation()}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setSearchOpen(false);
+            }}
+          >
             <input
               type="search"
               autoFocus

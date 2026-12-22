@@ -62,6 +62,8 @@ export interface InkSaveResult {
   previewName: string;
   previewSize: number;
   pageSize: PaperSize;
+  template: PaperTemplate;
+  tone: PaperTone;
   pageCount: number;
   transcript: string;
   postToThread: boolean;
@@ -708,6 +710,8 @@ export function InkStudio({
         previewName: pngAtt.originalName,
         previewSize: pngAtt.size,
         pageSize: targetDoc.pageSize,
+        template: curPage.template,
+        tone: curPage.tone,
         pageCount: targetDoc.pages.length,
         transcript: (targetDoc.transcript ?? "").trim(),
         postToThread,

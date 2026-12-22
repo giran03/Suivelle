@@ -71,7 +71,7 @@ export const ACTIONS: Action[] = [
   action("grid-edit", "Edit cell", "grid", key("Enter"), key("F2")),
   action("grid-clear", "Clear cell", "grid", key("Delete"), key("Backspace")),
   action("grid-menu", "Cell menu", "grid", key("F10", "Shift"), key("ContextMenu")),
-  action("map-search", "Search the map", "map", key("/")),
+  action("map-search", "Search the map", "map", key("/"), key("f", "Primary")),
   action("map-fit", "Fit the map to the view", "map", key("f"), key("Home")),
   action("map-dive", "Dive into the selected node", "map", key("Enter")),
   action("map-out", "Step out one level", "map", key("Backspace")),

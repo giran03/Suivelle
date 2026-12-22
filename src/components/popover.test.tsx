@@ -15,7 +15,7 @@ it("positions against the full layout dimensions while the entrance animation sc
     await act(async () => root.render(<Popover anchor={{ left: window.innerWidth - 20, right: window.innerWidth - 10, top: window.innerHeight - 30, bottom: window.innerHeight - 10 }} onClose={() => {}} label="Sizing test"><button>Content</button></Popover>));
     const panel = host.querySelector<HTMLElement>(".popover")!;
     expect(parseFloat(panel.style.left) + 300).toBe(window.innerWidth - 8);
-    expect(parseFloat(panel.style.top) + 240).toBe(window.innerHeight - 34);
+    expect(parseFloat(panel.style.top) + 240).toBe(window.innerHeight - 40);
   } finally {
     await act(async () => root.unmount()); host.remove(); width.mockRestore(); height.mockRestore(); rect.mockRestore();
   }

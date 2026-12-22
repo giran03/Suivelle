@@ -13,6 +13,8 @@ export const anchorOf = (el: Element): Anchor => {
   return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
 };
 
+const POPOVER_GAP = 10;
+
 /**
  * A floating panel next to an anchor: fixed-position so no scroll container clips it, flips above
  * when there is no room below, closes on Esc or an outside press, and gives focus back on close.
@@ -31,7 +33,7 @@ export function Popover({
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; origin?: string }>({ left: anchor.left, top: anchor.bottom + 4 });
+  const [pos, setPos] = useState<{ left: number; top: number; origin?: string }>({ left: anchor.left, top: anchor.bottom + POPOVER_GAP });
   const opener = useRef<HTMLElement | null>(null);
   const [leaving, setLeaving] = useState(false);
   const leaveTimer = useRef(0);
@@ -52,12 +54,12 @@ export function Popover({
     if (!el) return;
     // Entrance scale affects the visual rect; placement needs the final layout size.
     const width = el.offsetWidth, height = el.offsetHeight;
-    const below = anchor.bottom + 4;
+    const below = anchor.bottom + POPOVER_GAP;
     const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
     const flip = below + height > window.innerHeight - 8;
     // Grow out of the trigger: from its edge, at the horizontal middle of the anchor.
     const fromX = Math.max(0, Math.min((anchor.left + anchor.right) / 2 - left, width));
-    setPos({ left, top: flip ? Math.max(8, anchor.top - height - 4) : below, origin: `${fromX}px ${flip ? "100%" : "0"}` });
+    setPos({ left, top: flip ? Math.max(8, anchor.top - height - POPOVER_GAP) : below, origin: `${fromX}px ${flip ? "100%" : "0"}` });
   }, [anchor, children]);
 
   // Remember what had focus so closing the panel puts it back (the grid, a toolbar button, ...).

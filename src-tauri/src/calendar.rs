@@ -326,8 +326,20 @@ fn insert_block(conn: &Connection, page: &Page, kind: &str, data: Value) -> AppR
     Ok(b)
 }
 pub fn create_collection(conn: &mut Connection, workspace: &str, title: &str) -> AppResult<Page> {
+    create_collection_under(conn, workspace, title, None)
+}
+pub fn create_collection_under(
+    conn: &mut Connection,
+    workspace: &str,
+    title: &str,
+    parent_id: Option<&str>,
+) -> AppResult<Page> {
     let tx = conn.transaction()?;
-    let p = insert_page(&tx, workspace, None, title)?;
+    let parent = match parent_id {
+        Some(pid) => Some(require_page(&tx, pid, workspace)?.id),
+        None => None,
+    };
+    let p = insert_page(&tx, workspace, parent, title)?;
     tx.execute(
         "INSERT INTO calendar_collection(page_id,workspace_id) VALUES(?1,?2)",
         params![p.id, workspace],

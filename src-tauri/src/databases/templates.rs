@@ -40,22 +40,43 @@ const TEMPLATES: &[TemplateInfo] = &[
         id: "project_manager",
         name: "Project Manager",
         blurb:
-            "Projects, milestones, sprints and tasks with subtasks, dependencies and live progress.",
+            "Projects, milestones, sprints and tasks with subtasks, dependencies, live progress, canvas, intake form and pivot summary.",
         databases: &["Projects", "Milestones", "Sprints", "Tasks"],
     },
     TemplateInfo {
         id: "task_tracker",
         name: "Task Tracker",
-        blurb: "One Tasks database with subtasks, dependencies, a board, calendar and timeline.",
+        blurb:
+            "One Tasks database with subtasks, dependencies, board, calendar, timeline, canvas, quick-add form and pivot summary.",
         databases: &["Tasks"],
     },
     TemplateInfo {
         id: "software_project",
         name: "Software Project",
-        blurb: "The Project Manager setup with a task Type (feature, bug, chore) and a Bugs view.",
+        blurb:
+            "Project Manager setup for software with task Type, Bugs view, canvas, intake form and pivot summary.",
         databases: &["Projects", "Milestones", "Sprints", "Tasks"],
     },
 ];
+
+fn icon_for(id: &str) -> &'static str {
+    match id {
+        "project_manager" => "icon:timeline",
+        "task_tracker" => "icon:todo",
+        "software_project" => "icon:code",
+        "reading_list" => "icon:bullet",
+        "crm" => "icon:mail",
+        "content_calendar" => "icon:calendar",
+        "expense_tracker" => "icon:chart",
+        "job_search" => "icon:todo",
+        "inventory" => "icon:layers",
+        "recipes" => "icon:image",
+        "meeting_notes" => "icon:clock",
+        "habit_tracker" => "icon:todo",
+        "goals_okrs" => "icon:timeline",
+        _ => "icon:page",
+    }
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,7 +485,7 @@ fn task_views(b: &Builder, t: &Db, planning: bool, software: bool) -> AppResult<
     if software {
         let ty = t.p("Type")?.clone();
         let bug = t.option("Type", "Bug")?;
-        let (s, d, p) = (status.clone(), done, priority);
+        let (s, d, p) = (status.clone(), done, priority.clone());
         b.view(
             t,
             "table",
@@ -480,6 +501,77 @@ fn task_views(b: &Builder, t: &Db, planning: bool, software: bool) -> AppResult<
             },
         )?;
     }
+    let status_id = status.id.clone();
+    let priority_id = priority.id.clone();
+    b.view(t, "pivot", "Summary", &[], move |c| {
+        c.pivot = Some(pivot::PivotSpec {
+            row_property_id: Some(status_id),
+            column_property_id: Some(priority_id),
+            value_property_id: None,
+            aggregation: "count".into(),
+            row_bucket: None,
+            column_bucket: None,
+            show_totals: true,
+        });
+        Ok(())
+    })?;
+    let mut form_fields: Vec<FormField> = Vec::new();
+    for (name, required) in [
+        ("Status", false),
+        ("Priority", false),
+        ("Dates", false),
+        ("Tags", false),
+    ] {
+        form_fields.push(FormField {
+            property_id: t.id_of(name)?,
+            label: None,
+            help: None,
+            required,
+        });
+    }
+    if software {
+        form_fields.insert(
+            0,
+            FormField {
+                property_id: t.id_of("Type")?,
+                label: None,
+                help: None,
+                required: false,
+            },
+        );
+    }
+    if planning {
+        for name in ["Project", "Milestone", "Sprint"] {
+            form_fields.push(FormField {
+                property_id: t.id_of(name)?,
+                label: None,
+                help: None,
+                required: false,
+            });
+        }
+    }
+    let (form_name, form_intro) = if planning {
+        (
+            "Intake form",
+            if software {
+                "Log a bug, feature request, or chore directly into Tasks."
+            } else {
+                "Submit a new task directly into the project backlog."
+            },
+        )
+    } else {
+        ("Quick add", "Capture a new task with priority and dates.")
+    };
+    b.view(t, "form", form_name, &[], move |c| {
+        c.form = Some(FormSpec {
+            fields: form_fields,
+            intro: Some(form_intro.into()),
+            submit_label: Some("Add task".into()),
+            success_message: Some("Task added.".into()),
+        });
+        Ok(())
+    })?;
+    b.view(t, "canvas", "Canvas", &[], |_| Ok(()))?;
     Ok(())
 }
 
@@ -646,6 +738,7 @@ fn build_project_manager(b: &Builder, software: bool) -> AppResult<Vec<String>> 
             Ok(())
         },
     )?;
+    b.view(&projects, "canvas", "Canvas", &[], |_| Ok(()))?;
 
     b.table(
         &milestones,
@@ -903,7 +996,7 @@ pub fn create_from_template(
         workspace_id: input.workspace_id.clone(),
         parent_page_id: input.parent_page_id.clone(),
         title: info.name.into(),
-        icon: None,
+        icon: Some(icon_for(info.id).into()),
         cover: None,
         position: repo::page::next_position(
             &tx,

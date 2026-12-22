@@ -134,12 +134,28 @@ export function SplitPane({ slot, pageId }: { slot: number; pageId: string }) {
   return (
     <section
       className="peek-panel split-pane"
+      data-context-page={pageId}
       aria-label={`Pane ${slot + 1}: ${title}`}
       onKeyDown={(e) => {
         if (e.key === "Escape" && !document.querySelector("dialog[open], [data-popover]")) useSplit.getState().closePane(slot);
       }}
     >
-      <div className="peek-head split-head" onPointerDown={onHeaderDown} onDragStart={(e) => e.preventDefault()} title="Drag to move this pane">
+      <div
+        className="peek-head split-head"
+        onPointerDown={onHeaderDown}
+        onMouseDown={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            useSplit.getState().closePane(slot);
+          }
+        }}
+        onDragStart={(e) => e.preventDefault()}
+        title="Drag to move this pane · Middle-click to close"
+      >
         {page ? <PageGlyph page={page} size={18} /> : <Icon name="page" size={18} />}
         <span className="peek-title">{title}</span>
         <button type="button" className="icon-btn" aria-label="Open in the main view" title="Open in the main view" onClick={() => useSplit.getState().swap(slot, 0)}>

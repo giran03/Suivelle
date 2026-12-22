@@ -14,6 +14,10 @@ export interface CalendarRequest {
   allDay?: boolean;
   /** A new event that starts from a copy of another. */
   draft?: { title: string; data: CalendarSchedule };
+  /** Optional parent page when creating a new calendar from inside a page. */
+  parentPageId?: string | null;
+  /** Called with the target calendar after saving, so an empty /calendar block can connect it. */
+  onSaved?: (calendarId: string, calendarTitle?: string) => void;
 }
 export const calendarChanged = () =>
   window.dispatchEvent(new Event("calendar-changed"));

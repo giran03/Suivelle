@@ -1,18 +1,16 @@
 import {
   AdditiveBlending,
-  BufferGeometry,
   Color,
-  Float32BufferAttribute,
   InstancedMesh,
   Matrix4,
   NormalBlending,
   PlaneGeometry,
-  Points,
   Quaternion,
   ShaderMaterial,
   Vector3,
   type Scene,
 } from "three";
+import { createCosmos, type CosmosLayers } from "./cosmos";
 import { hash, type MapData, type MapStyle, type Position } from "./model";
 
 export interface AtmosphereLayers {
@@ -30,16 +28,6 @@ export interface AtmosphereLayers {
   ) => void;
   setTheme: (isDark: boolean, style: MapStyle) => void;
   dispose: () => void;
-}
-
-/** Deterministic unit PRNG derived from the existing FNV hash. */
-function seeded(seed: number) {
-  let state = seed >>> 0 || 1;
-  return () => {
-    state = Math.imul(state ^ (state >>> 15), 2246822507);
-    state = Math.imul(state ^ (state >>> 13), 3266489909);
-    return ((state ^ (state >>> 16)) >>> 0) / 4294967296;
-  };
 }
 
 /** Opaque instanced node material with hierarchy-aware lighting, Fresnel rim, and subtle micro-variation. */
@@ -122,82 +110,6 @@ export function createNodeMaterial(isDark: boolean, luminous: boolean, isHub = f
       }
     `,
   });
-}
-
-/** Builds a static 700-star spherical shell (1 draw call, zero per-frame CPU work). */
-function createStarfield(): { points: Points<BufferGeometry, ShaderMaterial> } {
-  const count = 700;
-  const rng = seeded(hash("suivelle:starfield"));
-  const positions = new Float32Array(count * 3);
-  const sizes = new Float32Array(count);
-  const tints = new Float32Array(count * 3);
-
-  for (let i = 0; i < count; i++) {
-    const u = rng() * 2 - 1;
-    const theta = rng() * Math.PI * 2;
-    const s = Math.sqrt(Math.max(0, 1 - u * u));
-    const r = 2800 + rng() * 3400;
-    positions[i * 3] = s * Math.cos(theta) * r;
-    positions[i * 3 + 1] = u * r;
-    positions[i * 3 + 2] = s * Math.sin(theta) * r;
-
-    const bright = rng();
-    sizes[i] = 1.6 + bright * bright * 4.2;
-
-    // Subtle cool-to-warm star temperature spread.
-    const temp = rng();
-    tints[i * 3] = temp < 0.3 ? 0.78 : temp > 0.78 ? 1.0 : 0.92;
-    tints[i * 3 + 1] = temp < 0.3 ? 0.86 : temp > 0.78 ? 0.92 : 0.95;
-    tints[i * 3 + 2] = temp < 0.3 ? 1.0 : temp > 0.78 ? 0.82 : 0.99;
-  }
-
-  const geometry = new BufferGeometry();
-  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("aSize", new Float32BufferAttribute(sizes, 1));
-  geometry.setAttribute("aTint", new Float32BufferAttribute(tints, 3));
-
-  const material = new ShaderMaterial({
-    uniforms: {
-      uOpacity: { value: 0.55 },
-      uDark: { value: 1 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 1.5) },
-    },
-    vertexShader: /* glsl */ `
-      attribute float aSize;
-      attribute vec3 aTint;
-      uniform float uPixelRatio;
-      varying vec3 vTint;
-
-      void main() {
-        vTint = aTint;
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPos;
-        gl_PointSize = clamp(aSize * uPixelRatio * (1800.0 / max(400.0, -mvPos.z)), 1.0, 5.5);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform float uOpacity;
-      uniform float uDark;
-      varying vec3 vTint;
-
-      void main() {
-        vec2 d = gl_PointCoord - 0.5;
-        float distSq = dot(d, d);
-        if (distSq > 0.25) discard;
-        float alpha = smoothstep(0.25, 0.02, distSq) * uOpacity;
-        vec3 color = mix(vec3(0.25, 0.3, 0.42), vTint, uDark);
-        gl_FragColor = vec4(color, alpha);
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-  });
-
-  const points = new Points(geometry, material);
-  points.frustumCulled = false;
-  points.renderOrder = -10;
-  return { points };
 }
 
 /** GPU-billboarded radial nebula halo shader (1 draw call for all workspaces). */
@@ -374,7 +286,7 @@ function createRingMaterial(isDark: boolean): ShaderMaterial {
 
 export function createAtmosphere(scene: Scene): AtmosphereLayers {
   const quad = new PlaneGeometry(1, 1);
-  let starfield: ReturnType<typeof createStarfield> | null = null;
+  let cosmos: CosmosLayers | null = null;
   let nebulas: InstancedMesh<PlaneGeometry, ShaderMaterial> | null = null;
   let coronas: InstancedMesh<PlaneGeometry, ShaderMaterial> | null = null;
   let rings: InstancedMesh<PlaneGeometry, ShaderMaterial> | null = null;
@@ -382,12 +294,9 @@ export function createAtmosphere(scene: Scene): AtmosphereLayers {
   let coronaCapacity = 0;
   let ringCapacity = 0;
 
-  const ensureStars = () => {
-    if (!starfield) {
-      starfield = createStarfield();
-      scene.add(starfield.points);
-    }
-    return starfield.points;
+  const ensureCosmos = () => {
+    if (!cosmos) cosmos = createCosmos(scene, quad);
+    return cosmos;
   };
 
   const ensureNebulas = (count: number, isDark: boolean) => {
@@ -436,12 +345,7 @@ export function createAtmosphere(scene: Scene): AtmosphereLayers {
   };
 
   const setTheme = (isDark: boolean, style: MapStyle) => {
-    if (starfield) {
-      const m = starfield.points.material;
-      m.uniforms.uDark.value = isDark ? 1 : 0;
-      m.uniforms.uOpacity.value = isDark ? (style === "galaxy" ? 0.62 : 0.45) : style === "galaxy" ? 0.24 : 0.16;
-      starfield.points.visible = style !== "clean";
-    }
+    if (cosmos) cosmos.setTheme(isDark, style);
     if (nebulas) {
       const m = nebulas.material;
       const nextBlend = isDark ? AdditiveBlending : NormalBlending;
@@ -505,7 +409,7 @@ export function createAtmosphere(scene: Scene): AtmosphereLayers {
       nebulaCapacity = 0;
     }
 
-    ensureStars();
+    ensureCosmos();
 
     const hubs = data.nodes.filter(n => n.kind === "workspace" && positions[n.id] && !hiddenWorkspaces.includes(n.workspaceId));
     if (!hubs.length) {
@@ -594,11 +498,9 @@ export function createAtmosphere(scene: Scene): AtmosphereLayers {
   };
 
   const disposeLayers = () => {
-    if (starfield) {
-      scene.remove(starfield.points);
-      starfield.points.geometry.dispose();
-      starfield.points.material.dispose();
-      starfield = null;
+    if (cosmos) {
+      cosmos.dispose();
+      cosmos = null;
     }
     if (nebulas) {
       scene.remove(nebulas);

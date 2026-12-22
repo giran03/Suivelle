@@ -20,11 +20,12 @@ pub async fn calendar_create(
     app: tauri::AppHandle,
     workspace_id: String,
     title: String,
+    parent_id: Option<String>,
 ) -> AppResult<Page> {
     super::worker::blocking("calendar_create", move || {
         let db = app.state::<Db>();
         let mut conn = super::lock(&db)?;
-        calendar::create_collection(&mut conn, &workspace_id, &title)
+        calendar::create_collection_under(&mut conn, &workspace_id, &title, parent_id.as_deref())
     })
     .await
 }

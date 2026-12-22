@@ -54,6 +54,30 @@ enum V {
         aggregation: &'static str,
         bucket: Option<&'static str>,
     },
+    Pivot {
+        name: &'static str,
+        rows: &'static str,
+        cols: Option<&'static str>,
+        value: Option<&'static str>,
+        aggregation: &'static str,
+        row_bucket: Option<&'static str>,
+        col_bucket: Option<&'static str>,
+    },
+    Form {
+        name: &'static str,
+        intro: &'static str,
+        submit_label: &'static str,
+        success_message: &'static str,
+        fields: &'static [(&'static str, bool)],
+    },
+    Feed {
+        name: &'static str,
+        show: &'static [&'static str],
+        order: &'static str,
+    },
+    Canvas {
+        name: &'static str,
+    },
 }
 
 struct Preset {
@@ -177,6 +201,74 @@ fn views(b: &Builder, db: &Db, list: &[V]) -> AppResult<()> {
                     Ok(())
                 })?;
             }
+            V::Pivot {
+                name,
+                rows,
+                cols,
+                value,
+                aggregation,
+                row_bucket,
+                col_bucket,
+            } => {
+                let spec = pivot::PivotSpec {
+                    row_property_id: Some(db.id_of(rows)?),
+                    column_property_id: match cols {
+                        Some(col) => Some(db.id_of(col)?),
+                        None => None,
+                    },
+                    value_property_id: match value {
+                        Some(val) => Some(db.id_of(val)?),
+                        None => None,
+                    },
+                    aggregation: (*aggregation).into(),
+                    row_bucket: row_bucket.map(String::from),
+                    column_bucket: col_bucket.map(String::from),
+                    show_totals: true,
+                };
+                b.view(db, "pivot", name, &[], move |c| {
+                    c.pivot = Some(spec);
+                    Ok(())
+                })?;
+            }
+            V::Form {
+                name,
+                intro,
+                submit_label,
+                success_message,
+                fields,
+            } => {
+                let form_fields = fields
+                    .iter()
+                    .map(|(prop, required)| {
+                        Ok(FormField {
+                            property_id: db.id_of(prop)?,
+                            label: None,
+                            help: None,
+                            required: *required,
+                        })
+                    })
+                    .collect::<AppResult<Vec<_>>>()?;
+                let spec = FormSpec {
+                    fields: form_fields,
+                    intro: Some((*intro).into()),
+                    submit_label: Some((*submit_label).into()),
+                    success_message: Some((*success_message).into()),
+                };
+                b.view(db, "form", name, &[], move |c| {
+                    c.form = Some(spec);
+                    Ok(())
+                })?;
+            }
+            V::Feed { name, show, order } => {
+                let order = (*order).to_string();
+                b.view(db, "feed", name, show, move |c| {
+                    c.feed_order = Some(order);
+                    Ok(())
+                })?;
+            }
+            V::Canvas { name } => {
+                b.view(db, "canvas", name, &[], |_| Ok(()))?;
+            }
         }
     }
     Ok(())
@@ -204,61 +296,61 @@ pub const PRESETS: &[TemplateInfo] = &[
     TemplateInfo {
         id: "reading_list",
         name: "Reading List",
-        blurb: "Books to read, reading and finished, with ratings, genres and a shelf gallery.",
+        blurb: "Books to read, reading and finished, with ratings, shelf gallery, pages pivot, add-book form and canvas.",
         databases: &["Books"],
     },
     TemplateInfo {
         id: "crm",
         name: "Contacts & Deals",
-        blurb: "A light CRM: people, companies, deal stage and value, last contact and a pipeline board.",
+        blurb: "Light CRM with deal stage and value, pipeline board, value pivot, intake form and relationship canvas.",
         databases: &["Contacts"],
     },
     TemplateInfo {
         id: "content_calendar",
         name: "Content Calendar",
-        blurb: "Plan posts and articles by channel and publish date, with a calendar and a board.",
+        blurb: "Plan posts by channel and date with a calendar, pipeline board, channel pivot, pitch form and storyboard canvas.",
         databases: &["Content"],
     },
     TemplateInfo {
         id: "expense_tracker",
         name: "Expense Tracker",
-        blurb: "Spending by category and month, with a totals row and a chart.",
+        blurb: "Spending by category and month with totals, charts, category-by-month pivot and quick-entry form.",
         databases: &["Expenses"],
     },
     TemplateInfo {
         id: "job_search",
         name: "Job Search",
-        blurb: "Applications from wishlist to offer, with salary, contacts and follow-up dates.",
+        blurb: "Applications from wishlist to offer with salary, follow-ups, stage pivot, intake form and research canvas.",
         databases: &["Applications"],
     },
     TemplateInfo {
         id: "inventory",
         name: "Inventory",
-        blurb: "Stock with quantity, price, reorder level and a calculated stock value and low-stock flag.",
+        blurb: "Stock with quantity, price, reorder level, calculated stock value, low-stock flag, value pivot and add-item form.",
         databases: &["Inventory"],
     },
     TemplateInfo {
         id: "recipes",
         name: "Recipe Book",
-        blurb: "Recipes with cuisine, meal, time and rating, plus a gallery and a quick-meals list.",
+        blurb: "Recipes with cuisine, meal, time and rating, gallery, newest-first feed, add-recipe form and meal canvas.",
         databases: &["Recipes"],
     },
     TemplateInfo {
         id: "meeting_notes",
         name: "Meeting Notes",
-        blurb: "Meetings by type and date with attendees and a follow-up status, on a calendar.",
+        blurb: "Meetings by type and date with calendar, follow-up list, recent feed, log form and workshop canvas.",
         databases: &["Meetings"],
     },
     TemplateInfo {
         id: "habit_tracker",
         name: "Habit Tracker",
-        blurb: "A daily log of habits with a done checkbox, streak-friendly views and a weekly chart.",
+        blurb: "Daily habit log with done checkbox, calendar, weekly chart, pivot summary and quick check-in form.",
         databases: &["Habit log"],
     },
     TemplateInfo {
         id: "goals_okrs",
         name: "Goals & OKRs",
-        blurb: "Objectives with key results; each objective's progress is the average of its key results.",
+        blurb: "Objectives with rolled-up key results, status pivot, alignment canvas and key-result entry form.",
         databases: &["Objectives", "Key results"],
     },
 ];
@@ -377,6 +469,30 @@ fn spec(id: &str) -> AppResult<Preset> {
                     aggregation: "count",
                     bucket: Some("month"),
                 },
+                V::Pivot {
+                    name: "Pages by status",
+                    rows: "Status",
+                    cols: None,
+                    value: Some("Pages"),
+                    aggregation: "sum",
+                    row_bucket: None,
+                    col_bucket: None,
+                },
+                V::Form {
+                    name: "Add book",
+                    intro: "Add a book to your reading list.",
+                    submit_label: "Add book",
+                    success_message: "Book added.",
+                    fields: &[
+                        ("Author", false),
+                        ("Status", false),
+                        ("Genre", false),
+                        ("Pages", false),
+                        ("Rating", false),
+                        ("Finished on", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "crm" => Preset {
@@ -467,6 +583,30 @@ fn spec(id: &str) -> AppResult<Preset> {
                     date: "Follow up",
                     show: &["Stage", "Company"],
                 },
+                V::Pivot {
+                    name: "Pipeline summary",
+                    rows: "Stage",
+                    cols: None,
+                    value: Some("Deal value"),
+                    aggregation: "sum",
+                    row_bucket: None,
+                    col_bucket: None,
+                },
+                V::Form {
+                    name: "Add contact",
+                    intro: "Capture a new contact or deal.",
+                    submit_label: "Add contact",
+                    success_message: "Contact saved.",
+                    fields: &[
+                        ("Company", false),
+                        ("Stage", false),
+                        ("Deal value", false),
+                        ("Email", false),
+                        ("Phone", false),
+                        ("Follow up", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "content_calendar" => Preset {
@@ -559,6 +699,29 @@ fn spec(id: &str) -> AppResult<Preset> {
                     aggregation: "count",
                     bucket: None,
                 },
+                V::Pivot {
+                    name: "Channel × status",
+                    rows: "Channel",
+                    cols: Some("Status"),
+                    value: None,
+                    aggregation: "count",
+                    row_bucket: None,
+                    col_bucket: None,
+                },
+                V::Form {
+                    name: "Pitch idea",
+                    intro: "Drop a new post, video, or article idea into the calendar.",
+                    submit_label: "Add idea",
+                    success_message: "Idea added to calendar.",
+                    fields: &[
+                        ("Channel", false),
+                        ("Status", false),
+                        ("Author", false),
+                        ("Publish date", false),
+                        ("Link", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "expense_tracker" => Preset {
@@ -659,6 +822,28 @@ fn spec(id: &str) -> AppResult<Preset> {
                     aggregation: "sum",
                     bucket: Some("month"),
                 },
+                V::Pivot {
+                    name: "Category × month",
+                    rows: "Category",
+                    cols: Some("Date"),
+                    value: Some("Amount"),
+                    aggregation: "sum",
+                    row_bucket: None,
+                    col_bucket: Some("month"),
+                },
+                V::Form {
+                    name: "Log expense",
+                    intro: "Record a new expense quickly.",
+                    submit_label: "Save expense",
+                    success_message: "Expense logged.",
+                    fields: &[
+                        ("Amount", true),
+                        ("Category", false),
+                        ("Date", false),
+                        ("Paid with", false),
+                        ("Note", false),
+                    ],
+                },
             ],
         },
         "job_search" => Preset {
@@ -742,6 +927,31 @@ fn spec(id: &str) -> AppResult<Preset> {
                     date: "Follow up",
                     show: &["Stage", "Company"],
                 },
+                V::Pivot {
+                    name: "Stage summary",
+                    rows: "Stage",
+                    cols: None,
+                    value: None,
+                    aggregation: "count",
+                    row_bucket: None,
+                    col_bucket: None,
+                },
+                V::Form {
+                    name: "Add application",
+                    intro: "Log a new job application to track.",
+                    submit_label: "Add application",
+                    success_message: "Application added.",
+                    fields: &[
+                        ("Company", true),
+                        ("Stage", false),
+                        ("Salary", false),
+                        ("Applied on", false),
+                        ("Follow up", false),
+                        ("Contact", false),
+                        ("Link", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "inventory" => Preset {
@@ -831,6 +1041,28 @@ fn spec(id: &str) -> AppResult<Preset> {
                     y: Some("Stock value"),
                     aggregation: "sum",
                     bucket: None,
+                },
+                V::Pivot {
+                    name: "Value summary",
+                    rows: "Category",
+                    cols: None,
+                    value: Some("Stock value"),
+                    aggregation: "sum",
+                    row_bucket: None,
+                    col_bucket: None,
+                },
+                V::Form {
+                    name: "Add item",
+                    intro: "Add a new item to inventory.",
+                    submit_label: "Add item",
+                    success_message: "Item added to inventory.",
+                    fields: &[
+                        ("SKU", false),
+                        ("Category", false),
+                        ("Quantity", false),
+                        ("Reorder level", false),
+                        ("Unit price", false),
+                    ],
                 },
             ],
         },
@@ -931,6 +1163,26 @@ fn spec(id: &str) -> AppResult<Preset> {
                     group: "Meal",
                     show: &["Cuisine", "Minutes"],
                 },
+                V::Feed {
+                    name: "Feed",
+                    show: &["Meal", "Cuisine", "Minutes", "Rating"],
+                    order: "created",
+                },
+                V::Form {
+                    name: "Add recipe",
+                    intro: "Save a new recipe to your book.",
+                    submit_label: "Save recipe",
+                    success_message: "Recipe saved.",
+                    fields: &[
+                        ("Meal", false),
+                        ("Cuisine", false),
+                        ("Minutes", false),
+                        ("Servings", false),
+                        ("Rating", false),
+                        ("Source", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "meeting_notes" => Preset {
@@ -1005,6 +1257,24 @@ fn spec(id: &str) -> AppResult<Preset> {
                     only: Some(("Follow-up", "Needed")),
                     sort: Some(("Date", "asc")),
                 },
+                V::Feed {
+                    name: "Feed",
+                    show: &["Date", "Type", "Attendees", "Follow-up"],
+                    order: "created",
+                },
+                V::Form {
+                    name: "Log meeting",
+                    intro: "Capture a meeting entry before adding detailed notes.",
+                    submit_label: "Log meeting",
+                    success_message: "Meeting created.",
+                    fields: &[
+                        ("Date", false),
+                        ("Type", false),
+                        ("Attendees", false),
+                        ("Follow-up", false),
+                    ],
+                },
+                V::Canvas { name: "Canvas" },
             ],
         },
         "habit_tracker" => Preset {
@@ -1089,6 +1359,27 @@ fn spec(id: &str) -> AppResult<Preset> {
                     aggregation: "sum",
                     bucket: Some("week"),
                 },
+                V::Pivot {
+                    name: "Weekly summary",
+                    rows: "Habit",
+                    cols: Some("Date"),
+                    value: Some("Minutes"),
+                    aggregation: "sum",
+                    row_bucket: None,
+                    col_bucket: Some("week"),
+                },
+                V::Form {
+                    name: "Quick check-in",
+                    intro: "Log a habit completion for today.",
+                    submit_label: "Check in",
+                    success_message: "Habit logged.",
+                    fields: &[
+                        ("Date", false),
+                        ("Habit", false),
+                        ("Done", false),
+                        ("Minutes", false),
+                    ],
+                },
             ],
         },
         _ => return Err(AppError::Internal(format!("no preset '{id}'"))),
@@ -1151,12 +1442,62 @@ fn goals(b: &Builder) -> AppResult<Vec<String>> {
             Ok(())
         },
     )?;
+    let quarter_id = objectives.id_of("Quarter")?;
+    let status_id = objectives.id_of("Status")?;
+    b.view(&objectives, "pivot", "Quarter × status", &[], move |c| {
+        c.pivot = Some(pivot::PivotSpec {
+            row_property_id: Some(quarter_id),
+            column_property_id: Some(status_id),
+            value_property_id: None,
+            aggregation: "count".into(),
+            row_bucket: None,
+            column_bucket: None,
+            show_totals: true,
+        });
+        Ok(())
+    })?;
+    b.view(&objectives, "canvas", "Canvas", &[], |_| Ok(()))?;
     b.table(
         &results,
         "All key results",
         &["Objective", "Progress", "Target", "Owner"],
         Some(("Progress", "desc")),
     )?;
+    let kr_fields = vec![
+        FormField {
+            property_id: results.id_of("Objective")?,
+            label: None,
+            help: None,
+            required: false,
+        },
+        FormField {
+            property_id: results.id_of("Progress")?,
+            label: None,
+            help: None,
+            required: false,
+        },
+        FormField {
+            property_id: results.id_of("Target")?,
+            label: None,
+            help: None,
+            required: false,
+        },
+        FormField {
+            property_id: results.id_of("Owner")?,
+            label: None,
+            help: None,
+            required: false,
+        },
+    ];
+    b.view(&results, "form", "Add key result", &[], move |c| {
+        c.form = Some(FormSpec {
+            fields: kr_fields,
+            intro: Some("Add a measurable key result linked to an objective.".into()),
+            submit_label: Some("Add key result".into()),
+            success_message: Some("Key result added.".into()),
+        });
+        Ok(())
+    })?;
 
     if b.sample {
         let status = |n: &str| objectives.option("Status", n).map(|id| json!(id));

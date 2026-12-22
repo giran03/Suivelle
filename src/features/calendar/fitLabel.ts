@@ -1,6 +1,6 @@
-/** Smallest label size before the text is dropped; below it the bar is only a color. */
-const SIZES = [13, 12, 11, 10];
-const MIN_TEXT_WIDTH = 40;
+/** Smallest label size before trimming metadata or collapsing to a dot. */
+const SIZES = [12, 11, 10];
+const MIN_TEXT_WIDTH = 44;
 
 const clipped = (el: HTMLElement) =>
   [...el.querySelectorAll<HTMLElement>("*")].filter(
@@ -8,18 +8,28 @@ const clipped = (el: HTMLElement) =>
   );
 
 /**
- * Makes an event's label fit its bar: shrink first, ellipsize at the smallest size, and hide the
- * text once too little room is left to read. Hidden labels stay available through the tooltip.
+ * Makes an event's label fit its bar:
+ * 1. Shrink font size down to a readable minimum.
+ * 2. Hide the secondary time prefix before sacrificing the title.
+ * 3. Ellipsize at the smallest size.
+ * 4. Collapse to a colored dot once too little room is left to read.
+ * Full details stay available through the tooltip and day agenda below.
  */
 export function fitLabel(el: HTMLElement) {
   el.removeAttribute("data-label");
+  el.removeAttribute("data-time");
   el.style.removeProperty("font-size");
-  if (!clipped(el).length) return;
+  let over = clipped(el);
+  if (!over.length) return;
   for (const size of SIZES) {
     el.style.fontSize = `${size}px`;
-    if (!clipped(el).length) return;
+    over = clipped(el);
+    if (!over.length) return;
   }
-  const room = Math.min(...clipped(el).map((n) => n.clientWidth));
+  el.dataset.time = "hidden";
+  over = clipped(el);
+  if (!over.length) return;
+  const room = Math.min(el.clientWidth, ...over.map((n) => n.clientWidth));
   if (room < MIN_TEXT_WIDTH) {
     el.style.removeProperty("font-size");
     el.dataset.label = "hidden";
@@ -28,26 +38,41 @@ export function fitLabel(el: HTMLElement) {
 
 const watchers = new WeakMap<HTMLElement, () => void>();
 
-/** Keeps the label fitted while the bar resizes or its text changes. */
-export function watchLabel(el: HTMLElement, title: string) {
+/** Keeps the label fitted while the bar resizes or its text changes, batched per frame. */
+export function watchLabel(el: HTMLElement, tooltip: string) {
   unwatchLabel(el);
-  el.title = title;
+  el.setAttribute("data-tooltip", tooltip);
+  el.removeAttribute("title");
   let width = -1;
-  const run = () => fitLabel(el);
+  let raf = 0;
+  let fitting = false;
+  const schedule = () => {
+    if (raf || fitting) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      fitting = true;
+      try {
+        fitLabel(el);
+      } finally {
+        fitting = false;
+      }
+    });
+  };
   const resize = new ResizeObserver(([entry]) => {
     const next = Math.round(entry.contentRect.width);
     if (next === width) return;
     width = next;
-    run();
+    schedule();
   });
-  const text = new MutationObserver(run);
+  const text = new MutationObserver(schedule);
   resize.observe(el);
   text.observe(el, { childList: true, subtree: true, characterData: true });
   watchers.set(el, () => {
+    if (raf) cancelAnimationFrame(raf);
     resize.disconnect();
     text.disconnect();
   });
-  run();
+  schedule();
 }
 
 export function unwatchLabel(el: HTMLElement) {

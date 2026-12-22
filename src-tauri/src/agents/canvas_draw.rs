@@ -673,7 +673,9 @@ Use real `connect` edges for card relationships (they follow dragged cards autom
     let collab = "## Collaboration, review & lifecycle (`collab`)\n\
 - Session link (`suivelle://session/…`): call `session_open(link)` first and keep it open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end it or it expires.\n\
 - Delta polling: reuse `cursor` from `get_board` as `since` in `get_updates`.\n\
-- Questions & threads: `question` (`body`, `options`, `multi_select`, `blocking`, `allow_attachment`); `comment` pins (`item_id`, `anchor_x`, `anchor_y`); `resolve_thread(thread_id, status=\"resolved\", body=...)`.\n\
+- **Comment pins (`comment`):** pass `item_id`, `anchor_x`, `anchor_y` (normalized `0..1` relative to the card, rendered clamped `0.04..0.94`; all three are required for a pin to appear on the card), `body`, and optional `kind` (`note` default, `feedback`, `question`, `answer`, `decision`). Reply with `parent_id=\"<thread_id>\"` and close with `resolve_thread(thread_id, status=\"resolved\", body=...)`.\n\
+  - *When to use pins:* localized critique, spot-specific feedback, review comments, or targeted questions tied to a region of an image, PDF, paper, or card—keeps the board uncluttered and tracks open/resolved status in the Review rail. Use a sticky `note` card for visible standalone content/summaries, a `question` card for blocking or multi-option choices, and `draw` callouts when visual arrows/highlights help (pair a `draw` callout with a pin to explain the note).\n\
+- Questions: `question` (`body`, `options`, `multi_select`, `blocking`, `allow_attachment`).\n\
 - Review & wait: `request_review(summary)` → `wait(wait_for=\"any\"|\"questions\"|\"review\"|\"user_activity\")` (wakes on answers, threads, review decisions, and user sketches/edits).\n\
 - Lifecycle: `rename_board(name)`, `archive_item(item_id)`, `list_archived`, `restore_item(item_id)` — nothing is hard-deleted.";
 

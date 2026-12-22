@@ -514,6 +514,9 @@
 .cv-insp-stepper .icon-btn { flex: none; width: 26px; height: 28px; border: 1px solid var(--border); border-radius: var(--r-md, 6px); background: var(--background); color: var(--muted); }
 .cv-insp-stepper .icon-btn:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
 .cv-insp-stepper .cv-insp-input { padding: 4px 6px; text-align: center; }
+.cv-insp-num { -moz-appearance: textfield; appearance: textfield; }
+.cv-insp-num::-webkit-inner-spin-button,
+.cv-insp-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
 .cv-insp-chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .cv-insp-chip { flex: 1; min-width: 34px; padding: 3px 6px; border: 1px solid var(--border); border-radius: var(--r-xs, 4px); background: var(--background); color: var(--muted); font-size: 0.72rem; font-variant-numeric: tabular-nums; cursor: pointer; }

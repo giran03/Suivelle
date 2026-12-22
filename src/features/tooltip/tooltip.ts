@@ -15,24 +15,28 @@ interface Held {
   restore: () => void;
 }
 
-function hold(el: HTMLElement): Held | null {
-  const own = el.getAttribute("data-tooltip");
-  if (own) return { el, text: own, restore: () => {} };
+/** Convert a native `title` into `data-tooltip` permanently so Chromium cannot pop a native tooltip after hide/click/scroll. */
+function convertTitle(el: HTMLElement): string | null {
   const title = el.getAttribute("title");
   if (!title || !title.trim()) return null;
-  // Take the title away so the browser's own tooltip does not also appear, and keep the element named for assistive technology.
   el.removeAttribute("title");
+  el.setAttribute("data-tooltip", title);
   const unnamed = !el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby") && !(el.textContent ?? "").trim();
   if (unnamed) el.setAttribute("aria-label", title);
-  return {
-    el,
-    text: title,
-    restore: () => {
-      // If the app wrote a new title while it was away, that one wins.
-      if (!el.hasAttribute("title")) el.setAttribute("title", title);
-      if (unnamed && el.getAttribute("aria-label") === title) el.removeAttribute("aria-label");
-    },
-  };
+  return title;
+}
+
+function hold(el: HTMLElement): Held | null {
+  // Also convert ancestor titles so they cannot bleed while hovering a nested control.
+  let anc = el.parentElement;
+  while (anc) {
+    if (anc.hasAttribute("title")) convertTitle(anc);
+    anc = anc.parentElement;
+  }
+  const fresh = convertTitle(el);
+  const text = fresh ?? el.getAttribute("data-tooltip");
+  if (!text || !text.trim()) return null;
+  return { el, text, restore: () => {} };
 }
 
 /**

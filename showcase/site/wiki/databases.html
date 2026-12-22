@@ -19,24 +19,15 @@
 <p>A relation links records in one database to records in another, or the same one, and the link shows on both sides. Tasks belong to projects; a project lists its tasks. Relations within one database model subtasks and dependencies.</p>
 <p>A rollup reads through a relation and summarises what it finds: <code>count</code>, <code>count unique</code>, <code>sum</code>, <code>average</code>, <code>min</code>, <code>max</code>, <code>earliest</code>, <code>latest</code>, <code>percent checked</code> or <code>percent done</code>. That last one gives a project its live progress bar from the status of its tasks.</p>
 
-<h2>Formulas</h2>
-<p>Formula properties compute a value from other properties, with a live preview as you write. The language covers logic, maths, text and dates:</p>
-<div class="table-wrap"><table>
-  <thead><tr><th>Kind</th><th>Functions</th></tr></thead>
-  <tbody>
-    <tr><td>Logic</td><td><code>if</code> <code>ifs</code> <code>and</code> <code>or</code> <code>not</code> <code>empty</code></td></tr>
-    <tr><td>Numbers</td><td><code>round</code> <code>floor</code> <code>ceil</code> <code>abs</code> <code>min</code> <code>max</code> <code>sum</code> <code>toNumber</code></td></tr>
-    <tr><td>Text</td><td><code>concat</code> <code>contains</code> <code>length</code> <code>format</code></td></tr>
-    <tr><td>Dates</td><td><code>now</code> <code>today</code> <code>dateAdd</code> <code>dateSubtract</code> <code>formatDate</code></td></tr>
-    <tr><td>Properties</td><td><code>prop("Name")</code> reads another property of the same record</td></tr>
-  </tbody>
-</table></div>
+<h2>Formulas and formatting</h2>
+<p>Formula properties compute a value from other properties, with autocomplete for function and property names, argument hints, a live preview and inline error markers. The language covers logic (<code>if</code>, <code>ifs</code>, <code>switch</code>, <code>iferror</code>, <code>coalesce</code>, <code>and</code>, <code>or</code>, <code>not</code>), maths (<code>sum</code>, <code>average</code>, <code>median</code>, <code>mod</code>, <code>pow</code>, <code>sqrt</code>, <code>round</code>), text (<code>concat</code>, <code>lower</code>, <code>upper</code>, <code>trim</code>, <code>replace</code>, <code>split</code>, <code>join</code>), dates (<code>year</code>, <code>month</code>, <code>day</code>, <code>weekday</code>, <code>dateBetween</code>, <code>dateAdd</code>, <code>formatDate</code>) and lists (<code>first</code>, <code>last</code>, <code>at</code>, <code>unique</code>, <code>sort</code>).</p>
+<p>Number, rollup and number-formula properties support display formatting (decimals, thousands separators, percent, currency symbol, unit suffix and an optional inline progress bar), and properties can also carry <strong>data checks</strong> (required, unique, min/max value or length, email/URL format) and <strong>default values</strong> without blocking pastes or imports.</p>
 
-<h2>Filter, sort and group</h2>
-<p>Filters combine conditions with AND and OR groups. Sort by several properties at once. Group records by a property, with one level of subgroups, and collapse the groups you don't need. Each view keeps its own filters, sorts, grouping and visible columns.</p>
+<h2>Filter, sort, group and totals</h2>
+<p>Filters combine conditions with AND and OR groups. Sort by several properties at once. Group records by a property, with one level of subgroups, and collapse the groups you don't need. A totals row at the bottom (and group headers) summarise every matching record with Count, Empty, Filled, % filled, Sum, Average, Median, Min, Max, Range, Earliest, Latest, Date range or % checked. Each view keeps its own filters, sorts, grouping, conditional formatting rules and visible columns.</p>
 
 <h2>Working in the grid</h2>
-<p>The table is built for the keyboard. Arrow keys move between cells, <kbd>Enter</kbd> or <kbd>F2</kbd> edits, <kbd>Delete</kbd> clears, and <kbd>Shift</kbd> <kbd>Enter</kbd> opens the record. <kbd>Ctrl</kbd> <kbd>Space</kbd> selects rows, <kbd>Ctrl</kbd> <kbd>A</kbd> selects all loaded rows, and a bulk bar then edits, duplicates or trashes them together. Screen readers hear each selection change.</p>
+<p>The table works like a spreadsheet. Pick a block of cells with <kbd>Shift</kbd>+arrows, <kbd>Shift</kbd>-click or drag (<kbd>Ctrl</kbd> <kbd>A</kbd> selects loaded cells); copy and paste TSV with type matching and automatic new-row creation; fill down or right (<kbd>Ctrl</kbd> <kbd>D</kbd> / <kbd>Ctrl</kbd> <kbd>R</kbd> or the corner drag handle); adjust row height (Compact, Medium, Tall); wrap text; and freeze up to three columns. Arrow keys move between cells, <kbd>Enter</kbd> or <kbd>F2</kbd> edits, <kbd>Delete</kbd> clears, <kbd>Ctrl</kbd> <kbd>Z</kbd>/<kbd>Y</kbd> undoes edits, and <kbd>Shift</kbd> <kbd>Enter</kbd> opens the record. Right-click a cell to filter by or exclude its value; use the table <code>…</code> menu for <strong>Find and replace</strong> and <strong>Remove duplicates</strong>.</p>
 <figure class="wide">
   <div class="shot"><img src="@img/project-table.png" width="2160" height="1440" alt="Sprint tasks in a table with status, priority, area, due date and estimate columns" loading="lazy" /></div>
   <figcaption>The Sprint Board's records as a table, with status, priority, area, due date and estimate.</figcaption>
@@ -51,6 +42,7 @@
   <dt>Project Manager</dt><dd>Projects, Milestones, Sprints and Tasks, wired together with subtasks, dependencies and live progress.</dd>
   <dt>Task Tracker</dt><dd>One Tasks database with subtasks, dependencies, a board, a calendar and a timeline.</dd>
   <dt>Software Project</dt><dd>The Project Manager setup plus a task Type (feature, bug, chore) and a Bugs view.</dd>
+  <dt>Ten more templates</dt><dd>Reading List, Contacts &amp; Deals, Content Calendar, Expense Tracker, Job Search, Inventory, Recipe Book, Meeting Notes, Habit Tracker, and Goals &amp; OKRs—each with starter overview pages, sample records, totals and live views.</dd>
 </dl>
 <p>Projects made this way also register themselves with the command palette's <strong>Create task in project</strong>, so you can add a task to any project from anywhere.</p>
 
