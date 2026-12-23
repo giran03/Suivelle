@@ -2,10 +2,10 @@
 
 ## Release notes
 
-- The current development version is **0.2.1**.
-- Route new changes to `release-notes.json` and `docs/changelog/0.2.1.md`.
+- The current development version is **0.2.2**.
+- Route new changes to `release-notes.json` and `docs/changelog/0.2.2.md`.
   Keep their notes consistent and write entries for readers of the app.
-- Version 0.2.0 is published. Preserve its archived changelog and release tag;
+- Version 0.2.1 is published. Preserve its archived changelog and release tag;
   subsequent features and fixes belong to the next release.
 - Keep the app version aligned in `package.json`, `src-tauri/Cargo.toml`,
   `src-tauri/tauri.conf.json`, and `release-notes.json`, and refresh both lockfiles
