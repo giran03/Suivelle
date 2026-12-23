@@ -6,6 +6,7 @@ import { copyText, editingItems } from "./editingMenu";
 import { pageItems } from "../features/pages/pageMenu";
 import { useWorkspace } from "../stores/workspace";
 import { useNewDatabase } from "../features/database/create/store";
+import { useTemplateGallery } from "../features/templates/store";
 import { READ_ONLY } from "../lib/access";
 import { ipc } from "../lib/ipc";
 import { calendarWidget, useAddToDashboard, viewWidget } from "../features/dashboard/addToDashboardStore";
@@ -53,6 +54,7 @@ export function AppContextMenu() {
           { label: "New canvas", shortcut: "new-canvas", onSelect: () => void store.createCanvas(null) },
           { label: "New database", shortcut: "new-database", onSelect: () => useNewDatabase.getState().show(null) },
           { label: "New dashboard", shortcut: "new-dashboard", onSelect: () => void store.createDashboard(null) },
+          { label: "New from template…", shortcut: "new-from-template", separated: true, onSelect: () => useTemplateGallery.getState().show() },
         ];
       }
       // Keep modal-dialog menus within its non-inert DOM subtree.

@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextMenu } from "./ContextMenu";
 import { AppContextMenu } from "./AppContextMenu";
+import { useTemplateGallery } from "../features/templates/store";
 import { useShortcuts } from "../features/shortcuts/store";
 import { key, mouse } from "../features/shortcuts/bindings";
 import { installInputRouter } from "../features/shortcuts/runtime";
@@ -140,4 +141,14 @@ it("bounds menus in CSS zoom mode without scaling viewport coordinates twice", a
     expect(parseFloat(menu.style.maxWidth)).toBeCloseTo((320 - 16) / 1.5);
     expect(parseFloat(menu.style.left)).toBeCloseTo((320 - 8) / 1.5 - 180);
   } finally { document.documentElement.style.zoom = ""; viewport.mockRestore(); width.mockRestore(); height.mockRestore(); }
+});
+
+it("offers templates when the empty part of the sidebar is right-clicked", async () => {
+  const host = await mount(<><aside className="sidebar" /><AppContextMenu /></>);
+  await act(async () => void host.querySelector(".sidebar")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items.map((el) => el.getAttribute("aria-label"))).toEqual(["New page", "New canvas", "New database", "New dashboard", "New from template…"]);
+  await act(async () => items[4].click());
+  expect(useTemplateGallery.getState().open).toBe(true);
+  useTemplateGallery.setState({ open: false });
 });
