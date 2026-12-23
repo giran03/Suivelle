@@ -1070,7 +1070,7 @@ fn build_canvas_item_from_json(
     default_parent_id: Option<&str>,
     frame: Option<&CanvasItem>,
     z: i64,
-    preprepared: Option<&Result<(PreparedAgentAsset, Option<(f64, f64)>), String>>,
+    preprepared: Option<&PreparedItem>,
 ) -> AppResult<CanvasItem> {
     let id = raw
         .get("id")
@@ -1782,15 +1782,19 @@ pub(super) enum CanvasIoPlan {
         w: Option<f64>,
         h: Option<f64>,
     },
-    Items(Vec<Option<Result<(AttachmentSourcePlan, Option<f64>, Option<f64>), String>>>),
+    Items(Vec<Option<PlannedItem>>),
 }
+
+/// One item of a batch: its asset and size, or why it was refused.
+type PreparedItem = Result<(PreparedAgentAsset, Option<(f64, f64)>), String>;
+type PlannedItem = Result<(AttachmentSourcePlan, Option<f64>, Option<f64>), String>;
 
 pub(super) enum CanvasIoPrepared {
     AttachAsset {
         asset: PreparedAgentAsset,
         dims: Option<(f64, f64)>,
     },
-    Items(Vec<Option<Result<(PreparedAgentAsset, Option<(f64, f64)>), String>>>),
+    Items(Vec<Option<PreparedItem>>),
 }
 
 pub(super) fn plan_collab_io(
@@ -3353,8 +3357,7 @@ pub(super) fn execute_collab_ctx_with_prepared(
             });
             for idx_a in 0..order.len() {
                 let ia = order[idx_a];
-                for idx_b in (idx_a + 1)..order.len() {
-                    let ib = order[idx_b];
+                for &ib in &order[idx_a + 1..] {
                     if working[ib].locked {
                         continue;
                     }

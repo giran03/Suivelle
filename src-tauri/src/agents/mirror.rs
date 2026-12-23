@@ -797,6 +797,7 @@ pub fn spawn(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(20));
         let mut pass: u64 = 0;
+        let mut quiet = HashMap::new();
         loop {
             pass += 1;
             if !crate::updates::preparing()
@@ -805,7 +806,7 @@ pub fn spawn(app: tauri::AppHandle) {
                     .is_some_and(|s| s.0.is_none())
             {
                 if let Some(db) = app.try_state::<Db>() {
-                    run_once(&app, &db, pass);
+                    run_once(&app, &db, pass, &mut quiet);
                 }
             }
             std::thread::sleep(Duration::from_secs(5));
@@ -813,64 +814,159 @@ pub fn spawn(app: tauri::AppHandle) {
     });
 }
 
-fn run_once(app: &tauri::AppHandle, db: &Db, pass: u64) {
-    let workspaces: Vec<(String, MirrorConfig)> = match db.0.lock() {
-        Ok(c) => repo::workspace::list(&c)
+/// What a pass that found nothing to do saw. While all of it stays the same, later passes have
+/// nothing to do either.
+pub(super) struct Quiet {
+    root: PathBuf,
+    changes: u64,
+    files: HashMap<String, (i64, i64)>,
+}
+
+impl Quiet {
+    /// Whether the folder still looks the way it did. Reads the disk only, not the database.
+    fn folder_unchanged(&self, look_for_new: bool) -> bool {
+        if !self.root.is_dir() {
+            return false;
+        }
+        if look_for_new {
+            let mut found = Vec::new();
+            walk(&self.root, &self.root, &mut found);
+            if found.iter().any(|rel| !self.files.contains_key(rel)) {
+                return false;
+            }
+        }
+        self.files
+            .iter()
+            .all(|(rel, seen)| stat(&full(&self.root, rel)) == Some(*seen))
+    }
+}
+
+/// How often an idle mirror's "last synced" time is saved.
+const STAMP_SECONDS: i64 = 60;
+
+fn stamp_is_old(last_sync: Option<&str>) -> bool {
+    last_sync
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .is_none_or(|t| {
+            let age = chrono::Utc::now().signed_duration_since(t).num_seconds();
+            !(0..STAMP_SECONDS).contains(&age)
+        })
+}
+
+fn run_once(app: &tauri::AppHandle, db: &Db, pass: u64, quiet: &mut HashMap<String, Quiet>) {
+    let workspaces: Vec<String> = {
+        let conn = crate::database::lock(&db.0);
+        repo::workspace::list(&conn)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|w| {
-                config(&c, &w.id)
-                    .ok()
-                    .filter(|m| m.enabled)
-                    .map(|m| (w.id, m))
-            })
-            .collect(),
-        Err(_) => return,
+            .filter(|w| config(&conn, &w.id).is_ok_and(|c| c.enabled))
+            .map(|w| w.id)
+            .collect()
     };
-    for (ws, mut cfg) in workspaces {
-        let root = PathBuf::from(&cfg.path);
-        let Ok(mut conn) = db.0.lock() else { return };
-        let apply = super::settings(&conn)
-            .map(|s| s.mirror_edits == "apply")
-            .unwrap_or(false);
-        let inbound = if root.is_dir() {
-            sync_in(&mut conn, &ws, &root, apply, pass % 3 == 1)
-        } else {
-            Err(AppError::Validation(format!(
-                "The mirror folder {} is missing.",
-                cfg.path
-            )))
+    quiet.retain(|ws, _| workspaces.contains(ws));
+    for ws in workspaces {
+        let Some((inbound, database_ids)) = sync(&db.0, &ws, pass, quiet) else {
+            continue;
         };
-        let outbound = inbound.as_ref().map_err(|e| e.to_string()).and_then(|_| {
-            // Every ten minutes, re-render everything so renamed link targets catch up.
-            sync_out(&conn, &ws, &root, pass % 120 == 1).map_err(|e| e.to_string())
-        });
-        cfg.last_error = outbound.as_ref().err().cloned();
-        if outbound.is_ok() {
-            cfg.last_sync = Some(now());
-            cfg.files = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM mirror_file WHERE workspace_id = ?1",
-                    [&ws],
-                    |r| r.get(0),
-                )
-                .unwrap_or(0);
-        }
-        let _ = save(&conn, &ws, &cfg);
-        let db_ids = match &inbound {
-            Ok(i) if i.applied + i.proposed > 0 => {
-                crate::databases::service::database_ids_for_pages(&conn, &i.page_ids)
-            }
-            _ => Vec::new(),
-        };
-        drop(conn);
-        if let Ok(i) = inbound {
-            if i.applied + i.proposed > 0 {
-                let _ = app.emit(
-                    "agent-activity",
-                    serde_json::json!({ "agentName": "Mirror folder", "tool": "mirror", "pageIds": i.page_ids, "databaseIds": db_ids, "proposalStatus": if i.proposed > 0 { Some("pending") } else { None } }),
-                );
-            }
+        if inbound.applied + inbound.proposed > 0 {
+            let _ = app.emit(
+                "agent-activity",
+                serde_json::json!({ "agentName": "Mirror folder", "tool": "mirror", "pageIds": inbound.page_ids, "databaseIds": database_ids, "proposalStatus": if inbound.proposed > 0 { Some("pending") } else { None } }),
+            );
         }
     }
+}
+
+/// One pass over one workspace's folder. Returns what was read back and the databases it touched,
+/// or None when the pass was skipped or failed.
+pub(super) fn sync(
+    db: &std::sync::Mutex<Connection>,
+    ws: &str,
+    pass: u64,
+    quiet: &mut HashMap<String, Quiet>,
+) -> Option<(Inbound, Vec<String>)> {
+    // Every ten minutes, re-render everything so renamed link targets catch up.
+    let everything = pass % 120 == 1;
+    let look_for_new = pass % 3 == 1;
+    // The folder is compared without holding the database, which the window needs.
+    let same_folder = !everything
+        && quiet
+            .get(ws)
+            .is_some_and(|q| q.folder_unchanged(look_for_new));
+    let mut conn = crate::database::lock(db);
+    // Read again here, so turning the mirror off meanwhile is not undone by saving below.
+    let mut cfg = config(&conn, ws).ok().filter(|c| c.enabled)?;
+    let root = PathBuf::from(&cfg.path);
+    let before = conn.total_changes();
+    if same_folder
+        && quiet
+            .get(ws)
+            .is_some_and(|q| q.changes == before && q.root == root)
+    {
+        if stamp_is_old(cfg.last_sync.as_deref()) {
+            cfg.last_sync = Some(now());
+            let _ = save(&conn, ws, &cfg);
+            if let Some(q) = quiet.get_mut(ws) {
+                q.changes = conn.total_changes();
+            }
+        }
+        return None;
+    }
+    quiet.remove(ws);
+    let apply = super::settings(&conn)
+        .map(|s| s.mirror_edits == "apply")
+        .unwrap_or(false);
+    let inbound = if root.is_dir() {
+        sync_in(&mut conn, ws, &root, apply, look_for_new)
+    } else {
+        Err(AppError::Validation(format!(
+            "The mirror folder {} is missing.",
+            cfg.path
+        )))
+    };
+    let outbound = inbound
+        .as_ref()
+        .map_err(|e| e.to_string())
+        .and_then(|_| sync_out(&conn, ws, &root, everything).map_err(|e| e.to_string()));
+    let idle = outbound.is_ok() && conn.total_changes() == before;
+    let saved = cfg.clone();
+    cfg.last_error = outbound.as_ref().err().cloned();
+    if outbound.is_ok() {
+        cfg.files = conn
+            .query_row(
+                "SELECT COUNT(*) FROM mirror_file WHERE workspace_id = ?1",
+                [ws],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if !idle || stamp_is_old(cfg.last_sync.as_deref()) {
+            cfg.last_sync = Some(now());
+        }
+    }
+    if cfg != saved {
+        let _ = save(&conn, ws, &cfg);
+    }
+    // Remembered only when new files were looked for too, so none is overlooked.
+    if idle && look_for_new {
+        if let Ok(rows) = known(&conn, ws) {
+            quiet.insert(
+                ws.to_string(),
+                Quiet {
+                    root,
+                    changes: conn.total_changes(),
+                    files: rows
+                        .into_values()
+                        .map(|k| (k.path, (k.size, k.modified)))
+                        .collect(),
+                },
+            );
+        }
+    }
+    let inbound = inbound.ok()?;
+    let database_ids = if inbound.applied + inbound.proposed > 0 {
+        crate::databases::service::database_ids_for_pages(&conn, &inbound.page_ids)
+    } else {
+        Vec::new()
+    };
+    Some((inbound, database_ids))
 }

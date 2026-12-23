@@ -599,3 +599,23 @@ fn duplicating_a_calendar_makes_a_second_one_with_its_own_events() {
     let block = crate::repositories::block::list(&c, &copy.id).unwrap();
     assert!(block[0].data_json.contains(&copy.id) && !block[0].data_json.contains(&id));
 }
+
+#[test]
+fn a_long_reminder_reaches_an_all_day_event_a_month_ahead() {
+    let (mut c, w, id) = setup();
+    for timezone in ["UTC", "Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+        let mut d = schedule(&id);
+        d.timezone = timezone.into();
+        let zone: chrono_tz::Tz = timezone.parse().unwrap();
+        // Due within the last day: 30 days before nine in the morning, local to the event.
+        let now = chrono::Utc::now().with_timezone(&zone).naive_local();
+        let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap();
+        let ahead = if now.time() > nine { 30 } else { 29 };
+        d.start = (now.date() + chrono::Duration::days(ahead)).to_string();
+        d.end = (now.date() + chrono::Duration::days(ahead + 1)).to_string();
+        d.reminders = vec![43200];
+        write(&mut c, &w, d);
+        assert_eq!(fire_due(&c).unwrap().len(), 1, "{timezone}");
+        assert!(fire_due(&c).unwrap().is_empty(), "{timezone}");
+    }
+}

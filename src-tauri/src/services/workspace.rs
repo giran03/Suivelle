@@ -218,9 +218,7 @@ pub fn delete_confirmed(
     confirmation: &str,
     save_backup: bool,
 ) -> AppResult<Option<String>> {
-    let mut conn = conn
-        .lock()
-        .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+    let mut conn = crate::database::lock(conn);
     validate_deletion(&conn, id, confirmation)?;
     let backup_name = if save_backup {
         let pending = crate::backup::begin(&conn, paths, "safety")?;

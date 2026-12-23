@@ -56,7 +56,7 @@ fn serve(app: &AppHandle, req: &Request<Vec<u8>>) -> Result<Response<Vec<u8>>, u
     let db = app.try_state::<Db>().ok_or(503u16)?;
     let store = app.try_state::<AttachmentStore>().ok_or(503u16)?;
     let (mime, size) = {
-        let conn = db.0.lock().map_err(|_| 500u16)?;
+        let conn = crate::database::lock(&db.0);
         meta_by_hash(&conn, hash)
             .map_err(|_| 500u16)?
             .ok_or(404u16)?

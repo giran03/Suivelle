@@ -10,7 +10,7 @@ import { READ_ONLY, READ_ONLY_COMMANDS } from "../lib/access";
 import { safeModeReason } from "../lib/safeMode";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useWorkspaceDialog } from "../features/workspaces/store";
-import { useMediaPaste } from "../features/editor/mediaPaste";
+import { useMediaPaste } from "../features/editor/mediaPasteStore";
 import { useCalendarComposer } from "../features/calendar/store";
 import { useOutline } from "../features/outline/store";
 import { useExplore } from "../features/explore/store";
@@ -58,6 +58,7 @@ import { installModalScrollGuard } from "../lib/dialog";
 const ShortcutSheet = lazy(() => import("../features/shortcuts/ShortcutSheet").then((m) => ({ default: m.ShortcutSheet })));
 const PageTransferDialog = lazy(() => import("../features/pages/PageTransferDialog").then((m) => ({ default: m.PageTransferDialog })));
 import { usePageTransfer } from "../features/pages/pageTransferStore";
+import { useShortcutSheet } from "../features/shortcuts/sheetStore";
 import { useSettingsDialog } from "../features/settings/store";
 import { useAgentsWizard } from "../features/agents/agentsWizardStore";
 import { hasCompletedOnboarding, useStartupWizard } from "../features/onboarding/wizardStore";
@@ -376,6 +377,8 @@ export function App() {
   const recordsOpen = useRecordsPanel((s) => s.request !== null);
   const addToDashboardOpen = useAddToDashboard((s) => s.request !== null);
   const FindBarOpen = useFindBar((s) => s.open);
+  const pageTransferOpen = usePageTransfer((s) => s.open);
+  const shortcutSheetOpen = useShortcutSheet((s) => s.open);
 
   const workspaceId = useWorkspace((s) => s.workspace?.id);
   const ready = useWorkspace((s) => s.ready);
@@ -559,11 +562,11 @@ export function App() {
       <OnDemand open={createDashboardOpen}><CreateDashboardDialog /></OnDemand>
       <OnDemand open={BackupsDialogOpen}><BackupsDialog /></OnDemand>
       <OnDemand open={ReviewDialogOpen}><ReviewDialog /></OnDemand>
-      <Suspense fallback={null}><PageTransferDialog /></Suspense>
+      <OnDemand open={pageTransferOpen}><PageTransferDialog /></OnDemand>
       <OnDemand open={SendToCanvasOpen}><SendToCanvasModal /></OnDemand>
       <OnDemand open={TransferDialogOpen}><TransferDialog /></OnDemand>
       <OnDemand open={HistoryPanelOpen}><HistoryPanel /></OnDemand>
-      <Suspense fallback={null}><ShortcutSheet /></Suspense>
+      <OnDemand open={shortcutSheetOpen}><ShortcutSheet /></OnDemand>
       <OnDemand open={SettingsDialogOpen}><SettingsDialog /></OnDemand>
       <OnDemand open={AgentsWizardOpen}><AgentsStartupWizardHost /></OnDemand>
       <OnDemand open={StartupWizardOpen}><StartupWizard /></OnDemand>

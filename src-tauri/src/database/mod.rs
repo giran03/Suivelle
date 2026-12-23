@@ -1,9 +1,33 @@
 use crate::errors::{AppError, AppResult};
 use rusqlite::Connection;
-use std::{path::Path, sync::Mutex, time::Duration};
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
 
 /// Shared connection handle managed by Tauri.
 pub struct Db(pub Mutex<Connection>);
+
+/// Takes the shared connection. If an earlier holder panicked, its unfinished transaction is
+/// rolled back and the connection is used again, so one failure does not disable the app until it
+/// is restarted.
+pub fn lock(db: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    db.lock().unwrap_or_else(|poisoned| {
+        let conn = poisoned.into_inner();
+        tracing::error!("a database operation stopped unexpectedly; recovering the connection");
+        if !conn.is_autocommit() {
+            if let Err(error) = conn.execute_batch("ROLLBACK") {
+                tracing::error!(%error, "could not roll back the unfinished transaction");
+            }
+        }
+        db.clear_poison();
+        conn
+    })
+}
+
+/// Prepared statements kept for reuse. The save and search paths alone use a few dozen.
+const STATEMENT_CACHE: usize = 128;
 
 /// (version, name, sql). Every schema change needs a new entry here.
 const MIGRATIONS: &[(i64, &str, &str)] = &[
@@ -274,6 +298,7 @@ pub fn open_in_memory() -> AppResult<Connection> {
 fn configure(conn: &Connection) -> AppResult<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.busy_timeout(Duration::from_millis(5000))?;
+    conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     // Sorted database views build temporary candidate tables; keep them off the disk.
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(())
@@ -476,6 +501,29 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_while_holding_the_database_does_not_disable_it() {
+        let db = Mutex::new(open_in_memory().unwrap());
+        let failed = std::thread::scope(|s| {
+            s.spawn(|| {
+                let conn = lock(&db);
+                conn.execute_batch("CREATE TABLE t (x); BEGIN; INSERT INTO t VALUES (1);")
+                    .unwrap();
+                panic!("expected by this test");
+            })
+            .join()
+        });
+        assert!(failed.is_err() && db.is_poisoned());
+        let left: i64 = lock(&db)
+            .query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "the unfinished transaction is rolled back");
+        assert!(!db.is_poisoned());
+        lock(&db)
+            .execute_batch("BEGIN; INSERT INTO t VALUES (2); COMMIT;")
+            .unwrap();
+    }
 
     #[test]
     fn refuses_a_newer_schema_without_changing_it() {

@@ -1554,8 +1554,8 @@ fn sync_protocols_for_version_updates_unedited_pages_once_per_version() {
     let mut conn = open_in_memory().unwrap();
     let ws_shipped = workspace(&mut conn, "Shipped");
     let ws_custom = workspace(&mut conn, "Custom");
-    hub::ensure(&mut conn, &ws_shipped).unwrap();
-    hub::ensure(&mut conn, &ws_custom).unwrap();
+    hub::ensure(&conn, &ws_shipped).unwrap();
+    hub::ensure(&conn, &ws_custom).unwrap();
     let p_shipped = page(
         &mut conn,
         &ws_shipped,
@@ -3155,4 +3155,54 @@ fn dashboard_tools_stay_inside_the_agents_workspaces() {
         !read.contains("Payroll") && !read.contains(&secret) && !read.contains("current"),
         "{read}"
     );
+}
+
+#[test]
+fn an_idle_mirror_neither_writes_nor_misses_changes() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Work");
+    page(&mut conn, &ws, "Plan", "First.");
+    let root = std::env::temp_dir().join(format!("suivelle-quiet-{}", crate::domain::new_id()));
+    mirror::configure(&conn, &ws, true, Some(root.to_string_lossy().into())).unwrap();
+    let db = std::sync::Mutex::new(conn);
+    let changes = || db.lock().unwrap().total_changes();
+    let mut quiet = std::collections::HashMap::new();
+    mirror::sync(&db, &ws, 1, &mut quiet);
+    assert!(quiet.is_empty(), "a pass that wrote files is not idle");
+    mirror::sync(&db, &ws, 4, &mut quiet);
+    assert!(quiet.contains_key(&ws));
+    let idle = changes();
+    for pass in 5..9 {
+        assert!(mirror::sync(&db, &ws, pass, &mut quiet).is_none());
+    }
+    assert_eq!(changes(), idle, "an idle mirror does not write");
+
+    // An edited file is read on the very next pass, a new one on the next scan.
+    let file = root.join("Plan.md");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("First.", "Edited outside.")).unwrap();
+    let (r, _) = mirror::sync(&db, &ws, 8, &mut quiet).unwrap();
+    assert_eq!(r.proposed, 1);
+    mirror::sync(&db, &ws, 10, &mut quiet);
+    mirror::sync(&db, &ws, 13, &mut quiet);
+    assert!(quiet.contains_key(&ws));
+    std::fs::write(root.join("Ideas.md"), "New.").unwrap();
+    let (r, _) = mirror::sync(&db, &ws, 16, &mut quiet).unwrap();
+    assert_eq!(r.proposed, 1);
+
+    // A page added in the app is written out, and a deleted file is noticed.
+    mirror::sync(&db, &ws, 19, &mut quiet);
+    page(&mut db.lock().unwrap(), &ws, "Later", "Text.");
+    mirror::sync(&db, &ws, 20, &mut quiet);
+    assert!(root.join("Later.md").exists());
+    mirror::sync(&db, &ws, 22, &mut quiet);
+    std::fs::remove_file(root.join("Later.md")).unwrap();
+    let (r, _) = mirror::sync(&db, &ws, 23, &mut quiet).unwrap();
+    assert_eq!(r.proposed, 1);
+
+    // Turning it off is not undone by a pass that was already under way.
+    mirror::configure(&db.lock().unwrap(), &ws, false, None).unwrap();
+    assert!(mirror::sync(&db, &ws, 25, &mut quiet).is_none());
+    assert!(!mirror::config(&db.lock().unwrap(), &ws).unwrap().enabled);
+    let _ = std::fs::remove_dir_all(&root);
 }

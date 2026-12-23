@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { syncDialog } from "../../lib/dialog";
 import { toAppError } from "../../lib/ipc";
-import { convertMediaPaste, useMediaPaste } from "./mediaPaste";
+import { convertMediaPaste } from "./mediaPaste";
+import { useMediaPaste } from "./mediaPasteStore";
 import "./mediaPaste.css";
 
 export default function MediaPasteDialog() {

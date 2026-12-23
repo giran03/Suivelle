@@ -114,13 +114,33 @@ pub fn start(app: &tauri::AppHandle) {
     tracing::info!(port, "agent API listening on loopback");
 }
 
+/// One of the limited connection slots, given back however the connection ends.
+struct Slot;
+
+impl Slot {
+    fn take() -> Self {
+        CONNECTIONS.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Binds a random loopback port and serves connections on it. Returns the port.
 pub fn listen<H: Host>(host: H) -> std::io::Result<u16> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let Ok(stream) = stream else { continue };
+            let Ok(stream) = stream else {
+                // A lasting failure (such as no free handles) would otherwise spin this loop.
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            };
             if !stream.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
                 continue;
             }
@@ -128,13 +148,13 @@ pub fn listen<H: Host>(host: H) -> std::io::Result<u16> {
                 let _ = stream.shutdown(Shutdown::Both);
                 continue;
             }
-            CONNECTIONS.fetch_add(1, Ordering::SeqCst);
+            let slot = Slot::take();
             let host = host.clone();
             std::thread::spawn(move || {
+                let _slot = slot;
                 if let Err(e) = serve(&host, stream) {
                     tracing::debug!(error = %e, "agent connection ended");
                 }
-                CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
             });
         }
     });

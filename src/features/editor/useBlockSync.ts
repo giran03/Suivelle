@@ -2,13 +2,21 @@ import type { Editor } from "@tiptap/core";
 import { READ_ONLY } from "../../lib/access";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, toAppError } from "../../lib/ipc";
-import { blocksToDoc, diffBlocks, docToBlocks, positionsOf, rowFromBlock, type BlockRow } from "./convert";
+import { blocksToDoc, diffBlocks, docToBlocks, positionsOf, rowFromBlock, type BlockChanges, type BlockRow } from "./convert";
 import { registerFlusher } from "./flushRegistry";
+import { useWorkspace } from "../../stores/workspace";
 
 const DEBOUNCE_MS = 500;
 const RETRY_MS = 3000;
+/** A save that fails after its editor has closed is sent this many times before it is reported. */
+const CLOSED_ATTEMPTS = 3;
 
 export type SaveState = "idle" | "saving" | "error";
+
+function applyChanges(rows: Map<string, BlockRow>, { upserts, deleteIds }: BlockChanges) {
+  for (const row of upserts) rows.set(row.id, row);
+  for (const id of deleteIds) rows.delete(id);
+}
 
 /**
  * Loads a page's blocks into the editor and autosaves edits.
@@ -17,9 +25,15 @@ export type SaveState = "idle" | "saving" | "error";
  * is stored, and only the changes are sent in one transaction. A failed save keeps the changes
  * pending and retries, so text is never dropped. Pending edits are flushed on blur, page change,
  * window hide and unmount.
+ *
+ * A save may still be on its way when the next one is prepared, so changes are compared with the
+ * stored rows as they will be once every save already sent has landed.
  */
 export function useBlockSync(editor: Editor | null, pageId: string) {
   const saved = useRef(new Map<string, BlockRow>());
+  const inFlight = useRef<BlockChanges[]>([]);
+  /** The save function of the open page; anything else belongs to an editor that has closed. */
+  const owner = useRef<unknown>(null);
   const dirty = useRef(false);
   const failure = useRef<string | null>(null);
   const loaded = useRef(false);
@@ -34,11 +48,11 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
   const pendingPeer = useRef(false), peerRead = useRef(0), editGeneration = useRef(0);
   // Canvas pages and side panes may show the same page. Refresh clean peers without autosaving stale text.
   const refreshPeer = useCallback(async () => {
-    if (!editor || editor.isDestroyed || !loaded.current || dirty.current) return;
+    if (!editor || editor.isDestroyed || !loaded.current || dirty.current || inFlight.current.length) return;
     const read = ++peerRead.current, generation = editGeneration.current;
     try {
       const blocks = await ipc.blockList(pageId);
-      if (editor.isDestroyed || !loaded.current || dirty.current || read !== peerRead.current || generation !== editGeneration.current) return;
+      if (editor.isDestroyed || !loaded.current || dirty.current || inFlight.current.length || read !== peerRead.current || generation !== editGeneration.current) return;
       const rows = blocks.map(rowFromBlock), selection = editor.state.selection;
       saved.current = new Map(rows.map(row => [row.id, row])); pendingPeer.current = false;
       editor.chain().setContent(blocksToDoc(rows), { emitUpdate: false }).setMeta("addToHistory", false).run();
@@ -71,30 +85,60 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
     window.clearTimeout(timer.current);
     if (READ_ONLY || !editor || editor.isDestroyed || !loaded.current || !dirty.current) return chain.current;
     // Convert now, while the editor is certainly alive; send in order behind any save in flight.
-    const next = docToBlocks(editor.getJSON(), positionsOf(saved.current.values()));
-    const { upserts, deleteIds } = diffBlocks(saved.current, next);
+    let stored: Map<string, BlockRow> = saved.current;
+    if (inFlight.current.length) {
+      stored = new Map(stored);
+      for (const batch of inFlight.current) applyChanges(stored, batch);
+    }
+    const next = docToBlocks(editor.getJSON(), positionsOf(stored.values()));
+    const batch = diffBlocks(stored, next);
     dirty.current = false;
-    if (!upserts.length && !deleteIds.length) return chain.current;
-    chain.current = chain.current.then(async () => {
-      setState("saving");
-      try {
-        await ipc.blockApplyBatch({ pageId, upserts, deleteIds });
-        upserts.forEach((r) => saved.current.set(r.id, r));
-        deleteIds.forEach((id) => saved.current.delete(id));
-        setState(dirty.current ? "saving" : "idle");
+    if (!batch.upserts.length && !batch.deleteIds.length) {
+      if (!inFlight.current.length) {
+        // Nothing left to save, for example because an edit that failed to save was undone.
+        setState("idle");
         failure.current = null;
         setSaveError(null);
-        window.dispatchEvent(new CustomEvent("suivelle:page-blocks-saved", { detail: { pageId, source: editor } }));
-        if (pendingPeer.current) await refreshPeer();
-      } catch (e) {
-        const err = toAppError(e);
-        dirty.current = true; // keep the changes; they are re-diffed on the next attempt
-        setState("error");
-        failure.current = err.message;
-        setSaveError(err.message);
-        // A page that no longer exists will never accept edits; do not retry forever.
-        if (err.code !== "not_found") timer.current = window.setTimeout(() => void flush(), RETRY_MS);
+        if (pendingPeer.current) void refreshPeer();
       }
+      return chain.current;
+    }
+    inFlight.current.push(batch);
+    const settle = () => { inFlight.current = inFlight.current.filter((b) => b !== batch); };
+    chain.current = chain.current.then(async () => {
+      setState("saving");
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await ipc.blockApplyBatch({ pageId, ...batch });
+          break;
+        } catch (e) {
+          const err = toAppError(e);
+          if (owner.current === flush) {
+            settle();
+            dirty.current = true; // keep the changes; they are re-diffed on the next attempt
+            setState("error");
+            failure.current = err.message;
+            setSaveError(err.message);
+            // A page that no longer exists will never accept edits; do not retry forever.
+            if (err.code !== "not_found") timer.current = window.setTimeout(() => void flush(), RETRY_MS);
+            return;
+          }
+          // The editor has closed, so this batch is the only copy of the edit.
+          if (err.code === "not_found" || attempt >= CLOSED_ATTEMPTS) {
+            settle();
+            if (err.code !== "not_found") useWorkspace.getState().setError(`The last edits to a page you closed could not be saved: ${err.message}`);
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, RETRY_MS));
+        }
+      }
+      settle();
+      applyChanges(saved.current, batch);
+      setState(dirty.current ? "saving" : "idle");
+      failure.current = null;
+      setSaveError(null);
+      window.dispatchEvent(new CustomEvent("suivelle:page-blocks-saved", { detail: { pageId, source: editor } }));
+      if (pendingPeer.current) await refreshPeer();
     });
     return chain.current;
   }, [editor, pageId, refreshPeer]);
@@ -155,6 +199,7 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
   // Buffer edits, and flush on the events that could lose them.
   useEffect(() => {
     if (!editor) return;
+    owner.current = flush;
     const onUpdate = () => {
       if (READ_ONLY || !loaded.current) return;
       dirty.current = true; editGeneration.current++;
@@ -175,7 +220,10 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
       window.removeEventListener("beforeunload", onHide);
       document.removeEventListener("visibilitychange", onHide);
       unregister();
-      void flush();
+      owner.current = null;
+      const rest = flush();
+      // Whoever needs everything saved (a backup, an update) still waits for what is on its way.
+      if (inFlight.current.length) void rest.finally(registerFlusher(() => rest));
     };
   }, [editor, flush]);
 

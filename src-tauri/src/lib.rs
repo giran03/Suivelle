@@ -166,10 +166,7 @@ fn spawn_auto_backup(app: tauri::AppHandle) {
         std::thread::sleep(std::time::Duration::from_secs(20));
         let db = app.state::<database::Db>();
         let paths = app.state::<backup::Paths>();
-        let enabled =
-            db.0.lock()
-                .map(|c| auto_backup_enabled(&c))
-                .unwrap_or(false);
+        let enabled = auto_backup_enabled(&database::lock(&db.0));
         if !enabled {
             return;
         }
@@ -188,64 +185,72 @@ fn spawn_auto_backup(app: tauri::AppHandle) {
 /// closed, then checks schedules and date triggers every half minute while it is open.
 fn spawn_automation(app: tauri::AppHandle) {
     std::thread::spawn(move || {
-        let mut sink = commands::notifier(&app);
+        let mut notify = commands::notifier(&app);
         std::thread::sleep(std::time::Duration::from_secs(6));
         let mut first = true;
         let mut ticks = 0u32;
         loop {
+            // Collected while the database is held and shown after it is released, so a slow
+            // notification never makes the window wait.
+            let mut notifications = Vec::new();
+            let mut due = Vec::new();
             {
                 let db = app.state::<database::Db>();
-                let guard = db.0.lock();
-                if let Ok(mut conn) = guard {
-                    if updates::preparing() {
-                        drop(conn);
-                        std::thread::sleep(std::time::Duration::from_secs(1));
-                        continue;
-                    }
-                    let now = chrono::Local::now().naive_local();
-                    let res = if first {
-                        automation::schedule::on_start(&mut conn, now, &mut sink)
-                    } else {
-                        automation::schedule::tick(&mut conn, now, &mut sink)
-                    };
-                    match res {
-                        Ok(n) if n > 0 => tracing::info!(runs = n, "automations started"),
-                        Ok(_) => {}
-                        Err(e) => tracing::warn!(error = %e, "automation scheduler failed"),
-                    }
-                    match reminders::fire_due(&conn, now).and_then(|mut due| {
-                        due.extend(calendar::fire_due(&conn)?);
-                        Ok(due)
-                    }) {
-                        Ok(due) => {
-                            for r in due {
-                                let title = if r.page_title.trim().is_empty() {
-                                    "Untitled"
-                                } else {
-                                    r.page_title.trim()
-                                };
-                                let body = if r.note.is_empty() {
-                                    "Reminder".to_string()
-                                } else {
-                                    r.note.clone()
-                                };
-                                sink(automation::engine::Notification {
-                                    title: title.to_string(),
-                                    body,
-                                });
-                                // The open window shows it too, with a way to jump to the page.
-                                let _ = tauri::Emitter::emit(&app, "reminder-due", &r);
-                            }
-                        }
-                        Err(e) => tracing::warn!(error = %e, "reminders failed"),
-                    }
-                    // Hourly, fold the write-ahead log back in so a long session does not keep
-                    // the -wal file at its peak size until exit.
-                    ticks = (ticks + 1) % 120;
-                    if ticks == 0 {
-                        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-                    }
+                let mut conn = database::lock(&db.0);
+                if updates::preparing() {
+                    drop(conn);
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    continue;
                 }
+                let now = chrono::Local::now().naive_local();
+                let mut sink = |n| notifications.push(n);
+                let res = if first {
+                    automation::schedule::on_start(&mut conn, now, &mut sink)
+                } else {
+                    automation::schedule::tick(&mut conn, now, &mut sink)
+                };
+                match res {
+                    Ok(n) if n > 0 => tracing::info!(runs = n, "automations started"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "automation scheduler failed"),
+                }
+                // Separate, because each marks its reminders as fired: a problem in one must not
+                // lose what the other found.
+                match reminders::fire_due(&conn, now) {
+                    Ok(found) => due.extend(found),
+                    Err(e) => tracing::warn!(error = %e, "reminders failed"),
+                }
+                match calendar::fire_due(&conn) {
+                    Ok(found) => due.extend(found),
+                    Err(e) => tracing::warn!(error = %e, "calendar reminders failed"),
+                }
+                // Hourly, fold the write-ahead log back in so a long session does not keep
+                // the -wal file at its peak size until exit.
+                ticks = (ticks + 1) % 120;
+                if ticks == 0 {
+                    let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+                }
+            }
+            for n in notifications {
+                notify(n);
+            }
+            for r in due {
+                let title = if r.page_title.trim().is_empty() {
+                    "Untitled"
+                } else {
+                    r.page_title.trim()
+                };
+                let body = if r.note.is_empty() {
+                    "Reminder".to_string()
+                } else {
+                    r.note.clone()
+                };
+                notify(automation::engine::Notification {
+                    title: title.to_string(),
+                    body,
+                });
+                // The open window shows it too, with a way to jump to the page.
+                let _ = tauri::Emitter::emit(&app, "reminder-due", &r);
             }
             first = false;
             std::thread::sleep(std::time::Duration::from_secs(30));
@@ -642,9 +647,7 @@ pub fn run() {
                 tauri::RunEvent::Exit => {
                     let writable = app.try_state::<SafeMode>().is_some_and(|m| m.0.is_none());
                     if let Some(db) = app.try_state::<database::Db>().filter(|_| writable) {
-                        if let Ok(conn) = db.0.lock() {
-                            database::close_cleanly(&conn);
-                        }
+                        database::close_cleanly(&database::lock(&db.0));
                     }
                     // Closing during background preparation is not a clean database session.
                     if let Some(marker) = app

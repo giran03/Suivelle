@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { PALETTE_PRESETS, withAccentPreset } from "./presets";
+import { PRESET_NAMES } from "./presetNames";
+import { OCTO_THEMES } from "./octopolisThemes";
 import { COLOR_ROLES, contrastWarnings, emptyTheme, resolvePalette, sanitizeTheme } from "./theme";
 import { sanitize } from "../../stores/preferences";
 
 const choices = sanitize({});
 describe("full color presets", () => {
+  it("are all listed by name for the command palette", () => {
+    expect(PRESET_NAMES).toEqual(OCTO_THEMES.map((t) => [t.name, t.scheme, t.family]));
+  });
   for (const mode of ["light", "dark"] as const) {
     it(`provides distinct, complete ${mode} palettes from the Octopolis themes`, () => {
       const count = mode === "dark" ? 10 : 7;

@@ -406,9 +406,7 @@ fn stamp() -> String {
 /// Makes a backup in the app's backup folder (the connection lock is held only for `begin`).
 pub fn create_in_app(conn: &Mutex<Connection>, paths: &Paths, kind: &str) -> AppResult<BackupInfo> {
     let pending = {
-        let c = conn
-            .lock()
-            .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+        let c = database::lock(conn);
         begin(&c, paths, kind)?
     };
     finish_in_app(paths, pending)
@@ -528,9 +526,7 @@ pub fn auto_backup(conn: &Mutex<Connection>, paths: &Paths) -> AppResult<Option<
     }
     let info = create_in_app(conn, paths, "auto")?;
     let keep = {
-        let conn = conn
-            .lock()
-            .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+        let conn = database::lock(conn);
         crate::repositories::workspace::get_first(&conn)?
             .and_then(|w| serde_json::from_str::<serde_json::Value>(&w.settings_json).ok())
             .and_then(|v| v.get("backupKeep").and_then(serde_json::Value::as_u64))
@@ -703,9 +699,7 @@ pub fn restore(
     archive: &Path,
 ) -> AppResult<RestoreOutcome> {
     let info = {
-        let c = conn
-            .lock()
-            .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+        let c = database::lock(conn);
         preview(&c, archive, "")?
     };
     if info.too_new {
@@ -743,9 +737,7 @@ pub fn restore(
         ),
     )
     .map_err(io_err)?;
-    let mut guard = conn
-        .lock()
-        .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+    let mut guard = database::lock(conn);
     let placeholder = Connection::open_in_memory()?;
     let old_conn = std::mem::replace(&mut *guard, placeholder);
     drop(old_conn);

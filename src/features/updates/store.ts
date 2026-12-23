@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import bundled from "../../../release-notes.json";
 import { READ_ONLY } from "../../lib/access";
 import { toAppError, waitForPendingIpc } from "../../lib/ipc";
 import { flushAllEditors } from "../editor/flushRegistry";
@@ -33,7 +32,8 @@ export const useUpdates = create<Updates>((set, get) => ({
     if (!initialization) initialization = (async () => {
       try {
         const snapshot = READ_ONLY ? {
-          installed: bundled, preferences: { autoCheck: false, autoDownload: false }, lastCheck: null,
+          // The desktop app reports its own notes, so these are read only where there is none.
+          installed: (await import("../../../release-notes.json")).default, preferences: { autoCheck: false, autoDownload: false }, lastCheck: null,
           available: null, ready: false, pendingChangelog: false,
           unsupported: "Updates are available in the installed desktop app.", recoveryBackup: null, installationFailed: false,
         } : await invoke<UpdateSnapshot>("update_status");

@@ -2,7 +2,8 @@
 import { Editor } from "@tiptap/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildExtensions } from "./extensions";
-import { convertMediaPaste, mediaUrlHint, pasteMediaUrl, useMediaPaste } from "./mediaPaste";
+import { convertMediaPaste, mediaUrlHint, pasteMediaUrl } from "./mediaPaste";
+import { useMediaPaste } from "./mediaPasteStore";
 import { ipc } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
 import type { Workspace, Attachment } from "../../types";

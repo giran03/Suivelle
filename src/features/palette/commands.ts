@@ -26,11 +26,10 @@ import { openDailyNote } from "../journal/journal";
 import { reopenClosedTab } from "../tabs/tabs";
 import { useOutline } from "../outline/store";
 import { useExplore } from "../explore/store";
-import { useNodeMap } from "../node-map/store";
 import { createSavedBackup } from "../backup/create";
 import { usePalette } from "./store";
 import { useSplit } from "../split/store";
-import { PALETTE_PRESETS } from "../settings/presets";
+import { familyHint, presetId, PRESET_NAMES } from "../settings/presetNames";
 import { useThemes } from "../settings/themes";
 import { usePreferences } from "../../stores/preferences";
 import { useAddToDashboard, viewWidget } from "../dashboard/addToDashboardStore";
@@ -90,7 +89,7 @@ export const COMMANDS: PaletteCommand[] = [
   { id: "agents-inbox", title: "Agents: review inbox", keywords: "ai agents proposals review approve reject inbox claude codex mcp", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("review")) },
   { id: "agents-activity", title: "Agents: activity and revert", keywords: "ai agents changes history revert undo changeset", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("activity")) },
   { id: "vault-health", title: "Vault health", keywords: "janitor broken links orphans duplicates tags cleanup tidy maintenance", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("health")) },
-  { id: "graph", title: "Node Map", keywords: "3d 2d global workspaces graph map links connections network backlinks", run: () => useNodeMap.getState().show() },
+  { id: "graph", title: "Node Map", keywords: "3d 2d global workspaces graph map links connections network backlinks", run: () => useWorkspace.setState({ view: "node-map" }) },
   { id: "new-canvas", title: "New canvas", keywords: "create add whiteboard board draw notes", run: () => st().createCanvas(null) },
   { id: "new-database", title: "New database", keywords: "create add table records tasks", run: () => useNewDatabase.getState().show(null) },
   { id: "new-dashboard", title: "New dashboard", keywords: "create add charts widgets overview kpi report", run: () => st().createDashboard(null) },
@@ -217,12 +216,14 @@ export const COMMANDS: PaletteCommand[] = [
   { id: "theme-light", title: "Switch to light theme", keywords: "appearance color mode", run: () => st().setTheme("light") },
   { id: "theme-dark", title: "Switch to dark theme", keywords: "appearance color mode night", run: () => st().setTheme("dark") },
   { id: "theme-system", title: "Use system theme", keywords: "appearance color mode auto", run: () => st().setTheme("system") },
-  ...(["light", "dark"] as const).flatMap(mode => PALETTE_PRESETS[mode].map(preset => ({
-    id: `theme-preset-${preset.id}`,
-    title: `Switch to ${preset.name} theme (${mode})`,
-    keywords: `appearance colors palette presets ${mode} ${preset.description}`,
-    run: () => {
+  ...(["light", "dark"] as const).flatMap(mode => PRESET_NAMES.filter(([, of]) => of === mode).map(([name, , family]) => ({
+    id: `theme-preset-${presetId(name)}`,
+    title: `Switch to ${name} theme (${mode})`,
+    keywords: `appearance colors palette presets ${mode} ${familyHint(family)}`,
+    run: async () => {
       try {
+        const { PALETTE_PRESETS } = await import("../settings/presets");
+        const preset = PALETTE_PRESETS[mode].find(p => p.id === presetId(name))!;
         const { config, apply } = useThemes.getState();
         apply({ ...config, palettes: { ...config.palettes, [mode]: { ...preset.colors } } });
         usePreferences.getState().setTheme(mode);

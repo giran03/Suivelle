@@ -1,24 +1,11 @@
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { create } from "zustand";
 import { ipc } from "../../lib/ipc";
 import { newId } from "../../lib/ids";
 import { useWorkspace } from "../../stores/workspace";
 import { EMBED_DEFAULTS, embedTarget } from "./embedModel";
 import { registerFlusher } from "./flushRegistry";
-
-export type MediaPasteKind = "image" | "audio" | "video" | "pdf" | "embed";
-export interface MediaPasteRequest {
-  id: string; editor: Editor; workspaceId: string; url: string; kind: MediaPasteKind;
-  range: { from: number; to: number }; cleanup: () => void;
-}
-export const useMediaPaste = create<{ requests: MediaPasteRequest[]; dismiss: (id: string) => void }>((set, get) => ({
-  requests: [],
-  dismiss: (id) => {
-    get().requests.find((r) => r.id === id)?.cleanup();
-    set((s) => ({ requests: s.requests.filter((r) => r.id !== id) }));
-  },
-}));
+import { useMediaPaste, type MediaPasteKind, type MediaPasteRequest } from "./mediaPasteStore";
 
 export function mediaUrlHint(url: string): MediaPasteKind | null {
   const ext = new URL(url).pathname.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();

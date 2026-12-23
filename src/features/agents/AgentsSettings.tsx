@@ -179,7 +179,7 @@ export function MirrorSection() {
   }, [workspace]);
   useEffect(() => {
     void load();
-    const t = window.setInterval(() => void load(), 5000);
+    const t = window.setInterval(() => { if (!document.hidden) void load(); }, 5000);
     return () => window.clearInterval(t);
   }, [load]);
   if (!workspace || !cfg) return null;

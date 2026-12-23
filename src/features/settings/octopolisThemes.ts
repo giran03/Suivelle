@@ -6,16 +6,6 @@ export interface OctoTheme { readonly name: string; readonly scheme: "dark" | "l
 
 export type ThemeFamily = "light" | "dark" | "contrast" | "minimal" | "vibrant" | "pastel";
 
-/** The families the built-in themes are grouped by, in display order. */
-export const THEME_FAMILIES: readonly { id: ThemeFamily; title: string; hint: string }[] = [
-  { id: "light", title: "Light", hint: "Bright backgrounds, dark text" },
-  { id: "dark", title: "Dark", hint: "Low-luminance surfaces, easy on the eyes" },
-  { id: "contrast", title: "High contrast", hint: "Maximum separation for accessibility" },
-  { id: "minimal", title: "Minimal", hint: "Shades of a single hue" },
-  { id: "vibrant", title: "Vibrant", hint: "Saturated, energetic accents" },
-  { id: "pastel", title: "Pastel", hint: "Soft, calm, low saturation" },
-];
-
 export const OCTO_THEMES: readonly OctoTheme[] = [
   { name: "Midnight", scheme: "dark", family: "dark", tokens: {} },
   { name: "Graphite", scheme: "dark", family: "dark", tokens: { bg: "#151515", surface: "#1d1d1d", "surface-2": "#262626", "surface-3": "#343434", border: "#2e2e2e", "border-strong": "#434343", text: "#e6e6e6", "text-muted": "#929292", "text-faint": "#646464", accent: "#8ab4f8", danger: "#f06b6b", "g-folder": "#e7b955", ok: "#6fcf97", "tag-jpg": "#f0a848", "tag-png": "#56b4f0", "tag-gif": "#c48bf2", "tag-webp": "#4fd19b", "tag-svg": "#ef76b2", "tag-avif": "#42cfc4", "tag-mp4": "#f07084", "tag-mov": "#f2904e", "tag-webm": "#a0dc48", "tag-mkv": "#8592f0", "tag-other": "#96a0ae" } },

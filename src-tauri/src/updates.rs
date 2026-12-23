@@ -432,9 +432,7 @@ pub async fn update_install(app: AppHandle, on_progress: Channel<String>) -> App
         let db = handle.state::<Db>();
         // Lock acquisition drains existing DB writes. Future jobs fail closed until handoff.
         {
-            let _connection =
-                db.0.lock()
-                    .map_err(|_| invalid("Could not finish pending database writes."))?;
+            let _connection = crate::database::lock(&db.0);
             worker::begin_update()?;
         }
         let _pause = UpdatePause;

@@ -1057,3 +1057,41 @@ fn definitions_survive_saving_and_updating() {
     )
     .is_err());
 }
+
+#[test]
+fn an_impossible_date_offset_is_ignored() {
+    assert_eq!(date_fire_time("2026-10-07", i64::MAX, "09:00"), None);
+    assert_eq!(date_fire_time("2026-10-07", 200_000_000, "09:00"), None);
+}
+
+#[test]
+fn a_handled_date_is_not_started_or_written_again() {
+    let mut f = fx();
+    let today = chrono::Local::now().date_naive();
+    save_auto(
+        &mut f.conn,
+        &f.db.database.id,
+        "Due",
+        Trigger::DateReached {
+            property_id: f.due.id.clone(),
+            offset_days: 2,
+            time: "09:00".into(),
+        },
+        None,
+        vec![set_to(&f.done.id, json!(true))],
+    )
+    .unwrap();
+    let due = (today + Duration::days(1)).format("%Y-%m-%d").to_string();
+    rec(
+        &mut f.conn,
+        &f.db.database.id,
+        "a",
+        json!({ f.due.id.clone(): { "start": due } }),
+    );
+    let mut sink = |_: Notification| {};
+    let later = chrono::Local::now().naive_local() + Duration::days(5);
+    assert_eq!(tick(&mut f.conn, later, &mut sink).unwrap(), 1);
+    let writes = f.conn.total_changes();
+    assert_eq!(tick(&mut f.conn, later, &mut sink).unwrap(), 0);
+    assert_eq!(f.conn.total_changes(), writes);
+}

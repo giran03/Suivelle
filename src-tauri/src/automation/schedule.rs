@@ -52,7 +52,25 @@ pub fn due_slot(
 /// When a date trigger is due for a record whose date property starts on `day`.
 pub fn date_fire_time(day: &str, offset_days: i64, time: &str) -> Option<NaiveDateTime> {
     let d = chrono::NaiveDate::parse_from_str(day.get(..10)?, "%Y-%m-%d").ok()?;
-    Some((d + Duration::days(offset_days)).and_time(parse_time(time)?))
+    let day = d.checked_add_signed(Duration::try_days(offset_days)?)?;
+    Some(day.and_time(parse_time(time)?))
+}
+
+/// The first and last record dates a trigger armed at `armed` can be due for by `now`.
+fn date_window(
+    armed: NaiveDateTime,
+    now: NaiveDateTime,
+    offset_days: i64,
+) -> Option<(String, String)> {
+    let offset = Duration::try_days(offset_days)?;
+    let day = |t: NaiveDateTime| {
+        let d = t.date().checked_sub_signed(offset)?;
+        // Dates are compared as text, which only works for four-digit years.
+        (0..=9999)
+            .contains(&d.year())
+            .then(|| d.format("%Y-%m-%d").to_string())
+    };
+    Some((day(armed)?, day(now)?))
 }
 
 /// Starts every schedule and date trigger that is due at `now` (local time).
@@ -95,14 +113,32 @@ pub fn tick(
                 let Some(armed_at) = parse_local(&armed) else {
                     continue;
                 };
-                let mut stmt = conn.prepare(
+                let Some((first, last)) = date_window(armed_at, now, *offset_days) else {
+                    continue;
+                };
+                // Only dates that can be due are read, and records already handled are left out.
+                let mut stmt = conn.prepare_cached(
                     "SELECT r.id, json_extract(v.value_json, '$.start') FROM db_record r
                      JOIN page p ON p.id = r.page_id
                      JOIN db_value v ON v.record_id = r.id AND v.property_id = ?2
-                     WHERE r.database_id = (SELECT database_id FROM automation WHERE id = ?1) AND p.deleted_at IS NULL",
+                     WHERE r.database_id = (SELECT database_id FROM automation WHERE id = ?1) AND p.deleted_at IS NULL
+                       AND substr(json_extract(v.value_json, '$.start'), 1, 10) BETWEEN ?3 AND ?4
+                       AND NOT EXISTS (SELECT 1 FROM automation_fired f
+                           WHERE f.automation_id = ?1 AND f.record_id = r.id
+                             AND f.fire_key = date(substr(json_extract(v.value_json, '$.start'), 1, 10), ?5) || 'T' || ?6 || ':00')",
                 )?;
                 let records: Vec<(String, Option<String>)> = stmt
-                    .query_map(params![id, property_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .query_map(
+                        params![
+                            id,
+                            property_id,
+                            first,
+                            last,
+                            format!("{offset_days:+} days"),
+                            time
+                        ],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )?
                     .collect::<Result<_, _>>()?;
                 drop(stmt);
                 for (record_id, start) in records {

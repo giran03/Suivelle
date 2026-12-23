@@ -8,6 +8,8 @@ import type { Block } from "../../types";
 import { BlockId } from "./extensions/blockId";
 import { useBlockSync } from "./useBlockSync";
 import { ipc } from "../../lib/ipc";
+import { flushAllEditors } from "./flushRegistry";
+import { useWorkspace } from "../../stores/workspace";
 vi.mock("../../lib/access", () => ({ READ_ONLY: false }));
 vi.mock("../../lib/ipc", () => ({ ipc: { blockList: vi.fn(), blockApplyBatch: vi.fn() }, toAppError: (error: Error) => ({ code: "unknown", message: error.message }) }));
 let rows: Block[], root: Root, editors: Editor[];
@@ -58,5 +60,72 @@ describe("multiple editors of one page", () => {
     expect(editors[1].getText()).toContain("LOCAL Beta");
     expect(editors[0].getText()).toEqual(editors[1].getText());
     expect(ipc.blockApplyBatch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("saves that overlap or fail", () => {
+  const type = (at: number, text: string) => { editors[0].commands.setTextSelection(at); editors[0].commands.insertContent(text); };
+  /** Makes the next save wait, and returns what lets it finish. */
+  const holdNextSave = () => {
+    const store = vi.mocked(ipc.blockApplyBatch).getMockImplementation()!;
+    let finish = (_error?: Error) => {};
+    vi.mocked(ipc.blockApplyBatch).mockImplementationOnce((input) => new Promise((resolve, reject) => {
+      finish = (error) => { if (error) reject(error); else resolve(store(input)); };
+    }));
+    return (error?: Error) => finish(error);
+  };
+
+  it("deletes a block that was added by a save still on its way", async () => {
+    const finish = holdNextSave();
+    await act(async () => { editors[0].commands.insertContentAt(editors[0].state.doc.content.size, { type: "paragraph", content: [{ type: "text", text: "Gone" }] }); await vi.advanceTimersByTimeAsync(501); });
+    await act(async () => { const size = editors[0].state.doc.content.size; editors[0].commands.deleteRange({ from: size - 6, to: size }); await vi.advanceTimersByTimeAsync(501); });
+    expect(editors[0].getText()).toEqual("Alpha\n\nBeta");
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(10); });
+    expect(rows.map((row) => row.id)).toEqual(["a", "b"]);
+  });
+
+  it("keeps newer text on screen when an older save lands with a peer change waiting", async () => {
+    const finish = holdNextSave();
+    await act(async () => { type(1, "One "); await vi.advanceTimersByTimeAsync(501); });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent("suivelle:page-blocks-saved", { detail: { pageId: "page", source: editors[1] } }));
+      type(1, "Two "); await vi.advanceTimersByTimeAsync(501);
+    });
+    const seen: string[] = [];
+    editors[0].on("transaction", () => seen.push(editors[0].getText()));
+    await act(async () => { finish(); await vi.advanceTimersByTimeAsync(10); });
+    expect(seen.every((text) => text.includes("Two One Alpha"))).toBe(true);
+    expect(rows[0].dataJson).toContain("Two One Alpha");
+    expect(editors[1].getText()).toContain("Two One Alpha");
+  });
+
+  it("clears the error when the edit that failed to save is undone", async () => {
+    vi.mocked(ipc.blockApplyBatch).mockRejectedValueOnce(new Error("busy"));
+    await act(async () => { type(1, "X"); await vi.advanceTimersByTimeAsync(501); });
+    expect(syncs.get(editors[0])!.state).toBe("error");
+    await act(async () => { editors[0].commands.undo(); await vi.advanceTimersByTimeAsync(501); });
+    expect(syncs.get(editors[0])!.state).toBe("idle");
+    await expect(flushAllEditors(true)).resolves.toBeUndefined();
+  });
+
+  it("retries a failed save after the page closes, and a full flush waits for it", async () => {
+    vi.mocked(ipc.blockApplyBatch).mockRejectedValueOnce(new Error("busy")).mockRejectedValueOnce(new Error("busy"));
+    let flushed = false;
+    await act(async () => { type(1, "Kept "); root.render(null); });
+    void flushAllEditors(true).then(() => { flushed = true; });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(flushed).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(rows[0].dataJson).toContain("Kept Alpha");
+    expect(flushed).toBe(true);
+  });
+
+  it("says so when the edits of a closed page cannot be saved", async () => {
+    const report = vi.spyOn(useWorkspace.getState(), "setError").mockImplementation(() => {});
+    vi.mocked(ipc.blockApplyBatch).mockRejectedValue(new Error("disk full"));
+    await act(async () => { type(1, "Lost "); root.render(null); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(ipc.blockApplyBatch).toHaveBeenCalledTimes(3);
+    expect(report).toHaveBeenCalledWith("The last edits to a page you closed could not be saved: disk full");
   });
 });

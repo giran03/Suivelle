@@ -10,6 +10,7 @@ use chrono_tz::Tz;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -874,10 +875,12 @@ pub fn snapshot_selected(
     }
     // Narrow by date before the limit, so what a large workspace drops is never something on screen.
     // Repeating series stay in unless they ended long ago; moved occurrences can land anywhere.
+    // The second type test looks redundant, but it is what lets SQLite use idx_calendar_blocks.
     let mut stmt = conn.prepare(
         "SELECT b.id,b.page_id,b.revision,b.data_json,p.title
          FROM block b JOIN page p ON p.id=b.page_id
          WHERE p.workspace_id=?1 AND p.deleted_at IS NULL AND b.type='calendar_event'
+         AND b.type IN ('calendar','calendar_event')
          AND CASE WHEN NOT json_valid(b.data_json) THEN 1 ELSE
              (?2 IS NULL OR json_extract(b.data_json,'$.calendarId') IN (SELECT value FROM json_each(?2)))
              AND json_extract(b.data_json,'$.calendarId') IN (
@@ -938,7 +941,11 @@ pub fn snapshot_selected(
             continue;
         }
         let mut event = Event {
-            notes: event_notes(conn, &page_id)?,
+            notes: if reminders_only {
+                String::new()
+            } else {
+                event_notes(conn, &page_id)?
+            },
             page_id,
             block_id,
             revision,
@@ -970,6 +977,14 @@ pub fn snapshot_selected(
                 }
             }
         }
+        // A reminder needs only the days its event can be due on. The spare days cover time zones
+        // and all-day events, which are reminded about at nine in the morning.
+        let to = match event.data.reminders.iter().max() {
+            Some(longest) if reminders_only => {
+                to.min(from + Duration::minutes((*longest).clamp(0, 43200)) + Duration::days(4))
+            }
+            _ => to,
+        };
         match occurrences(&event, from, to) {
             Ok(v) => result.occurrences.extend(v),
             Err(_) => {
@@ -1004,9 +1019,22 @@ pub fn fire_due(conn: &Connection) -> AppResult<Vec<crate::reminders::Reminder>>
     let to = (now + Duration::days(31)).date_naive().to_string();
     let mut due = Vec::new();
     for w in repo::workspace::list(conn)? {
-        let snap = snapshot_selected(conn, &w.id, &from, &to, None, true)?;
-        for o in snap.occurrences {
-            let Some(event) = snap.events.iter().find(|e| e.page_id == o.page_id) else {
+        // Reminders found so far are already marked as fired, so one workspace's problem must not
+        // lose them.
+        let snap = match snapshot_selected(conn, &w.id, &from, &to, None, true) {
+            Ok(snap) => snap,
+            Err(e) => {
+                tracing::warn!(error = %e, "calendar reminders skipped for a workspace");
+                continue;
+            }
+        };
+        let events: HashMap<&str, &Event> = snap
+            .events
+            .iter()
+            .map(|e| (e.page_id.as_str(), e))
+            .collect();
+        for o in &snap.occurrences {
+            let Some(event) = events.get(o.page_id.as_str()) else {
                 continue;
             };
             if event.data.completed {

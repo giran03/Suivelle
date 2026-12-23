@@ -32,16 +32,17 @@ pub mod index {
 
     fn doc_id(conn: &Connection, key: &str) -> AppResult<Option<i64>> {
         Ok(conn
-            .query_row("SELECT id FROM search_doc WHERE key = ?1", [key], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT id FROM search_doc WHERE key = ?1")?
+            .query_row([key], |r| r.get(0))
             .optional()?)
     }
 
     pub fn remove_key(conn: &Connection, key: &str) -> AppResult<()> {
         if let Some(id) = doc_id(conn, key)? {
-            conn.execute("DELETE FROM search_fts WHERE rowid = ?1", [id])?;
-            conn.execute("DELETE FROM search_doc WHERE id = ?1", [id])?;
+            conn.prepare_cached("DELETE FROM search_fts WHERE rowid = ?1")?
+                .execute([id])?;
+            conn.prepare_cached("DELETE FROM search_doc WHERE id = ?1")?
+                .execute([id])?;
         }
         Ok(())
     }
@@ -60,21 +61,20 @@ pub mod index {
         }
         match doc_id(conn, key)? {
             Some(id) => {
-                conn.execute(
+                conn.prepare_cached(
                     "UPDATE search_fts SET title = ?2, body = ?3 WHERE rowid = ?1",
-                    params![id, title, body],
-                )?;
+                )?
+                .execute(params![id, title, body])?;
             }
             None => {
-                conn.execute(
-                    "INSERT INTO search_doc (key, workspace_id, page_id, block_id) VALUES (?1, ?2, ?3, ?4)",
+                conn.prepare_cached("INSERT INTO search_doc (key, workspace_id, page_id, block_id) VALUES (?1, ?2, ?3, ?4)")?.execute(
                     params![key, workspace_id, page_id, block_id],
                 )?;
                 let id = conn.last_insert_rowid();
-                conn.execute(
+                conn.prepare_cached(
                     "INSERT INTO search_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
-                    params![id, title, body],
-                )?;
+                )?
+                .execute(params![id, title, body])?;
             }
         }
         Ok(())
@@ -164,10 +164,8 @@ pub mod index {
             body,
         )?;
 
-        conn.execute(
-            "DELETE FROM page_reference WHERE source_block_id = ?1",
-            [block_id],
-        )?;
+        conn.prepare_cached("DELETE FROM page_reference WHERE source_block_id = ?1")?
+            .execute([block_id])?;
         let mut targets = text::extract_refs(data_json);
         // An embedded database is a reference too: it gives the database a backlink, and it is what
         // keeps an inline database out of the sidebar (see `repositories::hidden_child`).
@@ -183,8 +181,7 @@ pub mod index {
             );
         }
         for target in targets {
-            conn.execute(
-                "INSERT OR IGNORE INTO page_reference (source_page_id, source_block_id, target_page_id) VALUES (?1, ?2, ?3)",
+            conn.prepare_cached("INSERT OR IGNORE INTO page_reference (source_page_id, source_block_id, target_page_id) VALUES (?1, ?2, ?3)")?.execute(
                 params![page_id, block_id, target],
             )?;
         }
@@ -206,16 +203,13 @@ pub mod index {
         block_id: &str,
         targets: Vec<String>,
     ) -> AppResult<()> {
-        conn.execute(
-            "DELETE FROM page_link_unresolved WHERE source_block_id = ?1",
-            [block_id],
-        )?;
+        conn.prepare_cached("DELETE FROM page_link_unresolved WHERE source_block_id = ?1")?
+            .execute([block_id])?;
         use crate::agents::content::{norm, resolve_title};
         for target in targets {
             if resolve_title(conn, workspace_id, &target)?.is_none() {
-                conn.execute(
-                    "INSERT OR IGNORE INTO page_link_unresolved (source_block_id, source_page_id, workspace_id, target_text, target_norm)
-                     SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM block WHERE id = ?1)",
+                conn.prepare_cached("INSERT OR IGNORE INTO page_link_unresolved (source_block_id, source_page_id, workspace_id, target_text, target_norm)
+                     SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM block WHERE id = ?1)")?.execute(
                     params![block_id, page_id, workspace_id, target, norm(&target)],
                 )?;
             }
@@ -230,10 +224,10 @@ pub mod index {
         block_id: &str,
         text: &str,
     ) -> AppResult<()> {
-        conn.execute("DELETE FROM block_tag WHERE block_id = ?1", [block_id])?;
+        conn.prepare_cached("DELETE FROM block_tag WHERE block_id = ?1")?
+            .execute([block_id])?;
         for tag in text::extract_tags(text) {
-            conn.execute(
-                "INSERT OR IGNORE INTO block_tag (block_id, page_id, workspace_id, tag) VALUES (?1, ?2, ?3, ?4)",
+            conn.prepare_cached("INSERT OR IGNORE INTO block_tag (block_id, page_id, workspace_id, tag) VALUES (?1, ?2, ?3, ?4)")?.execute(
                 params![block_id, page_id, workspace_id, tag],
             )?;
         }

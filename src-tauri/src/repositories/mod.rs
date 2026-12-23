@@ -467,40 +467,34 @@ pub mod block {
     use super::*;
 
     pub fn insert(conn: &Connection, b: &Block) -> AppResult<()> {
-        conn.execute(
-            &format!(
-                "INSERT INTO block ({BLOCK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
-            ),
-            params![
-                b.id,
-                b.page_id,
-                b.parent_block_id,
-                b.block_type,
-                b.position,
-                b.data_json,
-                b.schema_version,
-                b.revision,
-                b.created_at,
-                b.updated_at
-            ],
-        )?;
+        conn.prepare_cached(&format!(
+            "INSERT INTO block ({BLOCK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+        ))?
+        .execute(params![
+            b.id,
+            b.page_id,
+            b.parent_block_id,
+            b.block_type,
+            b.position,
+            b.data_json,
+            b.schema_version,
+            b.revision,
+            b.created_at,
+            b.updated_at
+        ])?;
         Ok(())
     }
 
     pub fn get(conn: &Connection, id: &str) -> AppResult<Option<Block>> {
         Ok(conn
-            .query_row(
-                &format!("SELECT {BLOCK_COLS} FROM block WHERE id = ?1"),
-                [id],
-                block_row,
-            )
+            .prepare_cached(&format!("SELECT {BLOCK_COLS} FROM block WHERE id = ?1"))?
+            .query_row([id], block_row)
             .optional()?)
     }
 
     pub fn update(conn: &Connection, b: &Block) -> AppResult<()> {
-        conn.execute(
-            "UPDATE block SET type = ?2, position = ?3, data_json = ?4, revision = revision + 1, updated_at = ?5
-             WHERE id = ?1",
+        conn.prepare_cached("UPDATE block SET type = ?2, position = ?3, data_json = ?4, revision = revision + 1, updated_at = ?5
+             WHERE id = ?1")?.execute(
             params![b.id, b.block_type, b.position, b.data_json, b.updated_at],
         )?;
         Ok(())
@@ -508,7 +502,9 @@ pub mod block {
 
     /// Hard delete; child blocks go with it via ON DELETE CASCADE.
     pub fn delete(conn: &Connection, id: &str) -> AppResult<usize> {
-        Ok(conn.execute("DELETE FROM block WHERE id = ?1", [id])?)
+        Ok(conn
+            .prepare_cached("DELETE FROM block WHERE id = ?1")?
+            .execute([id])?)
     }
 
     pub fn list(conn: &Connection, page_id: &str) -> AppResult<Vec<Block>> {
@@ -520,9 +516,8 @@ pub mod block {
     }
 
     pub fn upsert(conn: &Connection, b: &Block) -> AppResult<()> {
-        conn.execute(
-            &format!(
-                "INSERT INTO block ({BLOCK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        conn.prepare_cached(&format!(
+            "INSERT INTO block ({BLOCK_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT(id) DO UPDATE SET
                      parent_block_id = excluded.parent_block_id,
                      type = excluded.type,
@@ -531,28 +526,26 @@ pub mod block {
                      schema_version = excluded.schema_version,
                      revision = block.revision + 1,
                      updated_at = excluded.updated_at"
-            ),
-            params![
-                b.id,
-                b.page_id,
-                b.parent_block_id,
-                b.block_type,
-                b.position,
-                b.data_json,
-                b.schema_version,
-                b.revision,
-                b.created_at,
-                b.updated_at
-            ],
-        )?;
+        ))?
+        .execute(params![
+            b.id,
+            b.page_id,
+            b.parent_block_id,
+            b.block_type,
+            b.position,
+            b.data_json,
+            b.schema_version,
+            b.revision,
+            b.created_at,
+            b.updated_at
+        ])?;
         Ok(())
     }
 
     pub fn page_of(conn: &Connection, id: &str) -> AppResult<Option<String>> {
         Ok(conn
-            .query_row("SELECT page_id FROM block WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT page_id FROM block WHERE id = ?1")?
+            .query_row([id], |r| r.get(0))
             .optional()?)
     }
 

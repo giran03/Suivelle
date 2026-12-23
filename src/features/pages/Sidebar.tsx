@@ -1,4 +1,3 @@
-import { useNodeMap } from "../node-map/store";
 import { useAgents } from "../agents/store";
 import { dropPagesOnBoard } from "../canvas/store";
 import { dropPagesOnDashboard } from "../dashboard/dropOnDashboard";
@@ -492,7 +491,7 @@ export function Sidebar() {
     () =>
       toolsMenu
         ? [
-            { label: "Node Map", onSelect: () => useNodeMap.getState().show() },
+            { label: "Node Map", onSelect: () => useWorkspace.setState({ view: "node-map" }) },
             ...(hasActiveAgents || agentsPending > 0
               ? [{ label: agentsPending > 0 ? `Agents inbox (${agentsPending})` : "Agents inbox", onSelect: () => useAgents.getState().show("review") }]
               : []),
@@ -637,7 +636,7 @@ export function Sidebar() {
           </>
         ) : (
           <>
-            <button type="button" className={`foot-icon${view === "node-map" ? " active" : ""}`} title="Node Map" aria-label="Node Map" aria-pressed={view === "node-map"} onClick={() => useNodeMap.getState().show()}>
+            <button type="button" className={`foot-icon${view === "node-map" ? " active" : ""}`} title="Node Map" aria-label="Node Map" aria-pressed={view === "node-map"} onClick={() => useWorkspace.setState({ view: "node-map" })}>
               <Icon name="nodeMap" />
             </button>
             {(hasActiveAgents || agentsPending > 0) && (

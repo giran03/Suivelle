@@ -60,9 +60,7 @@ pub async fn node_map_edit(
 
 pub(crate) fn lock<'a>(db: &'a State<'_, Db>) -> AppResult<MutexGuard<'a, Connection>> {
     let started = std::time::Instant::now();
-    let guard =
-        db.0.lock()
-            .map_err(|_| AppError::Internal("database lock poisoned".into()))?;
+    let guard = crate::database::lock(&db.0);
     if crate::updates::preparing() {
         return Err(AppError::Validation(
             "Suivelle is preparing an update. Try again after it restarts.".into(),
@@ -312,7 +310,7 @@ pub async fn attachment_save_as(
         let store = app.state::<AttachmentStore>();
         use tauri_plugin_dialog::DialogExt;
         let (blob_hash, default_name) =
-            if let Some(ref att_id) = id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(att_id) = id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 validate_id(att_id, "attachment")?;
                 let conn = lock(&db)?;
                 let att = files::get(&conn, att_id)?
