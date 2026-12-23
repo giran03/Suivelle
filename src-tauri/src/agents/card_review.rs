@@ -86,7 +86,7 @@ pub fn base64_decode(raw: &str) -> AppResult<Vec<u8>> {
         }
     };
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
-    for chunk in clean.chunks_exact(4) {
+    for chunk in clean.as_chunks::<4>().0 {
         let a = val(chunk[0])?;
         let b = val(chunk[1])?;
         let pad2 = chunk[2] == b'=';
