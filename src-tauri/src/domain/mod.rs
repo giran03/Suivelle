@@ -37,6 +37,7 @@ pub const BLOCK_TYPES: &[&str] = &[
     "columns",
     "column",
     "database_view",
+    "dashboard",
     "calendar",
     "calendar_event",
     "table_of_contents",

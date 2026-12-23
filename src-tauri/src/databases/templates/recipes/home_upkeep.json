@@ -1,0 +1,68 @@
+{
+  "id": "home_upkeep", "name": "Home Upkeep", "category": "life", "icon": "sun", "tone": "gray",
+  "blurb": "Chores and repairs by room, with who does what, and a record of appliances, warranties and when they were last serviced.",
+  "intro": "Small jobs, big jobs and the paperwork for the things you own. Link a repair to the appliance it is for and its history stays together.",
+  "steps": [
+    "Add chores with a day and a person.",
+    "Record appliances with the date the warranty ends.",
+    "When something breaks, add a job and link it to the appliance.",
+    "Put yearly services in the calendar so they come round by themselves."
+  ],
+  "databases": [
+    {
+      "title": "Appliances and systems", "note": "what you own, when the warranty ends and what repairs have cost",
+      "props": [
+        ["Room", "select", [["Kitchen", "orange"], ["Bathroom", "blue"], ["Living room", "green"], ["Outside", "gray"]]],
+        ["Bought", "date", null], ["Warranty until", "date", null], ["Model", "text", null], ["Manual", "url", null],
+        ["Repair cost", "rollup", ["Jobs", "Cost", "sum"]]
+      ],
+      "rows": [
+        ["Washing machine", {"Room": "Bathroom", "Bought": -700, "Warranty until": 30, "Model": "WM-300"}, [
+          ["paragraph", "Filter is behind the lower left panel. Put a towel down first."]]],
+        ["Fridge", {"Room": "Kitchen", "Bought": -1500, "Warranty until": -770, "Model": "Cool 55"}],
+        ["Boiler", {"Room": "Kitchen", "Bought": -900, "Warranty until": 925, "Model": "Therm 24"}]
+      ],
+      "views": [
+        {"type": "table", "name": "Everything", "show": ["Room", "Model", "Bought", "Warranty until", "Repair cost", "Manual"], "sort": ["Warranty until", "asc"]},
+        {"type": "gallery", "name": "Cards", "show": ["Room", "Warranty until"]}
+      ]
+    },
+    {
+      "title": "Jobs", "note": "chores and repairs, by room and person",
+      "props": [
+        ["Status", "status", [["To do", "gray", "todo"], ["Doing", "blue", "doing"], ["Done", "green", "done"]]],
+        ["Due", "date", null],
+        ["Room", "select", [["Kitchen", "orange"], ["Bathroom", "blue"], ["Living room", "green"], ["Outside", "gray"]]],
+        ["Who", "text", null], ["Cost", "number", null],
+        ["For", "relation", ["Appliances and systems", "Jobs"]]
+      ],
+      "rows": [
+        ["Clean the washing machine filter", {"Status": "To do", "Due": 1, "Room": "Bathroom", "Who": "Sam", "For": ["Washing machine"]}],
+        ["Water the plants", {"Status": "To do", "Due": 0, "Room": "Living room", "Who": "Jo"}],
+        ["Fix the garden gate", {"Status": "Doing", "Due": 5, "Room": "Outside", "Who": "Sam", "Cost": 18}],
+        ["Replace the fridge seal", {"Status": "Done", "Due": -14, "Room": "Kitchen", "Who": "Jo", "Cost": 35, "For": ["Fridge"]}],
+        ["Descale the kettle", {"Status": "To do", "Due": -2, "Room": "Kitchen", "Who": "Jo"}],
+        ["Repaint the hallway", {"Status": "To do", "Room": "Living room", "Cost": 60}]
+      ],
+      "views": [
+        {"type": "table", "name": "All jobs", "show": ["Status", "Due", "Room", "Who", "Cost", "For"], "sort": ["Due", "asc"], "totals": {"Cost": "sum"}},
+        {"type": "board", "name": "Board", "group": "Status", "show": ["Due", "Who", "Room"]},
+        {"type": "board", "name": "By room", "group": "Room", "show": ["Due", "Who", "Status"]},
+        {"type": "calendar", "name": "Calendar", "date": "Due", "show": ["Who", "Room"]}
+      ]
+    }
+  ],
+  "calendar": {"title": "Home calendar", "events": [
+    {"title": "Bins out", "weekday": 1, "repeat": "weekly"},
+    {"title": "Boiler service", "day": 12, "time": "10:00-11:00", "repeat": "yearly"},
+    {"title": "Change the smoke alarm battery", "day": 20, "repeat": "yearly"}
+  ]},
+  "dashboard": [
+    {"kind": "progress", "w": 6, "h": 2, "title": "Jobs done", "db": "Jobs"},
+    {"kind": "quick_add", "w": 6, "h": 2, "title": "Add a job", "db": "Jobs", "fields": ["Due", "Room"]},
+    {"kind": "upcoming", "w": 7, "h": 5, "title": "This fortnight", "db": "Jobs", "date": "Due", "days": 14, "fields": ["Who"]},
+    {"kind": "calendar", "w": 5, "h": 5, "title": "Home calendar", "days": 14},
+    {"kind": "chart", "w": 5, "h": 5, "title": "Jobs by room", "db": "Jobs", "chart": {"kind": "bar", "x": "Room", "group": "Status"}},
+    {"kind": "linked_view", "w": 7, "h": 5, "title": "Appliances and warranties", "db": "Appliances and systems", "view": "Everything"}
+  ]
+}

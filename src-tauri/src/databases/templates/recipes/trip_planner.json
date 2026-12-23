@@ -1,0 +1,81 @@
+{
+  "id": "trip_planner", "name": "Trip Planner", "category": "life", "icon": "open", "tone": "orange",
+  "blurb": "Plan a trip day by day, keep bookings and what they cost together, and pack from a list you can use again.",
+  "intro": "Ideas become plans when you give them a day. Bookings hold the reference numbers you need at the desk, and the packing list is ready for the next trip too.",
+  "steps": [
+    "Collect places in Plans without a day. They wait in Ideas.",
+    "Give the ones you like a day and drag them around the calendar.",
+    "Add each booking with its reference and price.",
+    "Tick off the packing list the night before."
+  ],
+  "databases": [
+    {
+      "title": "Plans", "note": "things to see and do, with a day once you have decided",
+      "props": [
+        ["Day", "date", null],
+        ["Type", "select", [["Sight", "blue"], ["Food", "orange"], ["Walk", "green"], ["Travel", "gray"]]],
+        ["Area", "text", null], ["Must do", "checkbox", null], ["Link", "url", null]
+      ],
+      "rows": [
+        ["Old town walk", {"Day": 30, "Type": "Walk", "Area": "Centre", "Must do": true}],
+        ["Fish market breakfast", {"Day": 31, "Type": "Food", "Area": "Harbor"}],
+        ["Castle and gardens", {"Day": 31, "Type": "Sight", "Area": "North hill", "Must do": true}, [
+          ["paragraph", "Closed on Mondays. Buy the ticket the day before to skip the queue."], ["bullet_list", "Bring water, there is no shop inside"], ["bullet_list", "The west terrace is best before sunset"]]],
+        ["Ferry to the island", {"Day": 32, "Type": "Travel", "Area": "Harbor"}],
+        ["Cooking class", {"Type": "Food", "Area": "Centre"}],
+        ["Modern art museum", {"Type": "Sight", "Area": "River side"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All plans", "show": ["Day", "Type", "Area", "Must do", "Link"], "sort": ["Day", "asc"]},
+        {"type": "calendar", "name": "Day by day", "date": "Day", "show": ["Type", "Area"]},
+        {"type": "board", "name": "By type", "group": "Type", "show": ["Day", "Area"]},
+        {"type": "list", "name": "Ideas", "show": ["Type", "Area"], "filter": [["Day", "is_empty", null]]},
+        {"type": "canvas", "name": "Map it out"}
+      ]
+    },
+    {
+      "title": "Bookings", "note": "transport and stays, with references and prices",
+      "props": [
+        ["Status", "status", [["To book", "gray", "todo"], ["Booked", "blue", "doing"], ["Paid", "green", "done"]]],
+        ["Type", "select", [["Flight", "blue"], ["Train", "violet"], ["Stay", "orange"], ["Activity", "green"]]],
+        ["Dates", "date", null], ["Price", "number", null], ["Reference", "text", null]
+      ],
+      "rows": [
+        ["Outbound flight", {"Status": "Paid", "Type": "Flight", "Dates": [30, 30], "Price": 128, "Reference": "EX4MPL"}],
+        ["Guesthouse, 4 nights", {"Status": "Booked", "Type": "Stay", "Dates": [30, 34], "Price": 312, "Reference": "44-0192"}],
+        ["Island ferry", {"Status": "To book", "Type": "Activity", "Dates": [32, 32], "Price": 24}],
+        ["Return flight", {"Status": "Paid", "Type": "Flight", "Dates": [34, 34], "Price": 141, "Reference": "EX4MPL"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All bookings", "show": ["Type", "Status", "Dates", "Price", "Reference"], "sort": ["Dates", "asc"], "totals": {"Price": "sum"}},
+        {"type": "timeline", "name": "Timeline", "date": "Dates", "show": ["Type", "Status"]}
+      ]
+    },
+    {
+      "title": "Packing list", "note": "tick as you pack, untick for the next trip",
+      "props": [
+        ["Packed", "checkbox", null],
+        ["Bag", "select", [["Hand luggage", "blue"], ["Suitcase", "orange"], ["Wear it", "green"]]],
+        ["How many", "number", null]
+      ],
+      "rows": [
+        ["Passport", {"Packed": true, "Bag": "Hand luggage"}], ["Phone charger", {"Bag": "Hand luggage"}],
+        ["T-shirts", {"Bag": "Suitcase", "How many": 5}], ["Rain jacket", {"Bag": "Wear it"}],
+        ["Toothbrush", {"Bag": "Suitcase"}], ["Travel adapter", {"Packed": true, "Bag": "Hand luggage", "How many": 1}]
+      ],
+      "views": [
+        {"type": "table", "name": "Everything", "show": ["Packed", "Bag", "How many"], "sort": ["Bag", "asc"], "totals": {"Packed": "percent_checked"}},
+        {"type": "board", "name": "By bag", "group": "Bag", "show": ["Packed"]}
+      ]
+    }
+  ],
+  "dashboard": [
+    {"kind": "progress", "w": 5, "h": 2, "title": "Packed", "db": "Packing list"},
+    {"kind": "progress", "w": 4, "h": 2, "title": "Bookings paid", "db": "Bookings"},
+    {"kind": "number", "w": 3, "h": 2, "title": "Total price", "db": "Bookings", "chart": {"kind": "kpi", "y": "Price"}},
+    {"kind": "upcoming", "w": 6, "h": 5, "title": "Next plans", "db": "Plans", "date": "Day", "days": 60, "fields": ["Type"]},
+    {"kind": "chart", "w": 6, "h": 5, "title": "Cost by type", "db": "Bookings", "chart": {"kind": "bar", "x": "Type", "y": "Price"}},
+    {"kind": "linked_view", "w": 6, "h": 5, "title": "Ideas without a day", "db": "Plans", "view": "Ideas"},
+    {"kind": "linked_view", "w": 6, "h": 5, "title": "Packing list", "db": "Packing list", "view": "Everything"}
+  ]
+}

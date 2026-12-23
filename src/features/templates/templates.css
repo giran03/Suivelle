@@ -3,8 +3,9 @@
    ========================================================================== */
 
 .palette.tpl-gallery-dialog {
-  width: min(940px, calc(100vw - 40px));
-  max-height: min(760px, 86dvh);
+  width: min(1000px, calc(100vw - 40px));
+  height: min(780px, 88dvh);
+  max-height: none;
   margin: auto;
 }
 
@@ -64,6 +65,9 @@
 }
 
 .tpl-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -74,6 +78,8 @@
 }
 
 .tpl-tab {
+  flex: none;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -191,11 +197,9 @@
 
 .tpl-group-title {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 0.9375rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--fg);
 }
 
 .tpl-group-hint {
@@ -245,10 +249,9 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 148px;
-  padding: 15px 15px 13px;
+  padding: 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
   background: var(--editor-background);
@@ -297,7 +300,6 @@
 .tpl-gcard-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
 }
 
@@ -357,29 +359,10 @@
 }
 
 .tpl-gcard-meta {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
-.tpl-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
   margin-top: auto;
-  padding-top: 2px;
-}
-
-.tpl-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--r-sm);
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--field);
-  border: 1px solid var(--border);
-  white-space: nowrap;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .tpl-edit-btn {
@@ -466,7 +449,7 @@
 @media (max-width: 600px) {
   .palette.tpl-gallery-dialog {
     width: calc(100vw - 16px);
-    max-height: 90dvh;
+    height: 90dvh;
   }
 
   .tpl-gallery-head,

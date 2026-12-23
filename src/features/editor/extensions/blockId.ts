@@ -23,6 +23,7 @@ export const ID_TYPES = [
   "databaseView",
   "calendar",
   "calendarEvent",
+  "dashboard",
   "tableOfContents",
   "syncedBlock",
   "image",

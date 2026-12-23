@@ -1054,6 +1054,7 @@ impl<'a> Run<'a> {
                 workspace_id: self.ws.into(),
                 parent_page_id: parent.map(String::from),
                 title: Some(n.title.chars().take(500).collect()),
+                ..Default::default()
             },
             plan.first().map(|c| c.name.as_str()).unwrap_or("Name"),
         )?;

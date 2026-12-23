@@ -31,7 +31,7 @@ function Block({ b }: { b: PreviewBlock }) {
   );
 }
 
-function Body({ pageId }: { pageId: string }) {
+function Body({ pageId, noun }: { pageId: string; noun: string }) {
   const [versions, setVersions] = useState<RevisionMeta[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<RevisionDetail | null>(null);
@@ -136,7 +136,7 @@ function Body({ pageId }: { pageId: string }) {
               <button type="button" className={`hist-item${v.id === selected ? " on" : ""}`} onClick={() => setSelected(v.id)}>
                 <span className="hist-when">{formatStamp(v.createdAt)}</span>
                 <span className="hist-meta">
-                  {KIND[v.kind]} · {v.blockCount} {v.blockCount === 1 ? "block" : "blocks"}
+                  {KIND[v.kind]} · {v.blockCount} {v.blockCount === 1 ? noun : `${noun}s`}
                 </span>
               </button>
             </li>
@@ -184,7 +184,7 @@ export function HistoryPanel() {
   const hide = useHistoryPanel((s) => s.hide);
   const page = useWorkspace((s) => s.selectedPage);
   const view = useWorkspace((s) => s.view);
-  const eligible = !!page && view === "page" && page.kind !== "database" && page.kind !== "dashboard";
+  const eligible = !!page && view === "page" && page.kind !== "database";
 
   useEffect(() => {
     if (!eligible) hide();
@@ -200,7 +200,7 @@ export function HistoryPanel() {
   if (!open || !eligible || !page) return null;
   return (
     <aside className="hist-panel" aria-label="Version history">
-      <Body key={page.id} pageId={page.id} />
+      <Body key={page.id} pageId={page.id} noun={page.kind === "dashboard" ? "item" : "block"} />
     </aside>
   );
 }

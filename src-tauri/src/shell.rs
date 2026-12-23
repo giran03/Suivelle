@@ -222,7 +222,9 @@ fn focus_window(w: &tauri::WebviewWindow) {
     {
         if let Ok(hwnd) = w.hwnd() {
             use windows::Win32::Foundation::HWND;
-            use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetForegroundWindow, ShowWindow, SW_RESTORE,
+            };
             unsafe {
                 if w.is_minimized().unwrap_or(false) {
                     let _ = ShowWindow(HWND(hwnd.0), SW_RESTORE);
@@ -573,7 +575,10 @@ fn capture_bounds(app: &AppHandle, window: &tauri::Window, persist: bool) {
     let prev = state.get_bounds();
     let bounds = if maximized {
         if let Some(p) = prev {
-            WindowBounds { maximized: true, ..p }
+            WindowBounds {
+                maximized: true,
+                ..p
+            }
         } else {
             return;
         }
@@ -718,7 +723,9 @@ mod tests {
     fn bounds_visibility_rejects_offscreen_and_collapsed_windows() {
         let monitors = [(0, 0, 1920, 1040)];
         assert!(rect_visible_in_work_areas(100, 100, 1200, 800, &monitors));
-        assert!(!rect_visible_in_work_areas(-32000, -32000, 1200, 800, &monitors));
+        assert!(!rect_visible_in_work_areas(
+            -32000, -32000, 1200, 800, &monitors
+        ));
         assert!(!rect_visible_in_work_areas(2500, 100, 1200, 800, &monitors));
         assert!(!rect_visible_in_work_areas(100, 100, 0, 0, &monitors));
         assert!(!rect_visible_in_work_areas(1850, 100, 1200, 800, &monitors));

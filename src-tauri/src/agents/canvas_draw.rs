@@ -40,7 +40,10 @@ fn valid_tool(raw: Option<&str>, fallback: &str) -> &'static str {
 }
 
 fn valid_color(raw: Option<&str>, fallback: &str) -> String {
-    let c = raw.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(fallback);
+    let c = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
     if c.len() <= 32 {
         c.to_string()
     } else {
@@ -108,17 +111,31 @@ fn resolve_endpoint(
     ) {
         return Ok((valid_coord(x, coord_keys.0)?, valid_coord(y, coord_keys.1)?));
     }
-    if let Some(id) = raw.get(item_key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(id) = raw
+        .get(item_key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         let item = items
             .iter()
             .find(|i| i.id == id)
             .ok_or_else(|| AppError::NotFound(format!("canvas item `{id}`")))?;
-        let explicit_port = raw.get(port_key).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let explicit_port = raw
+            .get(port_key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
         let port = match (explicit_port, other_item) {
             (Some(p), _) => p,
             (None, Some(other)) => {
-                let (fp, tp) = auto_ports(if is_from { item } else { other }, if is_from { other } else { item });
-                if is_from { fp } else { tp }
+                let (fp, tp) = auto_ports(
+                    if is_from { item } else { other },
+                    if is_from { other } else { item },
+                );
+                if is_from {
+                    fp
+                } else {
+                    tp
+                }
             }
             (None, None) => "center",
         };
@@ -194,13 +211,19 @@ pub fn compile_shapes(
         return bad("shapes array must not be empty");
     }
     if shapes.len() > MAX_SHAPES_PER_CALL {
-        return bad(format!("at most {MAX_SHAPES_PER_CALL} shapes per draw call"));
+        return bad(format!(
+            "at most {MAX_SHAPES_PER_CALL} shapes per draw call"
+        ));
     }
     let mut strokes = Vec::with_capacity(shapes.len());
     for raw in shapes {
         let kind = raw.get("kind").and_then(Value::as_str).unwrap_or("line");
         let color = valid_color(raw.get("color").and_then(Value::as_str), default_color);
-        let width = clamp_width(raw.get("width").and_then(Value::as_f64).unwrap_or(default_width));
+        let width = clamp_width(
+            raw.get("width")
+                .and_then(Value::as_f64)
+                .unwrap_or(default_width),
+        );
         let tool = valid_tool(raw.get("tool").and_then(Value::as_str), default_tool);
         let mut sharp = raw.get("sharp").and_then(Value::as_bool).unwrap_or(true);
 
@@ -413,7 +436,11 @@ pub fn summarize_edge_style(style_json: &str) -> String {
             parts.push(format!("{w:.1}px"));
         }
     }
-    if let Some(c) = v.get("color").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(c) = v
+        .get("color")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(c.to_string());
     }
     parts.join(" ")
@@ -438,7 +465,11 @@ pub fn board_bounds(items: &[CanvasItem]) -> Option<(f64, f64, f64, f64)> {
 
 /// Return `(text, cx, cy)` for an optional non-empty `"label"` on a shape spec.
 pub fn shape_label_anchor(raw: &Value, stroke: &Value) -> Option<(String, f64, f64)> {
-    let label = raw.get("label").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    let label = raw
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
     let pts = stroke.get("points").and_then(Value::as_array)?;
     if pts.is_empty() {
         return None;
@@ -455,8 +486,12 @@ pub fn shape_label_anchor(raw: &Value, stroke: &Value) -> Option<(String, f64, f
             ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
         }
         "rect" | "box" | "ellipse" | "circle" => {
-            let (mut min_x, mut min_y, mut max_x, mut max_y) =
-                (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            let (mut min_x, mut min_y, mut max_x, mut max_y) = (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            );
             for i in 0..pts.len() {
                 if let Some((px, py)) = xy(i) {
                     min_x = min_x.min(px);
@@ -484,7 +519,11 @@ pub fn arrange_items(
     if items.is_empty() {
         return bad("no items to arrange");
     }
-    let gap = if gap.is_finite() { gap.clamp(0.0, 600.0) } else { 48.0 };
+    let gap = if gap.is_finite() {
+        gap.clamp(0.0, 600.0)
+    } else {
+        48.0
+    };
     let (ox, oy) = origin;
     match mode.trim().to_ascii_lowercase().as_str() {
         "row" | "horizontal" => {
@@ -554,25 +593,39 @@ pub fn arrange_items(
             }
         }
         "align_left" => {
-            let target = items.iter().map(|i| i.x).fold(f64::INFINITY, f64::min).round();
+            let target = items
+                .iter()
+                .map(|i| i.x)
+                .fold(f64::INFINITY, f64::min)
+                .round();
             for it in &mut items {
                 it.x = target;
             }
         }
         "align_right" => {
-            let target = items.iter().map(|i| i.x + i.w).fold(f64::NEG_INFINITY, f64::max);
+            let target = items
+                .iter()
+                .map(|i| i.x + i.w)
+                .fold(f64::NEG_INFINITY, f64::max);
             for it in &mut items {
                 it.x = (target - it.w).round();
             }
         }
         "align_top" => {
-            let target = items.iter().map(|i| i.y).fold(f64::INFINITY, f64::min).round();
+            let target = items
+                .iter()
+                .map(|i| i.y)
+                .fold(f64::INFINITY, f64::min)
+                .round();
             for it in &mut items {
                 it.y = target;
             }
         }
         "align_bottom" => {
-            let target = items.iter().map(|i| i.y + i.h).fold(f64::NEG_INFINITY, f64::max);
+            let target = items
+                .iter()
+                .map(|i| i.y + i.h)
+                .fold(f64::NEG_INFINITY, f64::max);
             for it in &mut items {
                 it.y = (target - it.h).round();
             }

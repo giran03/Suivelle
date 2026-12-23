@@ -337,7 +337,7 @@ impl Blk {
             "embed" | "calendar" | "calendar_event" => {
                 self.embed.clone().unwrap_or_else(|| json!({}))
             }
-            "synced_block" | "database_view" => json!({ "pageId": self.target }),
+            "synced_block" | "database_view" | "dashboard" => json!({ "pageId": self.target }),
             "code" => json!({ "language": self.language, "text": self.text }),
             "equation" => json!({ "latex": self.latex }),
             "simple_table" => {
@@ -412,7 +412,7 @@ impl Blk {
         if matches!(kind, "calendar" | "calendar_event") {
             b.embed = Some(data.clone());
         }
-        if matches!(kind, "synced_block" | "database_view") {
+        if matches!(kind, "synced_block" | "database_view" | "dashboard") {
             b.target = data.get("pageId").and_then(Value::as_str).map(String::from);
         }
         if kind == "simple_table" {

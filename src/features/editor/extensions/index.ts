@@ -13,6 +13,7 @@ import { Callout } from "./callout";
 import { Column, Columns } from "./columns";
 import { DatabaseViewBlock } from "./databaseView";
 import { CalendarNodeBlock,CalendarEventBlock } from "./calendar";
+import { DashboardNodeBlock } from "./dashboard";
 import { SyncedBlock } from "./syncedBlock";
 import { TableOfContents } from "./tableOfContents";
 import { CodeBlock } from "./codeBlock";
@@ -64,6 +65,7 @@ export function buildExtensions(options: { nested?: boolean } = {}): Extensions 
     DatabaseViewBlock,
     CalendarNodeBlock,
     CalendarEventBlock,
+    DashboardNodeBlock,
     TableOfContents,
     ...(options.nested ? [] : [SyncedBlock]),
     ...MediaNodes,

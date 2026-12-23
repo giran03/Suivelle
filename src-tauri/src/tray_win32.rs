@@ -557,12 +557,7 @@ impl MenuWindowState {
     fn present_info(&self) -> Option<(HDC, i32, i32, i32, i32, u8)> {
         let dib = self.dib.as_ref()?;
         Some((
-            dib.hdc,
-            self.win_x,
-            self.win_y,
-            self.win_w,
-            self.win_h,
-            self.alpha,
+            dib.hdc, self.win_x, self.win_y, self.win_w, self.win_h, self.alpha,
         ))
     }
 
@@ -1493,22 +1488,13 @@ unsafe extern "system" fn wnd_proc(
                 }
             };
             if let Some((w, h, x, y)) = new_bounds {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOPMOST),
-                    x,
-                    y,
-                    w,
-                    h,
-                    SWP_NOACTIVATE,
-                );
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
             }
             render_and_present(cell, hwnd);
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            let should_close =
-                (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE && cell.borrow().activated;
+            let should_close = (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE && cell.borrow().activated;
             if should_close {
                 let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }

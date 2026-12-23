@@ -2,6 +2,7 @@
 import { AGENT_READ_COMMANDS, agentsDispatch } from "./agents";
 import { seed, type Store } from "./seed";
 import { nodeMapSnapshot } from "./node-map";
+import { templateCreate, templateList, templatePreview } from "./templates";
 
 const db: Store = seed();
 const now = () => new Date().toISOString();
@@ -10,8 +11,17 @@ const nid = (p: string) => `${p}_${++counter}`;
 const err = (code: string, message: string) => Promise.reject({ code, message });
 
 const live = (p: { deletedAt: string | null }) => !p.deletedAt;
+/** Dashboards made in a page, which leave the tree while a block shows them. */
+const inlineDashboards = new Set<string>();
+const shownByBlock = (pageId: string, type: string) => db.blocks.some((b) => b.type === type && mentionsPage(b.dataJson, pageId) && db.pages.some((s) => s.id === b.pageId && live(s)));
+const dashboardHidden = (p: any) => inlineDashboards.has(p.id) && shownByBlock(p.id, "dashboard");
+
+/** An inline database is left out of the tree while a live page shows it, as in the real backend. */
+const hiddenChild = (p: any) =>
+  !!p.parentPageId && p.kind === "database" && !!(db.databases.find((d) => d.pageId === p.id) as any)?.inline &&
+  db.blocks.some((b) => b.type === "database_view" && mentionsPage(b.dataJson, p.id) && db.pages.some((s) => s.id === b.pageId && live(s)));
 const kids = (parent: string | null) =>
-  db.pages.filter((p) => p.parentPageId === parent && live(p) && p.kind !== "record").sort((a, b) => a.position - b.position);
+  db.pages.filter((p) => p.parentPageId === parent && live(p) && p.kind !== "record" && !hiddenChild(p) && !dashboardHidden(p)).sort((a, b) => a.position - b.position);
 const withCount = (p: any) => ({ ...p, childCount: kids(p.id).length });
 
 function propsOf(dbId: string) {
@@ -20,7 +30,34 @@ function propsOf(dbId: string) {
 function detail(pageId: string) {
   const d = db.databases.find((x) => x.pageId === pageId);
   if (!d) throw { code: "not_found", message: "Database not found." };
-  return { database: d, page: withCount(db.pages.find((p) => p.id === pageId)), properties: propsOf(d.id), views: db.views.filter((v) => v.databaseId === d.id) };
+  const page = db.pages.find((p) => p.id === pageId);
+  return { hidden: !!page && hiddenChild(page), database: d, page: withCount(page), properties: propsOf(d.id), views: db.views.filter((v) => v.databaseId === d.id) };
+}
+const relativeDay = (v: any): string => {
+  if (typeof v?.relativeDays !== "number") return String(v ?? "").slice(0, 10);
+  const d = new Date();
+  d.setDate(d.getDate() + v.relativeDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+/** The filter operators the showcase's views and widgets use. */
+function matches(node: any, r: any): boolean {
+  if (!node) return true;
+  if (node.children) return node.op === "or" ? node.children.some((c: any) => matches(c, r)) : node.children.every((c: any) => matches(c, r));
+  const p = db.properties.find((x) => x.id === node.propertyId);
+  if (!p) return true;
+  const v: any = p.type === "title" ? r.title : p.type === "checkbox" ? r.values[p.id] === true : r.values[p.id];
+  const day = String(v?.start ?? "").slice(0, 10);
+  switch (node.operator) {
+    case "=": return p.type === "date" ? day === relativeDay(node.value) : v === node.value;
+    case "!=": return v !== node.value;
+    case "contains": return Array.isArray(v) ? v.includes(node.value) : String(v ?? "").toLowerCase().includes(String(node.value).toLowerCase());
+    case "before": return !!day && day < relativeDay(node.value);
+    case "after": return !!day && day > relativeDay(node.value);
+    case "between": return !!day && day >= relativeDay(node.value[0]) && day <= relativeDay(node.value[1]);
+    case "is_empty": return v == null || v === "" || (Array.isArray(v) && !v.length);
+    case "is_not_empty": return !(v == null || v === "" || (Array.isArray(v) && !v.length));
+    default: return true;
+  }
 }
 const optionOrder = (prop: any, id: unknown) => (prop.config.options ?? []).findIndex((o: any) => o.id === id);
 
@@ -52,8 +89,9 @@ function groupKeyOf(prop: any, row: any): string {
 
 function rowsFor(input: any) {
   const d = db.databases.find((x) => x.id === input.databaseId)!;
-  let rows = db.records.filter((r) => r.databaseId === d.id);
-  const view = db.views.find((v) => v.id === input.viewId);
+  const all = !!input.range?.allRecords;
+  const view = all ? undefined : db.views.find((v) => v.id === input.viewId);
+  let rows = db.records.filter((r) => r.databaseId === d.id && db.pages.some((p) => p.id === r.pageId && live(p)) && matches(view?.config.filter, r) && matches(input.extraFilter, r));
   const props = propsOf(d.id);
   if (input.groupKey && view?.config.group) {
     const gp = props.find((p) => p.id === view.config.group!.propertyId)!;
@@ -67,7 +105,7 @@ function rowsFor(input: any) {
       return !!s && (!from || s >= from) && (!to || s <= to);
     });
   }
-  return sortRows(rows, d.id, view?.config.sorts ?? []);
+  return sortRows(rows, d.id, all ? [{ propertyId: input.range.propertyId, direction: "asc" }] : view?.config.sorts ?? []);
 }
 
 function recordPageOf(input: any) {
@@ -97,30 +135,55 @@ function isoWeek(day: string) {
   return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
+function axisKey(xp: any, bucket: string | null | undefined, r: any): string | null {
+  if (!xp) return null;
+  const v = xp.type === "title" ? r.title : r.values[xp.id];
+  if (xp.type === "date") {
+    const s = v?.start as string | undefined;
+    if (!s) return "__empty";
+    if (bucket === "day") return s.slice(0, 10);
+    if (bucket === "week") return isoWeek(s);
+    return bucket === "year" ? s.slice(0, 4) : s.slice(0, 7);
+  }
+  if (xp.type === "checkbox") return v === true ? "true" : "false";
+  if (xp.type === "multi_select") return Array.isArray(v) && v.length ? v[0] : "__empty";
+  return v ? String(v) : "__empty";
+}
+
+const chartRows = (input: any) => db.records.filter((r) => r.databaseId === input.databaseId && db.pages.some((p) => p.id === r.pageId && live(p)) && matches(input.filter, r));
+
+function chartRecords(query: any) {
+  const spec = query.chart;
+  const props = propsOf(query.databaseId);
+  const xp = props.find((p) => p.id === spec?.xPropertyId);
+  const gp = props.find((p) => p.id === spec?.groupPropertyId);
+  const rows = chartRows(query).filter(
+    (r) =>
+      matches(query.goal, r) &&
+      (!query.point || (!xp || (axisKey(xp, spec.bucket, r) ?? "__empty") === (query.point.x ?? "__empty"))) &&
+      (!query.point || !gp || groupKeyOf(gp, r) === (query.point.group ?? "__empty")),
+  );
+  const start = query.cursor ? Number(query.cursor) : 0;
+  const limit = query.limit ?? 50;
+  return { rows: rows.slice(start, start + limit), total: rows.length, nextCursor: start + limit < rows.length ? String(start + limit) : null };
+}
+
+function dashboardPlacement(pageId: string) {
+  const page = db.pages.find((x) => x.id === pageId);
+  if (!page) throw { code: "not_found", message: "Dashboard not found." };
+  return { page: withCount(page), inline: inlineDashboards.has(pageId), hidden: dashboardHidden(page) };
+}
+
 function chartData(input: any) {
   const spec = input.chart ?? db.views.find((v) => v.id === input.viewId)?.config.chart;
-  const rows = db.records.filter((r) => r.databaseId === input.databaseId);
+  const rows = chartRows(input);
   const props = propsOf(input.databaseId);
   const xp = props.find((p) => p.id === spec?.xPropertyId);
   const yp = props.find((p) => p.id === spec?.yPropertyId);
   const gp = props.find((p) => p.id === spec?.groupPropertyId);
-  const bucketOf = (r: any) => {
-    if (!xp) return null;
-    const v = xp.type === "title" ? r.title : r.values[xp.id];
-    if (xp.type === "date") {
-      const s = v?.start as string | undefined;
-      if (!s) return "__empty";
-      if (spec.bucket === "day") return s.slice(0, 10);
-      if (spec.bucket === "week") return isoWeek(s);
-      return s.slice(0, 7);
-    }
-    if (xp.type === "checkbox") return v === true ? "true" : "false";
-    if (xp.type === "multi_select") return Array.isArray(v) && v.length ? v[0] : "__empty";
-    return v ? String(v) : "__empty";
-  };
   const cell = new Map<string, { x: string | null; group: string | null; vals: number[]; count: number }>();
   for (const r of rows) {
-    const x = bucketOf(r);
+    const x = axisKey(xp, spec?.bucket, r);
     const g = gp ? groupKeyOf(gp, r) : null;
     const key = `${x}|${g}`;
     const c = cell.get(key) ?? { x, group: g, vals: [] as number[], count: 0 };
@@ -138,7 +201,7 @@ function chartData(input: any) {
       agg === "count" || !yp ? c.count : agg === "sum" ? sum : agg === "average" ? (c.vals.length ? sum / c.vals.length : null) : agg === "min" ? Math.min(...c.vals) : Math.max(...c.vals);
     return { x: c.x, group: c.group, value, count: c.count };
   });
-  return { points, truncated: false, records: rows.length };
+  return { points, truncated: false, records: rows.length, met: input.goal ? rows.filter((r) => matches(input.goal, r)).length : null };
 }
 
 const MARK_A = "";
@@ -199,6 +262,8 @@ function touchPage(id: string) {
 }
 
 const BOARD_ID = "0198f0aa-0000-7000-8000-00000000b0a4";
+
+let dashboardRevision = 1;
 
 export function resolveAttachmentUrl(_hash: string): string | null {
   return null;
@@ -281,6 +346,32 @@ export async function handle(cmd: string, a: any, _options?: { headers?: Record<
   }
   if (cmd === "shell_set_behavior") return structuredClone(a.behavior);
   return structuredClone(await dispatch(cmd, a));
+}
+
+const STARTER_PROPS: Record<string, [string, string][]> = {
+  table: [["Tags", "multi_select"]],
+  tasks: [["Status", "status"], ["Due", "date"], ["Priority", "select"]],
+  board: [["Status", "status"], ["Tags", "multi_select"]],
+  calendar: [["Date", "date"], ["Tags", "multi_select"]],
+  timeline: [["Dates", "date"], ["Status", "status"]],
+  gallery: [["Tags", "multi_select"]],
+  list: [["Tags", "multi_select"]],
+};
+
+function createDatabase(i: any) {
+  const starter = i.starter ?? "table";
+  const page = { id: crypto.randomUUID(), workspaceId: i.workspaceId, parentPageId: i.parentPageId ?? null, title: i.title ?? "", icon: null, cover: null, position: db.pages.length, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "database" as const };
+  db.pages.push(page);
+  const d: any = { id: nid("db"), pageId: page.id, workspaceId: i.workspaceId, nextUniqueId: 1, inline: !!i.inline };
+  db.databases.push(d);
+  [["Name", "title"], ...STARTER_PROPS[starter]].forEach(([name, type], position) => {
+    const opt = (name: string, color: string, group?: string) => ({ id: nid("opt"), name, color, ...(group ? { group } : {}) });
+    const options = type === "status" ? [opt("Not started", "gray", "todo"), opt("In progress", "blue", "doing"), opt("Done", "green", "done")] : name === "Priority" ? [opt("High", "red"), opt("Medium", "orange"), opt("Low", "gray")] : [];
+    db.properties.push({ id: nid("p"), databaseId: d.id, name, type, position, config: options.length ? { options } : {} } as any);
+  });
+  const layouts = starter === "table" ? ["table"] : starter === "tasks" ? ["table", "board", "calendar"] : [starter, "table"];
+  for (const type of layouts) dispatch("view_create", { input: { databaseId: d.id, type, name: type[0].toUpperCase() + type.slice(1) } });
+  return detail(page.id);
 }
 
 function dispatch(cmd: string, a: any): unknown {
@@ -470,7 +561,18 @@ function dispatch(cmd: string, a: any): unknown {
     case "search_workspace": return search(a.input);
     case "search_rebuild": return 0;
     case "database_get": return detail(a.pageId);
-    case "database_list": return db.databases.map((d) => ({ id: d.id, pageId: d.pageId, title: db.pages.find((p) => p.id === d.pageId)!.title }));
+    case "database_list": return db.databases.flatMap((d) => {
+      const p = db.pages.find((x) => x.id === d.pageId && live(x));
+      return p ? [{ id: d.id, pageId: d.pageId, title: p.title, icon: p.icon, parentTitle: db.pages.find((x) => x.id === p.parentPageId)?.title ?? null }] : [];
+    });
+    case "database_create": return createDatabase(a.input);
+    case "database_set_inline": {
+      const d: any = db.databases.find((x) => x.pageId === a.input.pageId);
+      const p = db.pages.find((x) => x.id === a.input.pageId)!;
+      d.inline = !!a.input.hostPageId;
+      if (a.input.hostPageId) p.parentPageId = a.input.hostPageId;
+      return detail(p.id);
+    }
     case "query_records": return recordPageOf(a.input);
     case "group_counts": return groupCounts(a.input);
     case "chart_data": return chartData(a.input);
@@ -529,8 +631,8 @@ function dispatch(cmd: string, a: any): unknown {
     case "view_create": {
       const i = a.input;
       const v: any = { id: nid("view"), databaseId: i.databaseId, name: i.name ?? i.type, type: i.type, config: { columns: propsOf(i.databaseId).map((p) => ({ propertyId: p.id })), sorts: [], filter: null } };
-      if (i.type === "board") v.config.group = { propertyId: "p_status" };
-      if (i.type === "calendar" || i.type === "timeline") v.config.datePropertyId = "p_due";
+      if (i.type === "board") v.config.group = { propertyId: propsOf(i.databaseId).find((p) => p.type === "status" || p.type === "select")?.id };
+      if (i.type === "calendar" || i.type === "timeline") v.config.datePropertyId = propsOf(i.databaseId).find((p) => p.type === "date")?.id;
       db.views.push(v);
       return v;
     }
@@ -542,9 +644,32 @@ function dispatch(cmd: string, a: any): unknown {
       if (i.config) p.config = i.config;
       return p;
     }
-    case "dashboard_get": return { page: withCount(db.pages.find((x) => x.id === a.pageId)), layout: db.dashboards[a.pageId] };
-    case "dashboard_save": { db.dashboards[a.input.pageId] = a.input.layout; return a.input.layout; }
-    case "template_list": return [];
+    case "database_whereabouts": return [];
+    case "chart_records": return chartRecords(a.query);
+    case "dashboard_create": {
+      const i = a.input;
+      const page = { id: nid("pg"), workspaceId: i.workspaceId, parentPageId: i.parentPageId ?? null, title: i.title || "Untitled dashboard", icon: null, cover: null, position: db.pages.length, favorite: false, archived: false, locked: false, deletedAt: null, revision: 1, createdAt: now(), updatedAt: now(), childCount: 0, kind: "dashboard" as const };
+      db.pages.push(page);
+      db.dashboards[page.id] = i.layout ?? { widgets: [], filters: [] };
+      return { page, layout: db.dashboards[page.id], revision: dashboardRevision, unreadable: false };
+    }
+    case "dashboard_usage": return Object.entries(db.dashboards).flatMap(([pageId, layout]) => {
+      const page = db.pages.find((x) => x.id === pageId && live(x));
+      const text = JSON.stringify(layout);
+      return page && (a.ids as string[]).some((id) => text.includes(`"${id}"`)) ? [{ pageId, title: page.title }] : [];
+    });
+    case "dashboard_placement": return dashboardPlacement(a.pageId);
+    case "dashboard_set_placement": {
+      const page = db.pages.find((x) => x.id === a.pageId)!;
+      if (a.hostPageId) { inlineDashboards.add(a.pageId); page.parentPageId = a.hostPageId; }
+      else inlineDashboards.delete(a.pageId);
+      return dashboardPlacement(a.pageId);
+    }
+    case "dashboard_get": return { page: withCount(db.pages.find((x) => x.id === a.pageId)), layout: db.dashboards[a.pageId], revision: dashboardRevision, unreadable: false };
+    case "dashboard_save": { db.dashboards[a.input.pageId] = a.input.layout; return { layout: a.input.layout, revision: ++dashboardRevision }; }
+    case "template_list": return templateList();
+    case "template_preview": return templatePreview(a.template);
+    case "template_create": return templateCreate(db, a.input);
     case "backup_list": return [];
     case "maintenance_health": return {
       databaseBytes: 1_843_200, walBytes: 0, reclaimableBytes: 0, workspaces: db.workspaces.length,
@@ -594,6 +719,12 @@ function dispatch(cmd: string, a: any): unknown {
       db.pages.push(p);
       db.blocks.push({ id: nid("blk"), pageId: p.id, parentBlockId: null, position: 0, type: "calendar", dataJson: JSON.stringify({ isCollection: true, title: p.title }), revision: 1, createdAt: now(), updatedAt: now() });
       return p;
+    }
+    case "calendar_set_placement":
+    case "calendar_placement": {
+      const page = db.pages.find((p) => p.id === a.pageId);
+      if (!page) throw { code: "not_found", message: "calendar not found" };
+      return { page, inline: false, hidden: false };
     }
     case "calendar_save": return { pageId: a.input?.pageId ?? nid("pg"), blockId: nid("blk"), revision: 1 };
     case "calendar_import": return [];

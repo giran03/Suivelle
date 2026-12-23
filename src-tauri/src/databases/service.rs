@@ -23,7 +23,7 @@ fn not_found(what: &str) -> AppError {
 // loading
 // ---------------------------------------------------------------------------------------------
 
-const DB_COLS: &str = "id, page_id, workspace_id, next_unique_id, created_at, updated_at";
+const DB_COLS: &str = "id, page_id, workspace_id, next_unique_id, created_at, updated_at, inline";
 
 fn database_row(r: &Row) -> rusqlite::Result<Database> {
     Ok(Database {
@@ -33,6 +33,7 @@ fn database_row(r: &Row) -> rusqlite::Result<Database> {
         next_unique_id: r.get(3)?,
         created_at: r.get(4)?,
         updated_at: r.get(5)?,
+        inline: r.get(6)?,
     })
 }
 
@@ -184,7 +185,9 @@ fn detail(conn: &Connection, db: Database) -> AppResult<DatabaseDetail> {
     let page = repo::page::get(conn, &db.page_id)?.ok_or_else(|| not_found("database page"))?;
     let properties = load_properties(conn, &db.id)?;
     let views = load_views(conn, &db.id)?;
+    let hidden = db.inline && repo::page::is_hidden_child(conn, &page.id)?;
     Ok(DatabaseDetail {
+        hidden,
         database: db,
         page,
         properties,
@@ -887,13 +890,148 @@ pub(super) fn insert_property(
 }
 
 pub fn create_database(conn: &mut Connection, input: DatabaseCreate) -> AppResult<DatabaseDetail> {
+    let starter = input.starter.clone().unwrap_or_else(|| "table".into());
+    if !STARTERS.contains(&starter.as_str()) {
+        return bad(format!("unknown database starter '{starter}'"));
+    }
+    let inline = input.inline;
     let tx = conn.transaction()?;
-    let made = create_database_in(&tx, input)?;
-    // A new database starts with a Canvas view next to its table, so the freeform board is one click away.
-    let props = load_properties(&tx, &made.database.id)?;
-    let config = normalize_view(ViewConfig::default(), &props, &made.database.id, "canvas")?;
-    insert_view(&tx, &made.database.id, "Canvas", "canvas", &config, 1.0)?;
+    let made = if starter == "table" {
+        create_database_in(&tx, input)?
+    } else {
+        create_starter_in(&tx, input, &starter)?
+    };
+    // A new database page has a Canvas view next to its table, so the freeform board is one click
+    // away. One that sits inside a page keeps its tab strip to the layouts it was made for.
+    if !inline {
+        let props = load_properties(&tx, &made.database.id)?;
+        let config = normalize_view(ViewConfig::default(), &props, &made.database.id, "canvas")?;
+        let last = load_views(&tx, &made.database.id)?
+            .last()
+            .map_or(0.0, |v| load_position(&tx, &v.id));
+        insert_view(
+            &tx,
+            &made.database.id,
+            "Canvas",
+            "canvas",
+            &config,
+            last + 1.0,
+        )?;
+    }
     let out = detail(&tx, load_database(&tx, &made.database.id)?)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// A database that opens on `starter`'s layout, with the properties that layout is built from and
+/// the plain table as a later tab.
+fn create_starter_in(
+    tx: &Connection,
+    input: DatabaseCreate,
+    starter: &str,
+) -> AppResult<DatabaseDetail> {
+    let made = create_database_empty_in(tx, input, "Name")?;
+    let id = &made.database.id;
+    let priority = json!({ "options": [
+        { "name": "High", "color": "red" },
+        { "name": "Medium", "color": "orange" },
+        { "name": "Low", "color": "gray" },
+    ] });
+    let (props, views): (&[(&str, &str)], &[&str]) = match starter {
+        "tasks" => (
+            &[
+                ("Status", "status"),
+                ("Due", "date"),
+                ("Priority", "select"),
+            ],
+            &["board", "calendar"],
+        ),
+        "board" => (
+            &[("Status", "status"), ("Tags", "multi_select")],
+            &["board"],
+        ),
+        "calendar" => (&[("Date", "date"), ("Tags", "multi_select")], &["calendar"]),
+        "timeline" => (&[("Dates", "date"), ("Status", "status")], &["timeline"]),
+        "gallery" => (&[("Tags", "multi_select")], &["gallery"]),
+        _ => (&[("Tags", "multi_select")], &["list"]),
+    };
+    for (name, ptype) in props {
+        add_property_in(
+            tx,
+            PropertyCreate {
+                database_id: id.clone(),
+                name: (*name).into(),
+                property_type: (*ptype).into(),
+                config: (*ptype == "select").then(|| priority.clone()),
+            },
+        )?;
+    }
+    for view_type in views {
+        create_view_in(
+            tx,
+            ViewCreate {
+                database_id: id.clone(),
+                view_type: (*view_type).into(),
+                name: None,
+                config: None,
+            },
+        )?;
+    }
+    // Tasks open as a table with the other layouts behind it; every other starter opens on its own.
+    if starter != "tasks" {
+        tx.execute(
+            "UPDATE db_view SET position = position + 10 WHERE database_id = ?1 AND type = 'table'",
+            [id],
+        )?;
+    }
+    detail(tx, load_database(tx, id)?)
+}
+
+/// Checks that `host` can hold an inline database: any live, unlocked page with a body.
+fn inline_host(conn: &Connection, host: &str, workspace_id: &str) -> AppResult<Page> {
+    let page = repo::page::get(conn, host)?
+        .filter(|p| p.workspace_id == workspace_id && p.deleted_at.is_none())
+        .filter(|p| matches!(p.kind.as_str(), "page" | "record" | "canvas"))
+        .ok_or_else(|| not_found("parent page"))?;
+    if page.locked {
+        return bad("This page is locked. Unlock it before adding a database to it.");
+    }
+    Ok(page)
+}
+
+/// Makes a database part of a page's content, moving it there when needed, or puts it back in the
+/// sidebar. A database inside a record goes to the top level, because the sidebar has no records.
+pub fn set_inline(conn: &mut Connection, input: DatabaseSetInline) -> AppResult<DatabaseDetail> {
+    let tx = conn.transaction()?;
+    let found = database_detail_by_page(&tx, &input.page_id)?;
+    if found.page.deleted_at.is_some() {
+        return Err(not_found("database"));
+    }
+    let parent = match &input.host_page_id {
+        Some(host) => {
+            validate_id(host, "parent page")?;
+            let host = inline_host(&tx, host, &found.page.workspace_id)?;
+            if repo::page::in_subtree(&tx, &found.page.id, &host.id)? {
+                return bad("a database cannot be moved into one of its own records");
+            }
+            Some(host.id)
+        }
+        None => match &found.page.parent_page_id {
+            Some(p) => repo::page::get(&tx, p)?
+                .filter(|p| p.kind != "record")
+                .map(|p| p.id),
+            None => None,
+        },
+    };
+    if parent != found.page.parent_page_id {
+        let position = repo::page::next_position(&tx, &found.page.workspace_id, parent.as_deref())?;
+        repo::page::set_parent_position(&tx, &found.page.id, parent.as_deref(), position, &now())?;
+    }
+    tx.execute(
+        "UPDATE db_database SET inline = ?2, updated_at = ?3 WHERE id = ?1",
+        params![found.database.id, input.host_page_id.is_some(), now()],
+    )?;
+    let out = detail(&tx, load_database(&tx, &found.database.id)?)?;
     tx.commit()?;
     Ok(out)
 }
@@ -918,7 +1056,9 @@ pub(crate) fn create_database_in(
     if repo::workspace::get(tx, &input.workspace_id)?.is_none() {
         return Err(not_found("workspace"));
     }
-    if let Some(pid) = &input.parent_page_id {
+    if let Some(pid) = input.parent_page_id.as_ref().filter(|_| input.inline) {
+        inline_host(tx, pid, &input.workspace_id)?;
+    } else if let Some(pid) = &input.parent_page_id {
         match repo::page::get(tx, pid)? {
             Some(p)
                 if p.workspace_id == input.workspace_id
@@ -955,8 +1095,8 @@ pub(crate) fn create_database_in(
 
     let db_id = new_id();
     tx.execute(
-        "INSERT INTO db_database (id, page_id, workspace_id, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![db_id, page.id, page.workspace_id, now_s],
+        "INSERT INTO db_database (id, page_id, workspace_id, created_at, updated_at, inline) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+        params![db_id, page.id, page.workspace_id, now_s, input.inline && page.parent_page_id.is_some()],
     )?;
     insert_property(tx, &db_id, "Name", "title", &json!({}), 0.0)?;
     insert_property(
@@ -1687,6 +1827,16 @@ pub fn query_records(conn: &Connection, input: &RecordQuery) -> AppResult<Record
     }
     let props = load_properties(conn, &db.id)?;
     let mut view = pick_view(conn, &db.id, input.view_id.as_deref())?;
+    if let Some(range) = input.range.as_ref().filter(|r| r.all_records) {
+        view.view_type = "table".into();
+        view.config.filter = None;
+        view.config.group = None;
+        view.config.subgroup = None;
+        view.config.sorts = vec![ViewSort {
+            property_id: range.property_id.clone(),
+            direction: "asc".into(),
+        }];
+    }
     view.config.filter = and_filters(view.config.filter.take(), input.extra_filter.clone());
     let mut groups: Vec<GroupFilter> = Vec::new();
     if let (Some(key), Some(spec)) = (&input.group_key, &view.config.group) {

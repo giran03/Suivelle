@@ -8,9 +8,9 @@ import { BlockRangeSelection, blockRange } from "./blockSelection";
 import { insertColumns } from "./extensions/columns";
 import { pickAttachment } from "./extensions/media";
 import { useWorkspace } from "../../stores/workspace";
-import type { AttachmentKind } from "../../types";
+import type { AttachmentKind, DatabaseStarter } from "../../types";
 
-export type KindGroup = "Text" | "Lists" | "Structure" | "Media" | "Advanced";
+export type KindGroup = "Text" | "Lists" | "Structure" | "Media" | "Data" | "Advanced";
 
 export interface BlockKind {
   id: string;
@@ -516,6 +516,21 @@ function convert(editor: Editor, kindId: string, run: (chain: ReturnType<Editor[
   chain.run();
 }
 
+/** Makes a database in this page in one step, already laid out. */
+const quickDatabase = (starter: DatabaseStarter, title: string, description: string, icon: IconName, keywords: string): BlockKind => ({
+  id: `database_${starter}`,
+  title,
+  description,
+  group: "Data",
+  keywords,
+  icon,
+  turnInto: false,
+  apply: async (editor) => {
+    const { insertInlineDatabase } = await import("../database/create/inline");
+    await insertInlineDatabase(editor, starter);
+  },
+});
+
 const media = (kind: AttachmentKind, title: string, description: string, icon: IconName, keywords: string): BlockKind => ({
   id: kind,
   title,
@@ -672,12 +687,20 @@ export const BLOCK_KINDS: BlockKind[] = [
     },
   },
   {
-    id: "database_view", title: "Database view", description: "Show a database right here", group: "Advanced", keywords: "database view table board embed linked inline records gallery calendar",
+    id: "database_view", title: "Database", description: "New table, board or calendar in this page", group: "Data", keywords: "database new table board list gallery calendar timeline records inline create",
     icon: "table", turnInto: false,
     apply: (e) => replaceBlock(e, { type: "databaseView", attrs: { pageId: null, viewId: null, height: null } }),
   },
+  quickDatabase("tasks", "Task database", "Tasks with a status, due date and priority", "todo", "task tasks tracker todo project status due priority"),
+  quickDatabase("board", "Board", "Cards in columns by status", "columns", "board database kanban cards columns status pipeline"),
+  {
+    id: "database_linked", title: "Linked database", description: "Show a database you already have", group: "Data", keywords: "linked database existing view embed show records",
+    icon: "link", turnInto: false,
+    apply: (e) => replaceBlock(e, { type: "databaseView", attrs: { pageId: null, viewId: null, height: null, pick: "existing" } }),
+  },
+  { id: "calendar", title: "Calendar", description: "Plan events, database dates and linked blocks", group: "Data", keywords: "calendar schedule event planner day week month agenda", icon: "calendar", turnInto: false, apply: (e) => replaceBlock(e, { type: "calendar" }) },
+  { id: "dashboard", title: "Dashboard", description: "Charts, numbers and what is due, in this page", group: "Data", keywords: "dashboard widgets charts kpi overview report", icon: "dashboard", turnInto: false, apply: (e) => replaceBlock(e, { type: "dashboard", attrs: { pageId: null, height: null } }) },
   { id: "embed", title: "Embed", description: "YouTube, Google Maps, and website links", group: "Media", keywords: "embed youtube maps iframe website link pdf", icon: "open", turnInto: false, apply: (e) => replaceBlock(e, { type: "embed" }) },
-  { id: "calendar", title: "Calendar", description: "Plan events, database dates and linked blocks", group: "Advanced", keywords: "calendar schedule event planner day week month agenda", icon: "calendar", turnInto: false, apply: (e) => replaceBlock(e, { type: "calendar" }) },
   media("image", "Image", "Upload a picture", "image", "image picture photo png jpg"),
   media("audio", "Audio", "Upload a sound file", "audio", "audio sound music mp3"),
   media("video", "Video", "Upload a video", "video", "video movie clip mp4"),

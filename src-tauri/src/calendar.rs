@@ -7,7 +7,7 @@ use crate::{
 };
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -265,6 +265,9 @@ fn require_page(conn: &Connection, id: &str, workspace: &str) -> AppResult<Page>
         .filter(|p| p.workspace_id == workspace && p.deleted_at.is_none())
         .ok_or_else(|| invalid("the calendar or page is unavailable in this workspace"))
 }
+fn can_hold_calendar(page: &Page) -> bool {
+    matches!(page.kind.as_str(), "page" | "canvas")
+}
 fn insert_page(
     conn: &Connection,
     workspace: &str,
@@ -335,23 +338,107 @@ pub fn create_collection_under(
     parent_id: Option<&str>,
 ) -> AppResult<Page> {
     let tx = conn.transaction()?;
+    let p = create_collection_in(&tx, workspace, title, parent_id)?;
+    tx.commit()?;
+    Ok(p)
+}
+/// The body of [`create_collection_under`], for callers that already hold a transaction.
+pub(crate) fn create_collection_in(
+    tx: &Connection,
+    workspace: &str,
+    title: &str,
+    parent_id: Option<&str>,
+) -> AppResult<Page> {
+    // The sidebar lists no records, so a calendar made in one starts at the top level.
     let parent = match parent_id {
-        Some(pid) => Some(require_page(&tx, pid, workspace)?.id),
+        Some(pid) => Some(require_page(tx, pid, workspace)?)
+            .filter(can_hold_calendar)
+            .map(|p| p.id),
         None => None,
     };
-    let p = insert_page(&tx, workspace, parent, title)?;
+    let p = insert_page(tx, workspace, parent, title)?;
     tx.execute(
         "INSERT INTO calendar_collection(page_id,workspace_id) VALUES(?1,?2)",
         params![p.id, workspace],
     )?;
     insert_block(
-        &tx,
+        tx,
         &p,
         "calendar",
         json!({"isCollection":true,"calendarId":p.id,"sources":[{"kind":"calendar","pageId":p.id}],"view":"dayGridMonth"}),
     )?;
-    tx.commit()?;
     Ok(p)
+}
+/// Where a calendar lives: inside the page whose block shows it, or in the sidebar.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    pub page: Page,
+    /// It belongs to its parent page's content, so it is hidden while a block shows it.
+    pub inline: bool,
+    pub hidden: bool,
+}
+pub fn placement(conn: &Connection, id: &str) -> AppResult<Placement> {
+    validate_id(id, "calendar")?;
+    let in_sidebar: bool = conn
+        .query_row(
+            "SELECT in_sidebar FROM calendar_collection WHERE page_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| invalid("this is not a calendar"))?;
+    let page = repo::page::get(conn, id)?.ok_or_else(|| invalid("the calendar is unavailable"))?;
+    Ok(Placement {
+        inline: page.parent_page_id.is_some() && !in_sidebar,
+        hidden: repo::page::is_hidden_child(conn, id)?,
+        page,
+    })
+}
+/// Keeps a calendar inside `host`, or lists it in the sidebar when there is no host.
+pub fn set_placement(conn: &mut Connection, id: &str, host: Option<&str>) -> AppResult<Placement> {
+    let tx = conn.transaction()?;
+    let found = placement(&tx, id)?.page;
+    if found.deleted_at.is_some() {
+        return Err(invalid("the calendar is in the trash"));
+    }
+    if let Some(host) = host {
+        validate_id(host, "parent page")?;
+        let host = require_page(&tx, host, &found.workspace_id)?;
+        if !can_hold_calendar(&host) {
+            return Err(invalid("keep a calendar in an ordinary page or canvas"));
+        }
+        if host.locked {
+            return Err(invalid("unlock this page before keeping a calendar in it"));
+        }
+        if repo::page::in_subtree(&tx, id, &host.id)? {
+            return Err(invalid(
+                "a calendar cannot be moved into one of its own events",
+            ));
+        }
+        if found.parent_page_id.as_deref() != Some(host.id.as_str()) {
+            let position = repo::page::next_position(&tx, &found.workspace_id, Some(&host.id))?;
+            repo::page::set_parent_position(&tx, id, Some(&host.id), position, &now())?;
+        }
+    }
+    // Listing it must put it somewhere the sidebar shows.
+    if host.is_none() {
+        let parent = match &found.parent_page_id {
+            Some(parent) => repo::page::get(&tx, parent)?,
+            None => None,
+        };
+        if parent.is_some_and(|p| !can_hold_calendar(&p)) {
+            let position = repo::page::next_position(&tx, &found.workspace_id, None)?;
+            repo::page::set_parent_position(&tx, id, None, position, &now())?;
+        }
+    }
+    tx.execute(
+        "UPDATE calendar_collection SET in_sidebar=?2 WHERE page_id=?1",
+        params![id, host.is_none()],
+    )?;
+    let result = placement(&tx, id)?;
+    tx.commit()?;
+    Ok(result)
 }
 pub fn save(conn: &mut Connection, input: Save) -> AppResult<Event> {
     save_with_template(conn, input, None)
@@ -431,7 +518,7 @@ pub fn import(conn: &mut Connection, workspace: &str, events: Vec<Save>) -> AppR
     tx.commit()?;
     Ok(saved)
 }
-fn save_in(tx: &Connection, mut input: Save) -> AppResult<Event> {
+pub(crate) fn save_in(tx: &Connection, mut input: Save) -> AppResult<Event> {
     let description = input.data.imported_description.take();
     validate(&input.data)?;
     validate_title(&input.title)?;
@@ -785,17 +872,49 @@ pub fn snapshot_selected(
     if to < from || to - from > Duration::days(400) {
         return Err(invalid("query up to one year at a time"));
     }
-    let mut stmt=conn.prepare("SELECT b.id,b.page_id,b.revision,b.data_json,p.title FROM block b JOIN page p ON p.id=b.page_id WHERE p.workspace_id=?1 AND p.deleted_at IS NULL AND b.type='calendar_event' AND (?2 IS NULL OR json_extract(b.data_json,'$.calendarId') IN (SELECT value FROM json_each(?2))) AND (?3=0 OR json_array_length(b.data_json,'$.reminders')>0) ORDER BY b.page_id LIMIT 2001")?;
+    // Narrow by date before the limit, so what a large workspace drops is never something on screen.
+    // Repeating series stay in unless they ended long ago; moved occurrences can land anywhere.
+    let mut stmt = conn.prepare(
+        "SELECT b.id,b.page_id,b.revision,b.data_json,p.title
+         FROM block b JOIN page p ON p.id=b.page_id
+         WHERE p.workspace_id=?1 AND p.deleted_at IS NULL AND b.type='calendar_event'
+         AND CASE WHEN NOT json_valid(b.data_json) THEN 1 ELSE
+             (?2 IS NULL OR json_extract(b.data_json,'$.calendarId') IN (SELECT value FROM json_each(?2)))
+             AND json_extract(b.data_json,'$.calendarId') IN (
+                 SELECT c.page_id FROM calendar_collection c JOIN page cp ON cp.id=c.page_id
+                 WHERE cp.workspace_id=?1 AND cp.deleted_at IS NULL)
+             AND (?3=0 OR json_array_length(b.data_json,'$.reminders')>0)
+             AND (json_extract(b.data_json,'$.start') IS NULL
+                 OR json_array_length(b.data_json,'$.exceptions')>0
+                 OR (substr(json_extract(b.data_json,'$.start'),1,10)<=?5
+                     AND CASE WHEN json_extract(b.data_json,'$.recurrence') IS NULL
+                         THEN substr(json_extract(b.data_json,'$.end'),1,10)>=?4
+                         ELSE COALESCE(date(json_extract(b.data_json,'$.recurrence.until'),'+367 days'),'9999')>=?4
+                         END))
+             END
+         ORDER BY CASE WHEN json_valid(b.data_json)
+             THEN max(substr(json_extract(b.data_json,'$.start'),1,10),?4) END, b.page_id
+         LIMIT 2001",
+    )?;
     let rows = stmt
-        .query_map(params![workspace, ids, reminders_only], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?
+        .query_map(
+            params![
+                workspace,
+                ids,
+                reminders_only,
+                from.to_string(),
+                to.to_string()
+            ],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     let mut result = Snapshot {
         collections: vec![],
@@ -861,6 +980,7 @@ pub fn snapshot_selected(
         result.events.push(event);
     }
     if result.occurrences.len() > 6000 {
+        result.occurrences.sort_by(|a, b| a.start.cmp(&b.start));
         result.occurrences.truncate(6000);
         result.truncated = true;
     }

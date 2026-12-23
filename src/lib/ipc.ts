@@ -24,6 +24,7 @@ import type {
   RunSummary,
   Trigger,
   ChartData,
+  ChartRecordsQuery,
   PivotData,
   PivotSpec,
   ChartSpec,
@@ -36,10 +37,12 @@ import type {
   DatabaseDetail,
   BackupInfo,
   DatabaseRef,
+  DatabaseStarter,
   RestorePreview,
   RevisionDetail,
   RevisionMeta,
   TemplateInfo,
+  TemplatePreview,
   TemplateResult,
   FormulaPreview,
   DbView,
@@ -82,7 +85,7 @@ function rawCall<T>(cmd: string, bytes: ArrayBuffer, headers: Record<string, str
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const result = await track(invoke<T>(cmd, args));
   if (MUTATES_DATABASE.test(cmd)) notifyDataChanged();
-  if (/^(?:page_(?:create|create_canvas|set_kind|update|move|delete|restore|duplicate|transfer)|block_apply_batch|record_(?:create|duplicate|set_value|bulk_set_value)|database_(?:create|add_property|update_property|delete_property)|calendar_(?:create|save|import|delete)|node_map_edit|proposal_approve|changeset_revert|janitor_fix|todo_promote|agent_create|client_connect|subagents_import)/.test(cmd)) window.dispatchEvent(new Event("suivelle:graph-changed"));
+  if (/^(?:page_(?:create|create_canvas|set_kind|update|move|delete|restore|duplicate|transfer)|block_apply_batch|record_(?:create|duplicate|set_value|bulk_set_value)|database_(?:create|set_inline|add_property|update_property|delete_property)|calendar_(?:create|save|import|delete|set_placement)|node_map_edit|proposal_approve|changeset_revert|janitor_fix|todo_promote|agent_create|client_connect|subagents_import)/.test(cmd)) window.dispatchEvent(new Event("suivelle:graph-changed"));
   return result;
 }
 
@@ -100,6 +103,8 @@ async function track<T>(pending: Promise<T>): Promise<T> {
 export const ipc = {
   calendarSnapshot: (workspaceId:string,from:string,to:string,calendarIds?:string[]) => call<{collections:Page[];events:CalendarEvent[];occurrences:CalendarOccurrence[];truncated:boolean;invalid:number}>("calendar_snapshot",{workspaceId,from,to,calendarIds}),
   calendarCreate: (workspaceId:string,title:string,parentId?:string|null) => call<Page>("calendar_create",{workspaceId,title,parentId:parentId??null}),
+  calendarPlacement: (pageId:string) => call<{page:Page;inline:boolean;hidden:boolean}>("calendar_placement",{pageId}),
+  calendarSetPlacement: (pageId:string,hostPageId:string|null) => call<{page:Page;inline:boolean;hidden:boolean}>("calendar_set_placement",{pageId,hostPageId}),
   calendarImport: (workspaceId:string,events:{title:string;data:CalendarSchedule}[]) => call<CalendarEvent[]>("calendar_import",{workspaceId,events:events.map(event=>({...event,workspaceId}))}),
   calendarSave: async (input:{workspaceId:string;pageId?:string;revision?:number;title:string;data:CalendarSchedule;splitDate?:string;templateId?:string}) => {
     const {flushAllEditors}=await import("../features/editor/flushRegistry");
@@ -161,7 +166,9 @@ export const ipc = {
     call<GroupCount[]>("group_counts", { input: { databaseId, viewId, extraFilter } }),
   viewAggregates: (databaseId: string, viewId: string, extraFilter?: FilterNode | null, byGroup = false) =>
     call<Aggregates>("view_aggregates", { input: { databaseId, viewId, extraFilter, byGroup } }),
-  chartData: (input: { databaseId: string; viewId?: string | null; chart?: ChartSpec | null; filter?: FilterNode | null }) =>
+  /** The records a chart counted, a page at a time. The first page has the total. */
+  chartRecords: (query: ChartRecordsQuery) => call<RecordPage>("chart_records", { query }),
+  chartData: (input: { databaseId: string; viewId?: string | null; chart?: ChartSpec | null; filter?: FilterNode | null; goal?: FilterNode | null }) =>
     call<ChartData>("chart_data", { input }),
   automationList: (databaseId: string) => call<Automation[]>("automation_list", { databaseId }),
   automationRuns: (databaseId: string) => call<AutomationRun[]>("automation_runs", { databaseId }),
@@ -169,8 +176,10 @@ export const ipc = {
   dashboardGet: (pageId: string) => call<DashboardDetail>("dashboard_get", { pageId }),
 
   // commands
-  databaseCreate: (workspaceId: string, parentPageId: string | null, title?: string) =>
-    call<DatabaseDetail>("database_create", { input: { workspaceId, parentPageId, title } }),
+  databaseCreate: (workspaceId: string, parentPageId: string | null, title?: string, options: { inline?: boolean; starter?: DatabaseStarter } = {}) =>
+    call<DatabaseDetail>("database_create", { input: { workspaceId, parentPageId, title, ...options } }),
+  /** Makes a database part of a page's content (out of the sidebar), or with no page puts it back in the sidebar. */
+  databaseSetInline: (pageId: string, hostPageId: string | null) => call<DatabaseDetail>("database_set_inline", { input: { pageId, hostPageId } }),
   propertyCreate: (input: { databaseId: string; name: string; type: PropertyType; config?: unknown }) =>
     call<Property>("property_create", { input }),
   propertyUpdate: (input: { id: string; name?: string; config?: unknown; position?: number }) =>
@@ -195,8 +204,10 @@ export const ipc = {
   backupPick: () => call<RestorePreview | null>("backup_pick"),
   backupRestore: (name: string | null) => call<{ safetyBackup: string }>("backup_restore", { source: { name } }),
   templateList: () => call<TemplateInfo[]>("template_list"),
-  templateCreate: (workspaceId: string, template: string, sampleData: boolean, parentPageId: string | null = null) =>
-    call<TemplateResult>("template_create", { input: { workspaceId, parentPageId, template, sampleData } }),
+  templatePreview: (template: string) => call<TemplatePreview>("template_preview", { template }),
+  /** `intoPageId` fills an empty page in place of making one; only for starters that are a page to write in. */
+  templateCreate: (workspaceId: string, template: string, sampleData: boolean, intoPageId: string | null = null) =>
+    call<TemplateResult>("template_create", { input: { workspaceId, parentPageId: null, template, sampleData, intoPageId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } }),
   databaseList: (workspaceId: string) => call<DatabaseRef[]>("database_list", { workspaceId }),
   recordLookup: (databaseId: string, query: string, limit?: number) => call<RecordLink[]>("record_lookup", { input: { databaseId, query, limit } }),
   propertyDelete: (id: string) => call<void>("property_delete", { id }),
@@ -233,9 +244,18 @@ export const ipc = {
   exportTheme: (json: string) => call<boolean>("export_theme", { json }),
   fontSaveGoogle: (family: string) => call<boolean>("font_save_google", { family }),
   exportWorkspace: (workspaceId: string) => call<import("../types").WorkspaceExported | null>("export_workspace", { workspaceId }),
-  dashboardCreate: (workspaceId: string, parentPageId: string | null, title?: string) =>
-    call<DashboardDetail>("dashboard_create", { input: { workspaceId, parentPageId, title } }),
-  dashboardSave: (pageId: string, layout: DashboardLayout) => call<DashboardLayout>("dashboard_save", { input: { pageId, layout } }),
+  /** Databases by id, including ones in the trash. Permanently deleted ones are left out. */
+  databaseWhereabouts: (ids: string[]) => call<{ id: string; pageId: string; title: string; deleted: boolean }[]>("database_whereabouts", { ids }),
+  /** Live dashboards whose widgets or filters use any of these databases, views, properties or pages. */
+  dashboardUsage: (ids: string[]) => call<{ pageId: string; title: string }[]>("dashboard_usage", { ids }),
+  /** Whether a dashboard made in a page is kept out of the sidebar, and whether it is right now. */
+  dashboardPlacement: (pageId: string) => call<{ page: Page; inline: boolean; hidden: boolean }>("dashboard_placement", { pageId }),
+  /** Moves a dashboard into `hostPageId` and keeps it out of the sidebar while a page shows it, or (null) lists it again. */
+  dashboardSetPlacement: (pageId: string, hostPageId: string | null) => call<{ page: Page; inline: boolean; hidden: boolean }>("dashboard_set_placement", { pageId, hostPageId }),
+  dashboardCreate: (workspaceId: string, parentPageId: string | null, title?: string, layout?: DashboardLayout) =>
+    call<DashboardDetail>("dashboard_create", { input: { workspaceId, parentPageId, title, layout } }),
+  dashboardSave: (pageId: string, layout: DashboardLayout, expectedRevision?: number, startOver?: boolean) =>
+    call<{ layout: DashboardLayout; revision: number }>("dashboard_save", { input: { pageId, layout, expectedRevision, startOver } }),
   recordSetValue: (recordId: string, propertyId: string, value: unknown) =>
     call<RecordRow>("record_set_value", { input: { recordId, propertyId, value } }),
   /** Writes many cells in one transaction (paste, fill, undo); returns each touched record once. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Property, SharedFilter, Widget } from "../../types";
 import { boxOf, cellsFor, clampRect, overlaps, place, rowsOf, settle, slotFor } from "./layout";
-import { choicesFrom, describe as describeFilter, filterFor, filterTypeFor, leafFor } from "./sharedFilters";
+import { choicesFrom, describe as describeFilter, filterFor, filterTypeFor, resolve } from "./sharedFilters";
 
 const w = (id: string, x: number, y: number, ww: number, h: number): Widget => ({ id, type: "text", x, y, w: ww, h });
 const at = (list: Widget[], id: string) => list.find((x) => x.id === id)!;
@@ -40,7 +40,7 @@ describe("dashboard grid", () => {
   it("clamps resizes and finds a slot for a new widget", () => {
     const out = place([w("a", 8, 0, 4, 2)], "a", { x: 8, y: 0, w: 9, h: 2 });
     expect(at(out, "a")).toMatchObject({ x: 3, w: 9 });
-    expect(slotFor([w("a", 0, 0, 6, 3), w("b", 6, 0, 6, 5)], 4, 2)).toEqual({ x: 0, y: 5, w: 4, h: 2 });
+    expect(slotFor([w("a", 0, 0, 6, 3), w("b", 6, 0, 6, 5)], 4, 2)).toEqual({ x: 0, y: 3, w: 4, h: 2 });
     expect(slotFor([], 4, 2).y).toBe(0);
     expect(rowsOf([w("a", 0, 0, 6, 3), w("b", 6, 2, 6, 5)])).toBe(7);
     expect(rowsOf([])).toBe(0);
@@ -60,11 +60,12 @@ const opts = (...names: string[]) => names.map((n, i) => ({ id: `o${i}`, name: n
 const prop = (id: string, name: string, type: Property["type"], config: Property["config"] = {}): Property => ({ id, databaseId: "d", name, type, config, position: 0 });
 const props = [prop("t", "Name", "title"), prop("s", "Status", "status", { options: opts("To do", "Done") }), prop("c", "Done?", "checkbox"), prop("d", "Due", "date"), prop("n", "Points", "number")];
 const f = (type: SharedFilter["type"], propertyName: string, value: unknown): SharedFilter => ({ id: "f", propertyName, type, value });
+const leafFor = (filter: SharedFilter, list: Property[]) => resolve(filter, "d", list).node;
 
 describe("dashboard filters", () => {
   it("finds properties by name and turns names into option ids", () => {
     expect(leafFor(f("option", "status", "done"), props)).toEqual({ propertyId: "s", operator: "=", value: "o1" });
-    expect(leafFor(f("option", "Status", "Nope"), props)).toEqual({ propertyId: "s", operator: "=", value: "__no_such_option__" });
+    expect(resolve(f("option", "Status", "Nope"), "d", props)).toMatchObject({ state: "missing", node: null });
     expect(leafFor(f("checkbox", "Done?", false), props)).toEqual({ propertyId: "c", operator: "=", value: false });
     expect(leafFor(f("text", "Name", " alpha "), props)).toEqual({ propertyId: "t", operator: "contains", value: "alpha" });
   });
@@ -91,7 +92,7 @@ describe("dashboard filters", () => {
   });
 
   it("offers every property name across the dashboard's databases", () => {
-    const other = [prop("x", "status", "status", { options: opts("Done", "Blocked") }), prop("y", "Owner", "relation")];
+    const other = [prop("x", "status", "status", { options: opts("Done", "Blocked") }), prop("y", "Owner", "rollup")];
     const c = choicesFrom([props, other]);
     const status = c.find((x) => x.name.toLowerCase() === "status")!;
     expect(status.options).toEqual(["To do", "Done", "Blocked"]);

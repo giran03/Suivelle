@@ -196,7 +196,13 @@ pub fn revert(conn: &mut Connection, id: &str) -> AppResult<Vec<String>> {
             "updated" | "renamed" => {
                 if let (Some(rev), Some(p)) = (revision, page) {
                     if p.deleted_at.is_none() {
-                        crate::history::restore(conn, &rev)?;
+                        // A dashboard change keeps the layout itself (see `ops`).
+                        match rev.strip_prefix("layout:") {
+                            Some(json) => crate::dashboards::put_back(conn, &page_id, json)?,
+                            None => {
+                                crate::history::restore(conn, &rev)?;
+                            }
+                        }
                     }
                 }
             }

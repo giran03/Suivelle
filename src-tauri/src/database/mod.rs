@@ -133,6 +133,21 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "canvas_pages",
         include_str!("../../migrations/0026_canvas_pages.sql"),
     ),
+    (
+        27,
+        "inline_databases",
+        include_str!("../../migrations/0027_inline_databases.sql"),
+    ),
+    (
+        28,
+        "calendar_placement",
+        include_str!("../../migrations/0028_calendar_placement.sql"),
+    ),
+    (
+        29,
+        "dashboard_links",
+        include_str!("../../migrations/0029_dashboard_links.sql"),
+    ),
 ];
 
 /// The schema version a fully migrated database has.
@@ -368,6 +383,9 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
         if *version == 11 {
             crate::search::index::backfill_tags(&tx)?;
         }
+        if *version == 29 {
+            crate::search::index::backfill_dashboards(&tx)?;
+        }
         if *version == 17 {
             let has: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_table_info('page') WHERE name = 'created_by')",
@@ -380,6 +398,13 @@ pub fn migrate(conn: &mut Connection) -> AppResult<()> {
             tx.execute_batch("CREATE INDEX IF NOT EXISTS idx_page_created_by ON page(created_by) WHERE created_by IS NOT NULL;")?;
         }
         let columns: &[(&str, &str, &str)] = match *version {
+            27 => &[("db_database", "inline", "INTEGER NOT NULL DEFAULT 0")],
+            28 => &[(
+                "calendar_collection",
+                "in_sidebar",
+                "INTEGER NOT NULL DEFAULT 0",
+            )],
+            29 => &[("dashboard", "in_sidebar", "INTEGER NOT NULL DEFAULT 1")],
             19 => &[
                 ("agent_client", "want_instructions", "INTEGER"),
                 ("agent_client", "want_commands", "INTEGER"),
@@ -624,9 +649,7 @@ mod tests {
         )
         .unwrap();
         migrate(&mut conn).unwrap();
-        let page = crate::repositories::page::get(&conn, "p")
-            .unwrap()
-            .unwrap();
+        let page = crate::repositories::page::get(&conn, "p").unwrap().unwrap();
         assert!(!page.locked);
     }
 
@@ -666,8 +689,10 @@ mod tests {
                     )
                     .unwrap();
                 if !has {
-                    tx.execute_batch("ALTER TABLE page ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;")
-                        .unwrap();
+                    tx.execute_batch(
+                        "ALTER TABLE page ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;",
+                    )
+                    .unwrap();
                 }
             }
             tx.execute(
@@ -710,7 +735,9 @@ mod tests {
         migrate(&mut conn).unwrap();
         assert_eq!(schema_version(&conn).unwrap(), latest_version());
 
-        let fk_on: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
+        let fk_on: i64 = conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(fk_on, 1);
 
         let mut fk_stmt = conn.prepare("PRAGMA foreign_key_check").unwrap();
@@ -735,16 +762,32 @@ mod tests {
         assert_eq!(title, "Board One");
 
         let bi_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM canvas_board_item WHERE board_id = 'b1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM canvas_board_item WHERE board_id = 'b1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let be_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM canvas_board_edge WHERE board_id = 'b1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM canvas_board_edge WHERE board_id = 'b1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let di_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM db_canvas_item WHERE view_id = 'v1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM db_canvas_item WHERE view_id = 'v1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         let de_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM db_canvas_edge WHERE view_id = 'v1'", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM db_canvas_edge WHERE view_id = 'v1'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!((bi_count, be_count, di_count, de_count), (2, 1, 2, 1));
     }

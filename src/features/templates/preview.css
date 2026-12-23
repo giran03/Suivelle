@@ -1,0 +1,85 @@
+/* A template before it is made: its dashboard, databases, calendar and page, filled with examples. */
+.tpv-head { display: flex; align-items: flex-start; gap: 12px; }
+.tpv-head .tpl-gallery-title-group { flex: 1; }
+.tpv-head .icon-btn { flex: none; }
+
+.tpv-tabs { flex: none; display: flex; gap: 2px; padding: 8px 22px; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border); }
+.tpv-tabs .tpl-tab:focus-visible { outline-offset: -2px; }
+
+.tpv-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px 24px; background: var(--editor-background); font-size: 0.875rem; }
+.tpv-pane:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.tpv-pane h4 { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.tpv-loading { flex: 1; padding: 16px 22px; }
+.tpv-loading .tpl-skeleton { display: block; height: 100%; }
+
+/* ---- the dashboard ---- */
+.tpv-pane:has(> .tpv-grid) { container: tpv / inline-size; }
+.tpv-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 42px; gap: 10px; }
+.tpv-widget { grid-column: span var(--w); grid-row: span var(--h); display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface-1); }
+.tpv-widget-body { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+.tpv-widget[data-kind="chart"] .tpv-widget-body { overflow: hidden; }
+.tpv-number { margin: 0; font-size: 1.625rem; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.tpv-note { color: var(--text-secondary); font-size: 0.8125rem; font-weight: 400; }
+.tpv-progress progress { appearance: none; display: block; width: 100%; height: 6px; margin-top: 4px; border: 0; border-radius: 3px; overflow: hidden; background: var(--surface-active); }
+.tpv-progress progress::-webkit-progress-bar { background: var(--surface-active); }
+.tpv-progress progress::-webkit-progress-value { background: var(--tone-green); }
+.tpv-quick { display: flex; gap: 6px; }
+.tpv-quick span { padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpv-quick span:first-child { flex: 1; min-width: 60px; }
+
+/* ---- a database ---- */
+.tpv-views { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+.tpv-view { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 9px; border-radius: var(--r-sm); color: var(--text-secondary); }
+.tpv-view:hover { background: var(--surface-hover); color: var(--fg); }
+.tpv-view[aria-pressed="true"] { background: var(--surface-active); color: var(--fg); }
+.tpv-pane > .tpv-note { margin: 12px 0 0; }
+.tpv-scroll { overflow-x: auto; scrollbar-width: thin; }
+.tpv-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.tpv-table :is(th, td) { max-width: 240px; padding: 6px 10px; border-bottom: 1px solid var(--border-subtle); text-align: left; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tpv-table thead th { color: var(--text-secondary); border-bottom-color: var(--border); }
+.tpv-table tbody th { font-weight: 550; }
+.tpv-table .num { text-align: right; }
+.tpv-board { display: flex; align-items: flex-start; gap: 10px; }
+.tpv-column { flex: 1 0 158px; min-width: 0; max-width: 260px; display: flex; flex-direction: column; gap: 6px; }
+.tpv-column-name { margin: 0; font-size: 0.8125rem; }
+.tpv-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.tpv-card { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--editor-background); font-size: 0.8125rem; }
+.tpv-card b { font-weight: 550; overflow-wrap: anywhere; }
+.tpv-card-value { max-width: 100%; color: var(--text-secondary); font-size: 0.8125rem; }
+.tpv-card-value .tag { font-size: 0.75rem; }
+.tpv-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.tpv-record { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); }
+.tpv-record h4 { margin-bottom: 10px; }
+
+/* ---- days ---- */
+.tpv-agenda { margin: 0; padding: 0; list-style: none; }
+.tpv-agenda li { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 4px 0; font-size: 0.8125rem; }
+.tpv-day { flex: 0 0 84px; color: var(--text-secondary); white-space: nowrap; }
+.tpv-day.late { color: var(--danger); }
+.tpv-agenda-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tpv-agenda-note { flex: none; display: flex; gap: 6px; max-width: 50%; overflow: hidden; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.tpv-empty { margin: 0; color: var(--text-secondary); }
+
+/* ---- written pages ---- */
+.tpv-lines { max-width: 68ch; line-height: 1.55; }
+.tpv-lines p { margin: 0 0 6px; }
+.tpv-lines .tpv-heading { margin: 18px 0 6px; font-size: 1rem; font-weight: 600; }
+.tpv-lines .tpv-heading:first-child { margin-top: 0; }
+.tpv-lines .tpv-heading.small { font-size: 0.875rem; }
+.tpv-line { display: flex; align-items: baseline; gap: 8px; }
+.tpv-line .check { align-self: center; }
+.tpv-line.done > span:last-child { color: var(--text-secondary); text-decoration: line-through; }
+.tpv-mark { flex: none; min-width: 16px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.tpv-callout { padding: 8px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--tone-blue) 12%, transparent); }
+.tpv-callout[data-tone="tip"] { background: color-mix(in srgb, var(--tone-green) 12%, transparent); }
+.tpv-callout[data-tone="warning"] { background: color-mix(in srgb, var(--tone-orange) 12%, transparent); }
+.tpv-quote { color: var(--text-secondary); font-style: italic; }
+.tpv-blank { color: var(--text-muted); }
+
+@container tpv (max-width: 620px) {
+  .tpv-grid { grid-template-columns: minmax(0, 1fr); }
+  .tpv-widget { grid-column: 1; }
+}
+@media (max-width: 600px) {
+  .tpv-tabs, .tpv-pane, .tpv-loading { padding-inline: 14px; }
+}

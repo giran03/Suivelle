@@ -1,0 +1,60 @@
+{
+  "id": "weekly_planner", "name": "Weekly Planner", "category": "work", "icon": "calendar", "tone": "violet",
+  "blurb": "One list of tasks beside a calendar of fixed appointments, with a dashboard for what is due today and this week.",
+  "intro": "Plan the week from two places: tasks you can move around, and calendar events that have a fixed time. The dashboard puts both side by side.",
+  "steps": [
+    "On Monday, add what you want to finish with Quick add on the dashboard.",
+    "Give each task a day and an area. Leave the day empty to park it in Someday.",
+    "Put appointments in the calendar, and repeat the ones that happen every week.",
+    "During the week, tick tasks off in Coming up. Anything late stays at the top."
+  ],
+  "databases": [{
+    "title": "To-dos", "note": "what you want to get done, with a day, an area and how long it takes",
+    "props": [
+      ["Status", "status", [["To do", "gray", "todo"], ["Doing", "blue", "doing"], ["Done", "green", "done"]]],
+      ["Day", "date", null],
+      ["Area", "select", [["Work", "blue"], ["Home", "orange"], ["Health", "green"], ["Learning", "violet"]]],
+      ["Focus", "checkbox", null],
+      ["Minutes", "number", null]
+    ],
+    "rows": [
+      ["Finish the quarterly report", {"Status": "Doing", "Day": 0, "Area": "Work", "Focus": true, "Minutes": 90}, [
+        ["paragraph", "Break a task down in its own page. Nobody needs a second app for the checklist."],
+        ["todo_done", "Collect the numbers"], ["todo", "Write the summary"], ["todo", "Send it for review"]]],
+      ["Reply to the landlord", {"Status": "To do", "Day": 0, "Area": "Home", "Minutes": 10}],
+      ["Renew the library card", {"Status": "To do", "Day": -1, "Area": "Home", "Minutes": 15}],
+      ["Prepare slides for Thursday", {"Status": "To do", "Day": 1, "Area": "Work", "Focus": true, "Minutes": 60}],
+      ["Book a dentist appointment", {"Status": "To do", "Day": 2, "Area": "Health", "Minutes": 10}],
+      ["Practice chapter 4 exercises", {"Status": "To do", "Day": 3, "Area": "Learning", "Minutes": 45}],
+      ["Meal plan and groceries", {"Status": "To do", "Day": 4, "Area": "Home", "Minutes": 50}],
+      ["Clear the inbox", {"Status": "Done", "Day": -1, "Area": "Work", "Minutes": 30}],
+      ["Long run", {"Status": "Done", "Day": -2, "Area": "Health", "Minutes": 55}],
+      ["Try the new notes shortcut", {"Status": "To do", "Area": "Learning"}],
+      ["Repaint the balcony", {"Status": "To do", "Area": "Home"}]
+    ],
+    "views": [
+      {"type": "table", "name": "All to-dos", "show": ["Status", "Day", "Area", "Focus", "Minutes"], "sort": ["Day", "asc"], "totals": {"Minutes": "sum"}},
+      {"type": "board", "name": "Board", "group": "Status", "show": ["Day", "Area", "Minutes"], "sort": ["Day", "asc"]},
+      {"type": "calendar", "name": "Calendar", "date": "Day", "show": ["Area", "Status"]},
+      {"type": "list", "name": "Someday", "show": ["Area"], "filter": [["Day", "is_empty", null], ["Status", "!=", "Done"]]},
+      {"type": "chart", "name": "Time by area", "chart": {"kind": "donut", "x": "Area", "y": "Minutes"}},
+      {"type": "form", "name": "Quick add", "show": ["Day", "Area", "Minutes"], "form": ["Add something to the week.", "Add to-do"]}
+    ]
+  }],
+  "calendar": {"title": "Appointments", "events": [
+    {"title": "Team stand-up", "weekday": 0, "time": "09:30-09:45", "repeat": "weekly"},
+    {"title": "Focus block", "day": 0, "time": "10:00-11:30"},
+    {"title": "One-on-one with Priya", "weekday": 2, "time": "14:00-14:30", "repeat": "weekly"},
+    {"title": "Yoga class", "weekday": 3, "time": "18:30-19:30", "repeat": "weekly", "location": "Studio on the corner"},
+    {"title": "Weekly review", "weekday": 4, "time": "16:00-16:30", "repeat": "weekly"},
+    {"title": "Dinner with friends", "day": 5, "time": "19:00-21:30"}
+  ]},
+  "dashboard": [
+    {"kind": "quick_add", "w": 6, "h": 2, "title": "Add a to-do", "db": "To-dos", "fields": ["Day", "Area"]},
+    {"kind": "progress", "w": 6, "h": 2, "title": "Finished", "db": "To-dos"},
+    {"kind": "upcoming", "w": 7, "h": 6, "title": "Coming up", "db": "To-dos", "date": "Day", "days": 7, "fields": ["Area"]},
+    {"kind": "calendar", "w": 5, "h": 6, "title": "Appointments", "days": 7},
+    {"kind": "chart", "w": 5, "h": 5, "title": "Minutes by area", "db": "To-dos", "chart": {"kind": "donut", "x": "Area", "y": "Minutes"}},
+    {"kind": "linked_view", "w": 7, "h": 5, "title": "Someday", "db": "To-dos", "view": "Someday"}
+  ]
+}

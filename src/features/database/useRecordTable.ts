@@ -21,6 +21,7 @@ interface State {
 
 const fresh = (): State => ({ total: null, groups: null, pages: new Map(), extras: [], error: null });
 const keyOf = (g: string | null, s: string | null, page: number) => `${g ?? ""}|${s ?? ""}|${page}`;
+const FIRST_PAGE = keyOf(null, null, 0);
 
 export type Item = { type: "row"; row: RecordRow | null } | { type: "header"; header: HeaderSegment };
 
@@ -39,6 +40,10 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
   const cached = useRef(new Map<string, RecordRow[]>());
   const wanted = useRef(new Set<string>());
   const argsOf = useRef(new Map<string, [string | null, string | null, number]>());
+  /** Pages held from before the last change; they are fetched again when they come back on screen. */
+  const stale = useRef(new Set<string>());
+  /** Numbers each refresh, so an older one that answers late never replaces a newer one. */
+  const refreshes = useRef(0);
   const live = useLiveData();
   const seenLive = useRef(live);
   const viewId = view?.id;
@@ -52,10 +57,12 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
     async (g: string | null, s: string | null, page: number) => {
       if (!databaseId || !viewId) return;
       const key = keyOf(g, s, page);
-      if (requested.current.has(key) || cached.current.has(key)) return;
+      if (requested.current.has(key) || (cached.current.has(key) && !stale.current.has(key))) return;
       requested.current.add(key);
+      stale.current.delete(key);
       argsOf.current.set(key, [g, s, page]);
       const gen = generation.current;
+      const asOf = refreshes.current;
       try {
         const res = await ipc.queryRecords({
           databaseId,
@@ -68,11 +75,17 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
           extraFilter,
         });
         if (gen !== generation.current) return;
+        // The data changed while this was on its way: a refresh may already hold newer rows for this page.
+        if (asOf !== refreshes.current) {
+          if (cached.current.has(key) && !stale.current.has(key)) return;
+          stale.current.add(key);
+        }
         const pages = new Map(cached.current);
         pages.set(key, res.rows);
         cached.current = trimRecordPages(pages, wanted.current);
         setState((st) => ({ ...st, total: res.total ?? st.total, pages: cached.current, error: null }));
       } catch (e) {
+        if (gen === generation.current && cached.current.has(key)) stale.current.add(key);
         fail(gen, e);
       } finally {
         if (gen === generation.current) requested.current.delete(key);
@@ -85,6 +98,7 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
     generation.current++;
     requested.current = new Set();
     cached.current = new Map();
+    stale.current = new Set();
     wanted.current = new Set();
     setState(fresh());
     setEdits((n) => n + 1);
@@ -98,11 +112,20 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
     } else void fetchPage(null, null, 0);
   }, [databaseId, viewId, grouped, fetchPage, extraFilter]);
 
-  /** Refetches the pages already loaded and swaps them in place, so rows do not blank while changes elsewhere arrive. */
+  /**
+   * Refetches the pages on screen and swaps them in place, so rows do not blank while changes elsewhere
+   * arrive. The other pages in memory are marked stale and follow when they are scrolled to.
+   */
   const refresh = useCallback(async () => {
     if (!databaseId || !viewId) return;
     const gen = generation.current;
-    const keys = [...cached.current.keys()];
+    const ticket = ++refreshes.current;
+    const held = [...cached.current.keys()];
+    const visible = held.filter((key) => wanted.current.has(key));
+    const keys = visible.length ? visible : held.slice(0, 1);
+    // The total comes with the first page.
+    if (!grouped && !keys.includes(FIRST_PAGE)) keys.push(FIRST_PAGE);
+    for (const key of held) if (!keys.includes(key)) stale.current.add(key);
     try {
       let groupTotal: number | null = null;
       let newGroups: GroupCount[] | null = null;
@@ -117,25 +140,26 @@ export function useRecordTable(databaseId: string | undefined, view: DbView | un
           return [key, page, res] as const;
         }),
       );
-      if (gen !== generation.current) return;
+      if (gen !== generation.current || ticket !== refreshes.current) return;
       const pages = new Map(cached.current);
       let total: number | null = null;
       for (const [key, page, res] of results) {
         pages.set(key, res.rows);
+        stale.current.delete(key);
         if (!grouped && page === 0 && res.total != null) total = res.total;
       }
-      cached.current = pages;
+      cached.current = trimRecordPages(pages, wanted.current);
       // A record made here is shown below the list until the list itself includes it. Once the server count has
       // grown by that many, the list has it, so showing it again would duplicate the row.
       setState((st) => {
         const before = grouped ? (st.groups?.reduce((n, g) => n + g.count, 0) ?? null) : st.total;
         const now = grouped ? groupTotal : total;
         const counted = now !== null && before !== null && now >= before + st.extras.length;
-        return { ...st, total: total ?? st.total, groups: newGroups ?? st.groups, pages, extras: counted ? [] : st.extras, error: null };
+        return { ...st, total: total ?? st.total, groups: newGroups ?? st.groups, pages: cached.current, extras: counted ? [] : st.extras, error: null };
       });
       setEdits((n) => n + 1);
     } catch (e) {
-      fail(gen, e);
+      if (ticket === refreshes.current) fail(gen, e);
     }
   }, [databaseId, viewId, grouped, extraFilter]);
 

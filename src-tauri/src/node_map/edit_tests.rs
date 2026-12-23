@@ -249,6 +249,7 @@ fn bulk_cells_are_atomic_undo_is_guarded_and_dependencies_cannot_cycle() {
             workspace_id: ws.id,
             parent_page_id: None,
             title: Some("Tasks".into()),
+            ..Default::default()
         },
     )
     .unwrap();

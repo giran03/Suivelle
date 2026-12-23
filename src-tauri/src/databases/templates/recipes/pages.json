@@ -1,0 +1,56 @@
+[
+  {"id": "page_daily", "name": "Daily Page", "category": "pages", "icon": "sun", "tone": "orange",
+    "blurb": "Three priorities, a short schedule, notes as they come, and a line to close the day.",
+    "page": [
+      ["heading_2", "Three things for today"], ["todo", "The one that matters most"], ["todo", "Second"], ["todo", "Third"],
+      ["heading_2", "Schedule"], ["bullet_list", "Morning:"], ["bullet_list", "Afternoon:"], ["bullet_list", "Evening:"],
+      ["heading_2", "Notes"], ["paragraph", ""],
+      ["heading_2", "Before I stop"], ["bullet_list", "What went well:"], ["bullet_list", "Move to tomorrow:"]
+    ]},
+  {"id": "page_week_review", "name": "Weekly Review", "category": "pages", "icon": "restore", "tone": "violet",
+    "blurb": "Twenty minutes to clear loose ends, look back at the week and choose what the next one is for.",
+    "page": [
+      ["callout:note", "Set a timer for twenty minutes. Skip any part that has nothing to say this week."],
+      ["heading_2", "Clear"], ["todo", "Empty the inbox"], ["todo", "File or delete loose notes"], ["todo", "Look at last week's calendar for follow-ups"],
+      ["heading_2", "Look back"], ["bullet_list", "Finished:"], ["bullet_list", "Got stuck on:"], ["bullet_list", "Learned:"],
+      ["heading_2", "Look ahead"], ["bullet_list", "Fixed dates next week:"], ["bullet_list", "The one result I want:"], ["bullet_list", "Something to say no to:"]
+    ]},
+  {"id": "page_meeting", "name": "Meeting Page", "category": "pages", "icon": "comment", "tone": "blue",
+    "blurb": "Agenda, notes, decisions and who does what, for a single meeting. Link other pages with @.",
+    "page": [
+      ["bullet_list", "Date:"], ["bullet_list", "People:"], ["bullet_list", "Purpose, in one line:"],
+      ["heading_2", "Agenda"], ["numbered_list", "First topic, 10 min"], ["numbered_list", "Second topic, 15 min"], ["numbered_list", "Questions"],
+      ["heading_2", "Notes"], ["paragraph", ""],
+      ["heading_2", "Decisions"], ["bullet_list", "We will"],
+      ["heading_2", "Actions"], ["todo", "Who does what, by when"]
+    ]},
+  {"id": "page_brief", "name": "Project Brief", "category": "pages", "icon": "target", "tone": "green",
+    "blurb": "One page to agree on before work starts: the problem, what done looks like, what is left out, and the risks.",
+    "page": [
+      ["quote", "In one sentence: what are we doing, and for whom?"],
+      ["heading_2", "Problem"], ["paragraph", "What is hard or missing today? How do you know?"],
+      ["heading_2", "What done looks like"], ["bullet_list", "A result someone could check"], ["bullet_list", "Another one"],
+      ["heading_2", "Not included"], ["bullet_list", "Something people may expect, but will not get this time"],
+      ["heading_2", "Plan"], ["numbered_list", "First step, with a date"], ["numbered_list", "Second step"], ["numbered_list", "Launch"],
+      ["heading_2", "Risks"], ["toggle", "What could go wrong, and what we would do then"],
+      ["heading_2", "Open questions"], ["todo", "Ask"]
+    ]},
+  {"id": "page_decision", "name": "Decision Record", "category": "pages", "icon": "check", "tone": "gray",
+    "blurb": "Write down what you decided and why, with the options you turned down, so nobody has to guess later.",
+    "page": [
+      ["callout:tip", "Decision: write it here in one sentence once it is made."],
+      ["bullet_list", "Date:"], ["bullet_list", "Decided by:"], ["bullet_list", "Look at this again on:"],
+      ["heading_2", "Why now"], ["paragraph", "What made a decision necessary?"],
+      ["heading_2", "Options"], ["heading_3", "Option A"], ["bullet_list", "For:"], ["bullet_list", "Against:"], ["heading_3", "Option B"], ["bullet_list", "For:"], ["bullet_list", "Against:"],
+      ["heading_2", "What follows"], ["bullet_list", "Easier from now on:"], ["bullet_list", "Harder from now on:"], ["todo", "First thing to change"]
+    ]},
+  {"id": "page_study", "name": "Study Notes", "category": "pages", "icon": "highlighter", "tone": "red",
+    "blurb": "Notes that test you: key ideas, questions with hidden answers in toggles, and a summary in your own words.",
+    "page": [
+      ["bullet_list", "Course or book:"], ["bullet_list", "Pages or chapter:"],
+      ["heading_2", "Key ideas"], ["bullet_list", "The main point, in your own words"], ["bullet_list", "An example"],
+      ["heading_2", "Test yourself"], ["toggle", "Write a question here and its answer inside"], ["toggle", "Another question"],
+      ["heading_2", "Still unclear"], ["todo", "Look up or ask"],
+      ["heading_2", "Summary"], ["paragraph", "Three sentences, written without looking at the notes."]
+    ]}
+]

@@ -450,9 +450,10 @@ pub fn claim_grant(
                 .into(),
         )
     })?;
-    let grant = guard.by_id.get_mut(&grant_id).ok_or_else(|| {
-        AppError::Validation("This session link is no longer available.".into())
-    })?;
+    let grant = guard
+        .by_id
+        .get_mut(&grant_id)
+        .ok_or_else(|| AppError::Validation("This session link is no longer available.".into()))?;
     if let Some(existing) = &grant.claimed_by {
         if existing.connection_id == connection_id && existing.agent_id == agent.id {
             grant.last_used_at = Some(now);
@@ -579,7 +580,10 @@ fn check_page_grant(
 
     let mut best = direct_best;
     for (id, board_id, access) in board_candidates {
-        if best.as_ref().is_some_and(|(_, a)| a.rank() >= access.rank()) {
+        if best
+            .as_ref()
+            .is_some_and(|(_, a)| a.rank() >= access.rank())
+        {
             continue;
         }
         let embedded = conn
@@ -1093,8 +1097,15 @@ mod tests {
 
         let db = Connection::open_in_memory().unwrap();
         assert_eq!(
-            authorize_page(&db, &guest, SessionCtx::new(&conn_id), "page-multi", "ws-secret", true)
-                .unwrap(),
+            authorize_page(
+                &db,
+                &guest,
+                SessionCtx::new(&conn_id),
+                "page-multi",
+                "ws-secret",
+                true
+            )
+            .unwrap(),
             AuthSource::Session(GrantAccess::CollaborateDirect)
         );
         assert!(revoke(&rw_view.id));
@@ -1102,8 +1113,15 @@ mod tests {
         // Permanent workspace access must not be downgraded by an active ReadOnly grant.
         let perm = test_agent("a-perm", &["ws-secret"]);
         assert_eq!(
-            authorize_page(&db, &perm, SessionCtx::new(&conn_id), "page-multi", "ws-secret", true)
-                .unwrap(),
+            authorize_page(
+                &db,
+                &perm,
+                SessionCtx::new(&conn_id),
+                "page-multi",
+                "ws-secret",
+                true
+            )
+            .unwrap(),
             AuthSource::Permanent
         );
         assert!(revoke(&ro_view.id));

@@ -170,7 +170,7 @@ npm run tauri dev  # run the desktop app with hot reload
 
 The full 15-page user guide lives at **[suivelle.cafetako.com](https://suivelle.cafetako.com/)**.
 
-- [`docs/`](docs/): feature notes ([agents](docs/agents.md), [calendar](docs/calendar.md), [shortcuts](docs/shortcuts.md), [Smart Paste](docs/smart-paste-and-actions.md), [Node Map](docs/node-map.md))
+- [`docs/`](docs/): feature notes ([agents](docs/agents.md), [calendar](docs/calendar.md), [dashboards](docs/dashboards.md), [templates](docs/templates.md), [shortcuts](docs/shortcuts.md), [Smart Paste](docs/smart-paste-and-actions.md), [Node Map](docs/node-map.md))
 - [`showcase/README.md`](showcase/README.md): the website, guide, read-only demo, and screenshot/GIF scripts
 - [`docs/releasing.md`](docs/releasing.md): publishing signed releases
 

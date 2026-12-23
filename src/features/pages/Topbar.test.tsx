@@ -8,6 +8,10 @@ import { useWorkspace } from "../../stores/workspace";
 import type { Page, Workspace } from "../../types";
 import { Topbar } from "./Topbar";
 
+// Loaded on demand, so they could still be arriving when a test ends.
+vi.mock("../split/LayoutButton", () => ({ LayoutButton: () => null }));
+vi.mock("../agents/ShareWithAgentPopover", () => ({ ShareWithAgentPopover: () => null }));
+
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const original = useWorkspace.getInitialState();
 const ws = { id: "ws-1", name: "Main" } as Workspace;

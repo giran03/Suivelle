@@ -704,7 +704,9 @@ pub fn wait_poll_ctx(
     since: &str,
     wait_for: &str,
 ) -> AppResult<Option<String>> {
-    wait_poll_with_renew(conn, agent, ctx, scope_kind, scope_id, item_id, since, wait_for, true)
+    wait_poll_with_renew(
+        conn, agent, ctx, scope_kind, scope_id, item_id, since, wait_for, true,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -811,15 +813,8 @@ pub fn wait_poll_with_renew(
                  WHERE scope_kind = ?1 AND scope_id = ?2 AND item_id = ?3",
                 params![scope_kind, scope_id, item_id],
             )?;
-            let mut summary = format_feedback_ctx(
-                conn,
-                agent,
-                ctx,
-                scope_kind,
-                scope_id,
-                Some(since),
-                false,
-            )?;
+            let mut summary =
+                format_feedback_ctx(conn, agent, ctx, scope_kind, scope_id, Some(since), false)?;
             if !user_item_changes.is_empty() {
                 summary.push_str(&format!(
                     "\n## User canvas updates ({})\n",
@@ -870,7 +865,12 @@ fn boxes_overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
 /// Extracts card text from common agent-supplied keys (`text`, `body`, `content`,
 /// `markdown`, `label`, or `title` + `body`).
 fn extract_item_text(raw: &Value) -> Option<String> {
-    let str_key = |k: &str| raw.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let str_key = |k: &str| {
+        raw.get(k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
     if let Some(t) = raw.get("text").and_then(Value::as_str) {
         return Some(t.to_string());
     }
@@ -945,7 +945,12 @@ fn smart_fit_item_size(item: &CanvasItem) -> Option<(f64, f64)> {
 }
 
 /// Computes aspect-ratio-preserving `(w, h)` for an image attachment when `w` or `h` is omitted.
-fn image_fit_size(root: Option<&Path>, hash: Option<&str>, w: Option<f64>, h: Option<f64>) -> (f64, f64) {
+fn image_fit_size(
+    root: Option<&Path>,
+    hash: Option<&str>,
+    w: Option<f64>,
+    h: Option<f64>,
+) -> (f64, f64) {
     if let (Some(ww), Some(hh)) = (w, h) {
         return (ww, hh);
     }
@@ -1102,10 +1107,20 @@ fn build_canvas_item_from_json(
                 item_text = u.to_string();
             }
         }
-        if let Some(t) = raw.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(t) = raw
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             meta_obj.entry("title").or_insert_with(|| json!(t));
         }
-        if let Some(d) = raw.get("description").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(d) = raw
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             meta_obj.entry("description").or_insert_with(|| json!(d));
         }
     } else if item_url.is_some() || item_lp.is_some() || item_b64.is_some() {
@@ -1115,17 +1130,21 @@ fn build_canvas_item_from_json(
             Some(Ok((asset, dims))) => {
                 precomputed_dims = *dims;
                 match asset {
-                    PreparedAgentAsset::Bytes { name, bytes } => {
-                        PreparedAgentAsset::Bytes { name: name.clone(), bytes: bytes.clone() }
-                    }
-                    PreparedAgentAsset::Stored { name, mime, hash, size } => {
-                        PreparedAgentAsset::Stored {
-                            name: name.clone(),
-                            mime: mime.clone(),
-                            hash: hash.clone(),
-                            size: *size,
-                        }
-                    }
+                    PreparedAgentAsset::Bytes { name, bytes } => PreparedAgentAsset::Bytes {
+                        name: name.clone(),
+                        bytes: bytes.clone(),
+                    },
+                    PreparedAgentAsset::Stored {
+                        name,
+                        mime,
+                        hash,
+                        size,
+                    } => PreparedAgentAsset::Stored {
+                        name: name.clone(),
+                        mime: mime.clone(),
+                        hash: hash.clone(),
+                        size: *size,
+                    },
                 }
             }
             Some(Err(e)) => return Err(AppError::Validation(e.clone())),
@@ -1151,8 +1170,12 @@ fn build_canvas_item_from_json(
         if item_text.is_empty() && !caption.is_empty() {
             item_text = caption.clone();
         }
-        meta_obj.entry("name").or_insert_with(|| json!(att.original_name));
-        meta_obj.entry("mime").or_insert_with(|| json!(att.mime_type));
+        meta_obj
+            .entry("name")
+            .or_insert_with(|| json!(att.original_name));
+        meta_obj
+            .entry("mime")
+            .or_insert_with(|| json!(att.mime_type));
         meta_obj.entry("size").or_insert_with(|| json!(att.size));
         meta_obj.entry("caption").or_insert_with(|| json!(caption));
     }
@@ -1175,17 +1198,19 @@ fn build_canvas_item_from_json(
     let raw_w = raw.get("w").and_then(Value::as_f64);
     let raw_h = raw.get("h").and_then(Value::as_f64);
     let (w, h) = if kind == "image" {
-        precomputed_dims.unwrap_or_else(|| image_fit_size(attachment_root, attachment_hash.as_deref(), raw_w, raw_h))
+        precomputed_dims.unwrap_or_else(|| {
+            image_fit_size(attachment_root, attachment_hash.as_deref(), raw_w, raw_h)
+        })
     } else if kind == "asset" {
-        let mime = meta_obj
-            .get("mime")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let mime = meta_obj.get("mime").and_then(Value::as_str).unwrap_or("");
         let (def_w, def_h) = default_asset_size(mime);
         (raw_w.unwrap_or(def_w), raw_h.unwrap_or(def_h))
     } else if kind == "note" && meta_obj.get("variant").and_then(Value::as_str) == Some("text") {
         let lines = item_text.lines().count().max(1) as f64;
-        (raw_w.unwrap_or(240.0), raw_h.unwrap_or((24.0 + lines * 24.0).clamp(48.0, 240.0)))
+        (
+            raw_w.unwrap_or(240.0),
+            raw_h.unwrap_or((24.0 + lines * 24.0).clamp(48.0, 240.0)),
+        )
     } else {
         let (def_w, def_h) = default_item_size(&kind, &item_text, &[]);
         (raw_w.unwrap_or(def_w), raw_h.unwrap_or(def_h))
@@ -1493,10 +1518,7 @@ pub fn format_board_for_agent_filtered(
         }
     }
     if visible.len() > 120 {
-        out.push_str(&format!(
-            "- ... and {} more items\n",
-            visible.len() - 120
-        ));
+        out.push_str(&format!("- ... and {} more items\n", visible.len() - 120));
     }
     if !include_ink && !ink_items.is_empty() {
         let total_strokes: usize = ink_items
@@ -1743,7 +1765,14 @@ pub fn execute_collab(
     read_only: bool,
     x: CanvasCollabArgs,
 ) -> AppResult<(String, Vec<String>, Vec<String>)> {
-    let out = execute_collab_ctx(conn, attachment_root, agent, SessionCtx::none(), read_only, x)?;
+    let out = execute_collab_ctx(
+        conn,
+        attachment_root,
+        agent,
+        SessionCtx::none(),
+        read_only,
+        x,
+    )?;
     Ok((out.text, out.board_ids, out.view_ids))
 }
 
@@ -1801,7 +1830,14 @@ pub(super) fn plan_collab_io(
                 check_agent_workspace(agent, ws_id)?;
             } else {
                 let (ws_id, _) = resolve_scope(conn, &x.scope_kind, &x.scope_id)?;
-                session_grants::authorize_canvas(agent, ctx, &x.scope_kind, &x.scope_id, &ws_id, true)?;
+                session_grants::authorize_canvas(
+                    agent,
+                    ctx,
+                    &x.scope_kind,
+                    &x.scope_id,
+                    &ws_id,
+                    true,
+                )?;
             }
             let mut plans = Vec::with_capacity(x.items.len());
             let mut any = false;
@@ -1813,7 +1849,8 @@ pub(super) fn plan_collab_io(
                     .or_else(|| raw.get("localPath"))
                     .and_then(Value::as_str);
                 let item_b64 = raw.get("base64").and_then(Value::as_str);
-                if kind != "link" && (item_url.is_some() || item_lp.is_some() || item_b64.is_some()) {
+                if kind != "link" && (item_url.is_some() || item_lp.is_some() || item_b64.is_some())
+                {
                     any = true;
                     let file_name = raw
                         .get("file_name")
@@ -1953,7 +1990,12 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 .ok_or_else(|| AppError::Validation("workspace_id is required".into()))?;
             check_agent_workspace(agent, ws_id)?;
             // Place inside explicit parent_page_id, else Agent Hub when present, else top-level.
-            let parent_id: Option<String> = match x.parent_page_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let parent_id: Option<String> = match x
+                .parent_page_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 Some(pid) => Some(pid.to_string()),
                 None => super::hub::get(conn, ws_id)?.map(|h| h.page_id),
             };
@@ -1983,7 +2025,8 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     .or_else(|| raw.get("frameId"))
                     .or_else(|| raw.get("frame_id"))
                     .and_then(Value::as_str);
-                let parent_frame = raw_parent.and_then(|pid| working.iter().find(|i| i.id == pid).cloned());
+                let parent_frame =
+                    raw_parent.and_then(|pid| working.iter().find(|i| i.id == pid).cloned());
                 let has_exact_coords = raw.get("x").and_then(Value::as_f64).is_some()
                     && raw.get("y").and_then(Value::as_f64).is_some()
                     && placement == "exact";
@@ -2022,20 +2065,38 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 ops.push(CanvasOp::UpsertItem { item });
             }
 
-            let mut pending_question_threads: Vec<(String, String, Option<Vec<String>>)> = Vec::new();
+            let mut pending_question_threads: Vec<(String, String, Option<Vec<String>>)> =
+                Vec::new();
             let mut created_question_ids: Vec<String> = Vec::new();
             for q in &x.questions {
-                let prompt = q.get("body").or_else(|| q.get("text")).and_then(Value::as_str).unwrap_or("").trim();
+                let prompt = q
+                    .get("body")
+                    .or_else(|| q.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
                 if prompt.is_empty() {
                     continue;
                 }
                 let qid = new_id();
-                let options: Option<Vec<String>> = q.get("options").and_then(Value::as_array).map(|arr| {
-                    arr.iter().filter_map(Value::as_str).map(String::from).collect()
-                });
-                let multi_select = q.get("multiSelect").or_else(|| q.get("multi_select")).and_then(Value::as_bool).unwrap_or(false);
+                let options: Option<Vec<String>> =
+                    q.get("options").and_then(Value::as_array).map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    });
+                let multi_select = q
+                    .get("multiSelect")
+                    .or_else(|| q.get("multi_select"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let blocking = q.get("blocking").and_then(Value::as_bool).unwrap_or(false);
-                let allow_attachment = q.get("allowAttachment").or_else(|| q.get("allow_attachment")).and_then(Value::as_bool).unwrap_or(false);
+                let allow_attachment = q
+                    .get("allowAttachment")
+                    .or_else(|| q.get("allow_attachment"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 let q_opts = options.as_deref().unwrap_or(&[]);
                 let (qw, qh) = default_item_size("question", prompt, q_opts);
                 let q_parent = q
@@ -2045,8 +2106,14 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     .or_else(|| q.get("frame_id"))
                     .and_then(Value::as_str)
                     .map(String::from);
-                let q_frame = q_parent.as_deref().and_then(|pid| working.iter().find(|i| i.id == pid));
-                let q_placement = if q_frame.is_some() { "inside_frame" } else { placement };
+                let q_frame = q_parent
+                    .as_deref()
+                    .and_then(|pid| working.iter().find(|i| i.id == pid));
+                let q_placement = if q_frame.is_some() {
+                    "inside_frame"
+                } else {
+                    placement
+                };
                 let (ax, ay) = auto_place(&working, qw, qh, q_placement, q_frame);
                 let meta = json!({
                     "options": options.clone().unwrap_or_default(),
@@ -2090,17 +2157,39 @@ pub(super) fn execute_collab_ctx_with_prepared(
             let mut created_edges = 0usize;
             let mut skipped_edges = 0usize;
             for raw in &x.edges {
-                let from_item = raw.get("from").or_else(|| raw.get("fromItem")).and_then(Value::as_str).unwrap_or_default().to_string();
-                let to_item = raw.get("to").or_else(|| raw.get("toItem")).and_then(Value::as_str).unwrap_or_default().to_string();
+                let from_item = raw
+                    .get("from")
+                    .or_else(|| raw.get("fromItem"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let to_item = raw
+                    .get("to")
+                    .or_else(|| raw.get("toItem"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 if known_ids.contains(&from_item) && known_ids.contains(&to_item) {
                     created_edges += 1;
                     ops.push(CanvasOp::UpsertEdge {
                         edge: CanvasEdge {
-                            id: raw.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from).unwrap_or_else(new_id),
+                            id: raw
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(String::from)
+                                .unwrap_or_else(new_id),
                             from_item,
                             to_item,
-                            label: raw.get("label").and_then(Value::as_str).unwrap_or("").to_string(),
-                            style_json: raw.get("style").map(|s| s.to_string()).unwrap_or_else(|| "{}".into()),
+                            label: raw
+                                .get("label")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
+                            style_json: raw
+                                .get("style")
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "{}".into()),
                         },
                     });
                 } else {
@@ -2133,7 +2222,10 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 );
             }
 
-            let extras = if !created_item_ids.is_empty() || !created_question_ids.is_empty() || created_edges > 0 {
+            let extras = if !created_item_ids.is_empty()
+                || !created_question_ids.is_empty()
+                || created_edges > 0
+            {
                 format!(
                     " with {} item(s), {} question(s), and {} edge(s)",
                     created_item_ids.len(),
@@ -2181,7 +2273,10 @@ pub(super) fn execute_collab_ctx_with_prepared(
             let updated = canvas::rename_board(conn, &x.scope_id, new_name)?;
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
             Ok(outcome(
-                format!("Renamed canvas board `{}` to **{}**.", updated.id, updated.name),
+                format!(
+                    "Renamed canvas board `{}` to **{}**.",
+                    updated.id, updated.name
+                ),
                 b,
                 v,
             ))
@@ -2199,16 +2294,21 @@ pub(super) fn execute_collab_ctx_with_prepared(
             )?;
             Ok(outcome(txt, vec![], vec![]))
         }
-        "guide" => {
-            Ok(outcome(
-                super::canvas_draw::canvas_guide(x.topic.as_deref()),
-                vec![],
-                vec![],
-            ))
-        }
+        "guide" => Ok(outcome(
+            super::canvas_draw::canvas_guide(x.topic.as_deref()),
+            vec![],
+            vec![],
+        )),
         "get_updates" => {
             let (ws_id, title) = resolve_scope(conn, &x.scope_kind, &x.scope_id)?;
-            session_grants::authorize_canvas(agent, ctx, &x.scope_kind, &x.scope_id, &ws_id, false)?;
+            session_grants::authorize_canvas(
+                agent,
+                ctx,
+                &x.scope_kind,
+                &x.scope_id,
+                &ws_id,
+                false,
+            )?;
             let since = x.since.as_deref().unwrap_or("");
             let scope = match x.scope_kind.as_str() {
                 "board" => Scope::Board(&x.scope_id),
@@ -2240,9 +2340,15 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 } else {
                     String::new()
                 };
-                out.push_str(&format!("- `{}` [{}]{}: {}\n", i.id, i.kind, meta_hint, snippet));
+                out.push_str(&format!(
+                    "- `{}` [{}]{}: {}\n",
+                    i.id, i.kind, meta_hint, snippet
+                ));
             }
-            out.push_str(&format!("\n## Updated Threads ({})\n", updated_threads.len()));
+            out.push_str(&format!(
+                "\n## Updated Threads ({})\n",
+                updated_threads.len()
+            ));
             for t in updated_threads.iter().take(100) {
                 out.push_str(&format!(
                     "- `{}` [{} · {}] **{}**: {}{}\n",
@@ -2371,7 +2477,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             let fail_note = if failed_items.is_empty() {
                 String::new()
             } else {
-                format!("\nSkipped {} failed item(s): {}", failed_items.len(), failed_items.join("; "))
+                format!(
+                    "\nSkipped {} failed item(s): {}",
+                    failed_items.len(),
+                    failed_items.join("; ")
+                )
             };
             Ok(outcome(
                 format!(
@@ -2434,11 +2544,7 @@ pub(super) fn execute_collab_ctx_with_prepared(
             if let Some(p) = x.parent_id {
                 item.parent_id = if p.is_empty() { None } else { Some(p) };
             }
-            let explicit_caption = x
-                .meta
-                .as_ref()
-                .and_then(|m| m.get("caption"))
-                .is_some();
+            let explicit_caption = x.meta.as_ref().and_then(|m| m.get("caption")).is_some();
             if let Some(m) = x.meta {
                 item.meta_json = merge_meta_json(&item.meta_json, &m);
             }
@@ -2481,7 +2587,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 _ => unreachable!(),
             }
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
-            Ok(outcome(format!("Archived canvas item `{iid}` (recoverable via restore_item)."), b, v))
+            Ok(outcome(
+                format!("Archived canvas item `{iid}` (recoverable via restore_item)."),
+                b,
+                v,
+            ))
         }
         "restore_item" => {
             check_rw()?;
@@ -2502,7 +2612,14 @@ pub(super) fn execute_collab_ctx_with_prepared(
         }
         "list_archived" => {
             let (ws_id, title) = resolve_scope(conn, &x.scope_kind, &x.scope_id)?;
-            session_grants::authorize_canvas(agent, ctx, &x.scope_kind, &x.scope_id, &ws_id, false)?;
+            session_grants::authorize_canvas(
+                agent,
+                ctx,
+                &x.scope_kind,
+                &x.scope_id,
+                &ws_id,
+                false,
+            )?;
             let scope = match x.scope_kind.as_str() {
                 "board" => Scope::Board(&x.scope_id),
                 "view" => Scope::View(&x.scope_id),
@@ -2510,7 +2627,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             };
             let archived = canvas::list_archived(conn, scope)?;
             if archived.is_empty() {
-                return Ok(outcome(format!("No archived items on “{title}”."), vec![], vec![]));
+                return Ok(outcome(
+                    format!("No archived items on “{title}”."),
+                    vec![],
+                    vec![],
+                ));
             }
             let mut lines = vec![format!("# Archived items on {title} ({})", archived.len())];
             for i in archived.iter().take(100) {
@@ -2552,7 +2673,8 @@ pub(super) fn execute_collab_ctx_with_prepared(
             let existing = load_scope_filtered(&tx, scope, false)?.items;
             let z = existing.iter().map(|i| i.z).max().unwrap_or(0) + 1;
             let (w, h) = if is_image {
-                precomputed_dims.unwrap_or_else(|| image_fit_size(Some(root), Some(&att.hash), x.w, x.h))
+                precomputed_dims
+                    .unwrap_or_else(|| image_fit_size(Some(root), Some(&att.hash), x.w, x.h))
             } else {
                 let (def_w, def_h) = default_asset_size(&att.mime_type);
                 (x.w.unwrap_or(def_w), x.h.unwrap_or(def_h))
@@ -2639,7 +2761,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 &x.attachment_hashes,
             )?;
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
-            Ok(outcome(format!("Added canvas thread item `{}`.", th.id), b, v))
+            Ok(outcome(
+                format!("Added canvas thread item `{}`.", th.id),
+                b,
+                v,
+            ))
         }
         "resolve_thread" => {
             check_rw()?;
@@ -2992,11 +3118,18 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 })
                 .collect();
             let frame_filter = x.frame_id.as_deref().or(x.parent_id.as_deref());
-            let parent_frame = frame_filter
-                .and_then(|fid| existing.iter().find(|i| i.id == fid && i.kind == "frame").cloned());
+            let parent_frame = frame_filter.and_then(|fid| {
+                existing
+                    .iter()
+                    .find(|i| i.id == fid && i.kind == "frame")
+                    .cloned()
+            });
             let targets: Vec<CanvasItem> = if !requested.is_empty() {
-                let mut by_id: std::collections::HashMap<String, CanvasItem> =
-                    existing.iter().cloned().map(|i| (i.id.clone(), i)).collect();
+                let mut by_id: std::collections::HashMap<String, CanvasItem> = existing
+                    .iter()
+                    .cloned()
+                    .map(|i| (i.id.clone(), i))
+                    .collect();
                 let mut out = Vec::with_capacity(requested.len());
                 for id in requested {
                     let it = by_id
@@ -3043,16 +3176,27 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     parent_frame
                         .as_ref()
                         .map(|f| f.x + 28.0)
-                        .unwrap_or_else(|| targets.iter().map(|i| i.x).fold(f64::INFINITY, f64::min))
+                        .unwrap_or_else(|| {
+                            targets.iter().map(|i| i.x).fold(f64::INFINITY, f64::min)
+                        })
                 }),
                 x.y.unwrap_or_else(|| {
                     parent_frame
                         .as_ref()
                         .map(|f| f.y + 56.0)
-                        .unwrap_or_else(|| targets.iter().map(|i| i.y).fold(f64::INFINITY, f64::min))
+                        .unwrap_or_else(|| {
+                            targets.iter().map(|i| i.y).fold(f64::INFINITY, f64::min)
+                        })
                 }),
             );
-            let arranged = super::canvas_draw::arrange_items(targets, mode, gap, columns, column_width, origin)?;
+            let arranged = super::canvas_draw::arrange_items(
+                targets,
+                mode,
+                gap,
+                columns,
+                column_width,
+                origin,
+            )?;
             let count = arranged.len();
             let mut ops: Vec<CanvasOp> = arranged
                 .iter()
@@ -3072,7 +3216,9 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 expand_frames_around_children(&mut working, &mut changed_ids, Some(&pf.id));
                 if changed_ids.contains(&pf.id) {
                     if let Some(updated_frame) = working.into_iter().find(|i| i.id == pf.id) {
-                        ops.push(CanvasOp::UpsertItem { item: updated_frame });
+                        ops.push(CanvasOp::UpsertItem {
+                            item: updated_frame,
+                        });
                     }
                 }
             }
@@ -3082,7 +3228,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 _ => unreachable!(),
             }
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
-            Ok(outcome(format!("Arranged {count} item(s) as `{mode}`."), b, v))
+            Ok(outcome(
+                format!("Arranged {count} item(s) as `{mode}`."),
+                b,
+                v,
+            ))
         }
         "fit_frame" => {
             check_rw()?;
@@ -3119,12 +3269,22 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 })
                 .collect();
             if children.is_empty() {
-                return Ok(outcome(format!("Frame `{fid}` has no children to fit."), vec![], vec![]));
+                return Ok(outcome(
+                    format!("Frame `{fid}` has no children to fit."),
+                    vec![],
+                    vec![],
+                ));
             }
             let min_x = children.iter().map(|c| c.x).fold(f64::INFINITY, f64::min);
             let min_y = children.iter().map(|c| c.y).fold(f64::INFINITY, f64::min);
-            let max_x = children.iter().map(|c| c.x + c.w).fold(f64::NEG_INFINITY, f64::max);
-            let max_y = children.iter().map(|c| c.y + c.h).fold(f64::NEG_INFINITY, f64::max);
+            let max_x = children
+                .iter()
+                .map(|c| c.x + c.w)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let max_y = children
+                .iter()
+                .map(|c| c.y + c.h)
+                .fold(f64::NEG_INFINITY, f64::max);
             frame.x = (min_x - 28.0).round();
             frame.y = (min_y - 56.0).round();
             frame.w = ((max_x + 28.0) - frame.x).round().max(220.0);
@@ -3136,7 +3296,14 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 _ => unreachable!(),
             }
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
-            Ok(outcome(format!("Fitted frame `{fid}` around {} child item(s).", children.len()), b, v))
+            Ok(outcome(
+                format!(
+                    "Fitted frame `{fid}` around {} child item(s).",
+                    children.len()
+                ),
+                b,
+                v,
+            ))
         }
         "auto_fit" => {
             check_rw()?;
@@ -3151,7 +3318,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             let filter_ids: HashSet<String> = x
                 .items
                 .iter()
-                .filter_map(|v| v.as_str().or_else(|| v.get("id").and_then(Value::as_str)).map(String::from))
+                .filter_map(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("id").and_then(Value::as_str))
+                        .map(String::from)
+                })
                 .collect();
             let mut working = data.items.clone();
             let mut changed_ids: HashSet<String> = HashSet::new();
@@ -3206,7 +3377,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             expand_frames_around_children(&mut working, &mut changed_ids, x.frame_id.as_deref());
 
             if changed_ids.is_empty() {
-                return Ok(outcome("All cards already fit their content.".into(), vec![], vec![]));
+                return Ok(outcome(
+                    "All cards already fit their content.".into(),
+                    vec![],
+                    vec![],
+                ));
             }
 
             let ops: Vec<CanvasOp> = working
@@ -3326,7 +3501,9 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     .or_else(|| prev.map(|e| e.to_item.clone()))
                     .unwrap_or_default();
                 if !known_ids.contains(&from_item) || !known_ids.contains(&to_item) {
-                    return bad(format!("edge endpoints must exist on this canvas (`{from_item}` -> `{to_item}`)"));
+                    return bad(format!(
+                        "edge endpoints must exist on this canvas (`{from_item}` -> `{to_item}`)"
+                    ));
                 }
                 let label = raw
                     .get("label")
@@ -3357,7 +3534,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             }
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
             Ok(outcome(
-                format!("Upserted {} edge(s): {}", edge_ids.len(), edge_ids.join(", ")),
+                format!(
+                    "Upserted {} edge(s): {}",
+                    edge_ids.len(),
+                    edge_ids.join(", ")
+                ),
                 b,
                 v,
             ))
@@ -3372,7 +3553,9 @@ pub(super) fn execute_collab_ctx_with_prepared(
                 .or(x.item_id.as_deref())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| AppError::Validation("edge_id is required".into()))?;
-            let ops = [CanvasOp::DeleteEdge { id: eid.to_string() }];
+            let ops = [CanvasOp::DeleteEdge {
+                id: eid.to_string(),
+            }];
             match x.scope_kind.as_str() {
                 "board" => canvas::apply_board(conn, &x.scope_id, &ops)?,
                 "view" => canvas::apply(conn, &x.scope_id, &ops)?,
@@ -3404,7 +3587,9 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     .or_else(|| raw.get("item_id"))
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| AppError::Validation("each item in batch_update requires id".into()))?;
+                    .ok_or_else(|| {
+                        AppError::Validation("each item in batch_update requires id".into())
+                    })?;
                 let mut item = by_id
                     .remove(iid)
                     .ok_or_else(|| AppError::NotFound(format!("canvas item `{iid}`")))?;
@@ -3431,7 +3616,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     item.h = v;
                 }
                 if let Some(c) = raw.get("color").and_then(Value::as_str) {
-                    item.color = if c.is_empty() { None } else { Some(c.to_string()) };
+                    item.color = if c.is_empty() {
+                        None
+                    } else {
+                        Some(c.to_string())
+                    };
                 }
                 if let Some(l) = raw.get("locked").and_then(Value::as_bool) {
                     item.locked = l;
@@ -3443,17 +3632,22 @@ pub(super) fn execute_collab_ctx_with_prepared(
                     .or_else(|| raw.get("frame_id"))
                     .and_then(Value::as_str)
                 {
-                    item.parent_id = if p.is_empty() { None } else { Some(p.to_string()) };
+                    item.parent_id = if p.is_empty() {
+                        None
+                    } else {
+                        Some(p.to_string())
+                    };
                 }
-                let explicit_caption = raw
-                    .get("meta")
-                    .and_then(|m| m.get("caption"))
-                    .is_some();
+                let explicit_caption = raw.get("meta").and_then(|m| m.get("caption")).is_some();
                 if let Some(m) = raw.get("meta") {
                     item.meta_json = merge_meta_json(&item.meta_json, m);
                 }
-                if text_updated && !explicit_caption && (item.kind == "image" || item.kind == "asset") {
-                    item.meta_json = merge_meta_json(&item.meta_json, &json!({ "caption": item.text }));
+                if text_updated
+                    && !explicit_caption
+                    && (item.kind == "image" || item.kind == "asset")
+                {
+                    item.meta_json =
+                        merge_meta_json(&item.meta_json, &json!({ "caption": item.text }));
                 }
                 updated_ids.push(item.id.clone());
                 ops.push(CanvasOp::UpsertItem { item });
@@ -3465,7 +3659,11 @@ pub(super) fn execute_collab_ctx_with_prepared(
             }
             let (b, v) = scope_changed(&x.scope_kind, &x.scope_id);
             Ok(outcome(
-                format!("Updated {} item(s): {}", updated_ids.len(), updated_ids.join(", ")),
+                format!(
+                    "Updated {} item(s): {}",
+                    updated_ids.len(),
+                    updated_ids.join(", ")
+                ),
                 b,
                 v,
             ))
@@ -3750,7 +3948,10 @@ mod tests {
         let (summary, _, _) = execute_collab(&mut conn, None, &agent, false, gb).unwrap();
         assert!(summary.contains("Bounds:"), "{summary}");
         assert!(summary.contains("Next free:"), "{summary}");
-        assert!(summary.contains("Ink: 5 stroke(s) in 1 item(s)"), "{summary}");
+        assert!(
+            summary.contains("Ink: 5 stroke(s) in 1 item(s)"),
+            "{summary}"
+        );
         assert!(summary.contains("[elbow dashed #3d63f0]"), "{summary}");
         assert!(!summary.contains(&format!("`{}` [ink]", ink.id)));
 
@@ -3759,7 +3960,10 @@ mod tests {
         gb_ink.scope_id = board.id.clone();
         gb_ink.include_ink = true;
         let (summary_ink, _, _) = execute_collab(&mut conn, None, &agent, false, gb_ink).unwrap();
-        assert!(summary_ink.contains(&format!("`{}` [ink]", ink.id)), "{summary_ink}");
+        assert!(
+            summary_ink.contains(&format!("`{}` [ink]", ink.id)),
+            "{summary_ink}"
+        );
         assert!(summary_ink.contains("5 stroke(s)"), "{summary_ink}");
 
         // compact=true omits card text snippets.
@@ -3815,13 +4019,43 @@ mod tests {
             &board.id,
             &[
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: c1.clone(), kind: "note".into(), text: "One".into(), x: 0.0, y: 0.0, w: 120.0, h: 80.0, z: 1, ..Default::default() },
+                    item: CanvasItem {
+                        id: c1.clone(),
+                        kind: "note".into(),
+                        text: "One".into(),
+                        x: 0.0,
+                        y: 0.0,
+                        w: 120.0,
+                        h: 80.0,
+                        z: 1,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: c2.clone(), kind: "note".into(), text: "Two".into(), x: 400.0, y: 40.0, w: 120.0, h: 80.0, z: 2, ..Default::default() },
+                    item: CanvasItem {
+                        id: c2.clone(),
+                        kind: "note".into(),
+                        text: "Two".into(),
+                        x: 400.0,
+                        y: 40.0,
+                        w: 120.0,
+                        h: 80.0,
+                        z: 2,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: c3.clone(), kind: "note".into(), text: "Three".into(), x: 900.0, y: 20.0, w: 120.0, h: 80.0, z: 3, ..Default::default() },
+                    item: CanvasItem {
+                        id: c3.clone(),
+                        kind: "note".into(),
+                        text: "Three".into(),
+                        x: 900.0,
+                        y: 20.0,
+                        w: 120.0,
+                        h: 80.0,
+                        z: 3,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
                     item: CanvasItem {
@@ -3866,7 +4100,14 @@ mod tests {
         grid.meta = Some(json!({"gap": 20, "columns": 2}));
         execute_collab(&mut conn, None, &agent, false, grid).unwrap();
         let after_grid = load_board(&conn, &board.id).unwrap();
-        let g = |id: &str| after_grid.items.iter().find(|i| i.id == id).unwrap().clone();
+        let g = |id: &str| {
+            after_grid
+                .items
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap()
+                .clone()
+        };
         assert_eq!((g(&c1).x, g(&c1).y), (0.0, 0.0));
         assert_eq!((g(&c2).x, g(&c2).y), (140.0, 0.0));
         assert_eq!((g(&c3).x, g(&c3).y), (0.0, 100.0));
@@ -3895,9 +4136,17 @@ mod tests {
         let (cmsg, _, _) = execute_collab(&mut conn, None, &agent, false, clr).unwrap();
         assert!(cmsg.contains("Archived 1 agent ink item(s)"), "{cmsg}");
         let after_clr = load_board(&conn, &board.id).unwrap();
-        assert_eq!(after_clr.items.iter().filter(|i| i.kind == "ink").count(), 1);
+        assert_eq!(
+            after_clr.items.iter().filter(|i| i.kind == "ink").count(),
+            1
+        );
         assert!(after_clr.items.iter().any(|i| i.id == user_ink_id));
-        assert_eq!(canvas::list_archived(&conn, Scope::Board(&board.id)).unwrap().len(), 1);
+        assert_eq!(
+            canvas::list_archived(&conn, Scope::Board(&board.id))
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -4066,15 +4315,24 @@ mod tests {
             json!({"from": lid, "to": tid, "label": "feeds"}),
             json!({"from": lid, "to": new_id()}),
         ];
-        let (created_msg, boards, _) = execute_collab(&mut conn, Some(&root), &agent, false, create).unwrap();
+        let (created_msg, boards, _) =
+            execute_collab(&mut conn, Some(&root), &agent, false, create).unwrap();
         let board_id = boards[0].clone();
-        assert!(created_msg.contains(&format!("Items: {fid}, {lid}, {tid}, {iid}")), "{created_msg}");
+        assert!(
+            created_msg.contains(&format!("Items: {fid}, {lid}, {tid}, {iid}")),
+            "{created_msg}"
+        );
         assert!(created_msg.contains("skipped 1 edge(s)"), "{created_msg}");
 
         let loaded = load_board(&conn, &board_id).unwrap();
         let lnk = loaded.items.iter().find(|i| i.id == lid).unwrap();
         assert_eq!(lnk.kind, "link");
-        assert!(lnk.x >= 120.0 && lnk.y >= 150.0, "link should be placed inside frame: ({},{})", lnk.x, lnk.y);
+        assert!(
+            lnk.x >= 120.0 && lnk.y >= 150.0,
+            "link should be placed inside frame: ({},{})",
+            lnk.x,
+            lnk.y
+        );
         let lnk_meta: Value = serde_json::from_str(&lnk.meta_json).unwrap();
         assert_eq!(lnk_meta["url"], "https://example.com/spec");
         assert_eq!(lnk_meta["title"], "API Spec");
@@ -4109,16 +4367,49 @@ mod tests {
             &board.id,
             &[
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: fid.clone(), kind: "frame".into(), text: "Moodboard".into(), x: 0.0, y: 0.0, w: 300.0, h: 200.0, ..Default::default() },
+                    item: CanvasItem {
+                        id: fid.clone(),
+                        kind: "frame".into(),
+                        text: "Moodboard".into(),
+                        x: 0.0,
+                        y: 0.0,
+                        w: 300.0,
+                        h: 200.0,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: p1.clone(), kind: "note".into(), text: "Tall".into(), parent_id: Some(fid.clone()), w: 200.0, h: 400.0, ..Default::default() },
+                    item: CanvasItem {
+                        id: p1.clone(),
+                        kind: "note".into(),
+                        text: "Tall".into(),
+                        parent_id: Some(fid.clone()),
+                        w: 200.0,
+                        h: 400.0,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: p2.clone(), kind: "note".into(), text: "Wide".into(), parent_id: Some(fid.clone()), w: 400.0, h: 200.0, ..Default::default() },
+                    item: CanvasItem {
+                        id: p2.clone(),
+                        kind: "note".into(),
+                        text: "Wide".into(),
+                        parent_id: Some(fid.clone()),
+                        w: 400.0,
+                        h: 200.0,
+                        ..Default::default()
+                    },
                 },
                 CanvasOp::UpsertItem {
-                    item: CanvasItem { id: p3.clone(), kind: "note".into(), text: "Square".into(), parent_id: Some(fid.clone()), w: 250.0, h: 250.0, ..Default::default() },
+                    item: CanvasItem {
+                        id: p3.clone(),
+                        kind: "note".into(),
+                        text: "Square".into(),
+                        parent_id: Some(fid.clone()),
+                        w: 250.0,
+                        h: 250.0,
+                        ..Default::default()
+                    },
                 },
             ],
         )
@@ -4133,7 +4424,12 @@ mod tests {
 
         let after_arr = load_board(&conn, &board.id).unwrap();
         let frame_after = after_arr.items.iter().find(|i| i.id == fid).unwrap();
-        assert!(frame_after.w >= 460.0 && frame_after.h >= 400.0, "frame should expand: {}x{}", frame_after.w, frame_after.h);
+        assert!(
+            frame_after.w >= 460.0 && frame_after.h >= 400.0,
+            "frame should expand: {}x{}",
+            frame_after.w,
+            frame_after.h
+        );
 
         // fit_frame shrinks or expands snugly around children.
         let mut ff = blank_args("fit_frame");
@@ -4162,7 +4458,11 @@ mod tests {
         rest.scope_id = board.id.clone();
         rest.item_id = Some(p3.clone());
         execute_collab(&mut conn, None, &agent, false, rest).unwrap();
-        assert!(load_board(&conn, &board.id).unwrap().items.iter().any(|i| i.id == p3));
+        assert!(load_board(&conn, &board.id)
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| i.id == p3));
 
         let th = add_thread_item(
             &conn,
@@ -4187,10 +4487,28 @@ mod tests {
         rt.body = Some("Done".into());
         execute_collab(&mut conn, None, &agent, false, rt).unwrap();
         let bundle = get_bundle(&conn, "board", &board.id).unwrap();
-        assert_eq!(bundle.threads.iter().find(|t| t.id == th.id).unwrap().status, "resolved");
+        assert_eq!(
+            bundle
+                .threads
+                .iter()
+                .find(|t| t.id == th.id)
+                .unwrap()
+                .status,
+            "resolved"
+        );
 
         // All guide topics return focused guidance.
-        for topic in ["layout", "style", "gallery", "files", "draw", "edges", "scenarios", "collab", "all"] {
+        for topic in [
+            "layout",
+            "style",
+            "gallery",
+            "files",
+            "draw",
+            "edges",
+            "scenarios",
+            "collab",
+            "all",
+        ] {
             let txt = super::super::canvas_draw::canvas_guide(Some(topic));
             assert!(!txt.trim().is_empty(), "empty guide for {topic}");
         }
@@ -4229,7 +4547,10 @@ mod tests {
             "user_activity",
         )
         .unwrap();
-        assert!(woke.is_some(), "wait_poll_ctx should wake on user ink/card edits");
+        assert!(
+            woke.is_some(),
+            "wait_poll_ctx should wake on user ink/card edits"
+        );
         assert!(woke.unwrap().contains(&uid));
     }
 }

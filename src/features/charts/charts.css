@@ -52,3 +52,11 @@
 .kpi-sub { margin-top: 2px; color: var(--muted); font-size: 0.8125rem; }
 .kpi.compact { padding: 4px 0; }
 .kpi.compact .kpi-number { font-size: 2.25rem; }
+
+/* ---- numbers that show their records ---- */
+.chart-hit { cursor: pointer; outline: none; }
+.chart-hit:focus-visible { stroke: var(--focus-ring); stroke-width: 2px; }
+.chart-legend-pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin: 0 -4px; padding: 0 4px; border-radius: var(--r-sm); text-align: left; }
+.chart-legend-pick:hover { background: var(--surface-hover); }
+.kpi-open { align-self: flex-start; max-width: 100%; padding: 0; border-radius: var(--r-sm); color: inherit; text-align: left; text-decoration: underline transparent; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.kpi-open:hover, .kpi-open:focus-visible { text-decoration-color: var(--border-strong); }

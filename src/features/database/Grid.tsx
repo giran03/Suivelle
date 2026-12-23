@@ -1,3 +1,4 @@
+import { UsedIn } from "../dashboard/usedIn";
 import { useShortcutScope } from "../shortcuts/runtime";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { READ_ONLY } from "../../lib/access";
@@ -1217,6 +1218,7 @@ export function Grid({ columns, view, db, table, focusRequest, onCreate: makeRec
           <p className="confirm-text">
             Delete “{deleting.prop.name}”? Its values are removed from every record. This cannot be undone.
           </p>
+          <UsedIn ids={[deleting.prop.id]} className="confirm-text" />
           <div className="picker-actions">
             <button type="button" className="btn" onClick={() => setDeleting(null)}>
               Cancel

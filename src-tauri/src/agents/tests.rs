@@ -1400,7 +1400,7 @@ fn session_start_output_stays_within_its_size_budget() {
     );
     // Includes session_open/status/close, page_collab, and the full canvas_collab schema.
     assert!(
-        tools_list < 16_000,
+        tools_list < 17_000,
         "tools/list grew to {tools_list} characters"
     );
     // whoami with a 2,000-token pack, plus the instructions around it.
@@ -1556,14 +1556,29 @@ fn sync_protocols_for_version_updates_unedited_pages_once_per_version() {
     let ws_custom = workspace(&mut conn, "Custom");
     hub::ensure(&mut conn, &ws_shipped).unwrap();
     hub::ensure(&mut conn, &ws_custom).unwrap();
-    let p_shipped = page(&mut conn, &ws_shipped, "Agent protocol", commands::PAST_PROTOCOLS[0]);
-    let p_custom = page(&mut conn, &ws_custom, "Agent protocol", "# Custom\n\nKeep me.");
+    let p_shipped = page(
+        &mut conn,
+        &ws_shipped,
+        "Agent protocol",
+        commands::PAST_PROTOCOLS[0],
+    );
+    let p_custom = page(
+        &mut conn,
+        &ws_custom,
+        "Agent protocol",
+        "# Custom\n\nKeep me.",
+    );
 
     // First run for 0.2.1 updates only the unedited older built-in page.
-    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(), 1);
-    assert!(janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(),
+        1
+    );
+    assert!(
+        janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
+            .unwrap()
+            .is_empty()
+    );
     assert!(body(&conn, &p_shipped.id)
         .replace('\\', "")
         .contains("canvas_collab(action=\"guide\")"));
@@ -1571,15 +1586,29 @@ fn sync_protocols_for_version_updates_unedited_pages_once_per_version() {
 
     // Re-running with the same version is a no-op even if the page is reverted.
     let tx = conn.transaction().unwrap();
-    content::write_markdown(&tx, &p_shipped, commands::PAST_PROTOCOLS[0], WriteMode::Replace).unwrap();
+    content::write_markdown(
+        &tx,
+        &p_shipped,
+        commands::PAST_PROTOCOLS[0],
+        WriteMode::Replace,
+    )
+    .unwrap();
     tx.commit().unwrap();
-    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(), 0);
+    assert_eq!(
+        janitor::sync_protocols_for_version(&mut conn, "0.2.1").unwrap(),
+        0
+    );
 
     // Bumping the version runs the one-time sync again.
-    assert_eq!(janitor::sync_protocols_for_version(&mut conn, "0.2.2").unwrap(), 1);
-    assert!(janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        janitor::sync_protocols_for_version(&mut conn, "0.2.2").unwrap(),
+        1
+    );
+    assert!(
+        janitor::report(&conn, &ws_shipped, &["protocol".into()], 50)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2831,4 +2860,299 @@ fn canvas_add_thread_item_validates_hashes_and_same_scope_parent() {
         &[],
     )
     .is_err());
+}
+
+fn dashboard_in(conn: &mut Connection, ws: &str, title: &str) -> String {
+    crate::dashboards::create(
+        conn,
+        crate::dashboards::DashboardCreate {
+            workspace_id: ws.into(),
+            parent_page_id: None,
+            title: Some(title.into()),
+            layout: None,
+            inline: None,
+        },
+    )
+    .unwrap()
+    .page
+    .id
+}
+
+/// A database with one record, and its id.
+fn database_in(conn: &mut Connection, ws: &str, title: &str) -> String {
+    let db = crate::databases::service::create_database(
+        conn,
+        crate::databases::DatabaseCreate {
+            workspace_id: ws.into(),
+            parent_page_id: None,
+            title: Some(title.into()),
+            inline: false,
+            starter: None,
+        },
+    )
+    .unwrap()
+    .database;
+    crate::databases::service::create_record(
+        conn,
+        crate::databases::RecordCreate {
+            database_id: db.id.clone(),
+            title: Some("One".into()),
+            values: Map::new(),
+            template_id: None,
+        },
+    )
+    .unwrap();
+    db.id
+}
+
+fn count_widget(id: &str, database: &str) -> Value {
+    json!({"id": id, "type": "chart", "databaseId": database, "chart": {"chartType": "kpi", "aggregation": "count"}})
+}
+
+fn widgets_of(conn: &Connection, page_id: &str) -> Vec<String> {
+    let found = crate::dashboards::get(conn, page_id).unwrap();
+    found.layout.widgets.into_iter().map(|w| w.id).collect()
+}
+
+fn revision_of(conn: &Connection, page_id: &str) -> i64 {
+    crate::dashboards::get(conn, page_id).unwrap().revision
+}
+
+fn dash_update(
+    conn: &mut Connection,
+    a: &Agent,
+    page_id: &str,
+    mut args: Value,
+) -> AppResult<tools::Output> {
+    args["page_id"] = page_id.into();
+    if args.get("base_revision").is_none() {
+        args["base_revision"] = revision_of(conn, page_id).into();
+    }
+    call(conn, a, "dashboard_update", args)
+}
+
+#[test]
+fn a_dashboard_change_waits_for_review_and_can_be_reverted() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Work");
+    let d = dashboard_in(&mut conn, &ws, "Overview");
+    let db = database_in(&mut conn, &ws, "Tasks");
+    let a = agent(&mut conn, "Editor", &ws, "propose");
+
+    let out = dash_update(
+        &mut conn,
+        &a,
+        &d,
+        json!({"add": [count_widget("total", &db)]}),
+    )
+    .unwrap();
+    let (pid, status) = out.proposal.unwrap();
+    assert_eq!(status, "pending");
+    assert!(widgets_of(&conn, &d).is_empty());
+    let info = ops::detail(&conn, &pid).unwrap();
+    assert_eq!(info.ops[0].op, "update_dashboard");
+    assert_eq!(info.ops[0].page_id.as_deref(), Some(d.as_str()));
+    assert_eq!(info.ops[0].before.as_deref(), Some(""));
+    assert!(info.ops[0].after.as_deref().unwrap().contains("(Tasks)"));
+
+    let applied = ops::approve(&mut conn, &pid, None, None).unwrap();
+    assert_eq!(widgets_of(&conn, &d), ["total"]);
+    let read = call(&mut conn, &a, "page_read", json!({"page_id": d}))
+        .unwrap()
+        .text;
+    assert!(read.contains("revision: "), "{read}");
+    assert!(read.contains(r#""current":"1""#), "{read}");
+    assert!(read.contains(&db), "settings name the database: {read}");
+
+    changeset::revert(&mut conn, &applied.changeset_id.unwrap()).unwrap();
+    assert!(widgets_of(&conn, &d).is_empty());
+
+    // The dashboard moved on between the proposal and its approval.
+    let pid = dash_update(
+        &mut conn,
+        &a,
+        &d,
+        json!({"add": [{"type": "text", "text": "Mine"}]}),
+    )
+    .unwrap()
+    .proposal
+    .unwrap()
+    .0;
+    let read_at = revision_of(&conn, &d);
+    crate::dashboards::save(
+        &mut conn,
+        crate::dashboards::DashboardSave {
+            page_id: d.clone(),
+            layout: Default::default(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_ne!(revision_of(&conn, &d), read_at);
+    let err = ops::approve(&mut conn, &pid, None, None).unwrap_err();
+    assert!(
+        err.to_string().contains("changed since it was read"),
+        "{err}"
+    );
+    assert_eq!(ops::detail(&conn, &pid).unwrap().status, "failed");
+    assert!(dash_update(
+        &mut conn,
+        &a,
+        &d,
+        json!({"base_revision": read_at, "add": [{"type": "text"}]})
+    )
+    .is_err());
+}
+
+#[test]
+fn a_filter_change_shows_the_reviewer_which_database_it_reaches() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Work");
+    let d = dashboard_in(&mut conn, &ws, "Overview");
+    let db = database_in(&mut conn, &ws, "Tasks");
+    let w = agent(&mut conn, "Writer", &ws, "write");
+    let filter = |bindings: Value| json!({"filters": [{"id": "f", "propertyName": "Status", "type": "option", "value": ["Done"], "bindings": bindings}]});
+    dash_update(&mut conn, &w, &d, filter(json!({}))).unwrap();
+
+    let a = agent(&mut conn, "Editor", &ws, "propose");
+    let off = filter(json!({ db: {"off": true} }));
+    let out = dash_update(&mut conn, &a, &d, off).unwrap();
+    let info = ops::detail(&conn, &out.proposal.unwrap().0).unwrap();
+    assert_ne!(info.ops[0].before, info.ops[0].after);
+    let after = info.ops[0].after.as_deref().unwrap();
+    assert!(after.contains("Not used in Tasks"), "{after}");
+
+    // Far off the grid, large enough to wrap around when added up.
+    for at in ["x", "y"] {
+        let far = json!({"add": [{"type": "text", at: i64::MAX}, {"type": "text"}]});
+        assert!(dash_update(&mut conn, &w, &d, far).is_err(), "{at}");
+    }
+}
+
+#[test]
+fn auto_mode_adds_widgets_but_asks_before_changing_them() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Work");
+    let d = dashboard_in(&mut conn, &ws, "Overview");
+    let a = agent(&mut conn, "Helper", &ws, "auto");
+    let note = json!({"add": [{"id": "n", "type": "text", "text": "Hello"}]});
+    let out = dash_update(&mut conn, &a, &d, note).unwrap();
+    assert_eq!(out.proposal.unwrap().1, "applied");
+    assert_eq!(out.changed, std::slice::from_ref(&d));
+
+    for change in [
+        json!({"change": [{"id": "n", "text": "Bye"}]}),
+        json!({"remove": ["n"]}),
+        json!({"filters": []}),
+    ] {
+        let out = dash_update(&mut conn, &a, &d, change).unwrap();
+        assert_eq!(out.proposal.unwrap().1, "pending");
+    }
+    assert_eq!(widgets_of(&conn, &d), ["n"]);
+
+    let w = agent(&mut conn, "Writer", &ws, "write");
+    let out = dash_update(
+        &mut conn,
+        &w,
+        &d,
+        json!({"change": [{"id": "n", "title": "Note", "text": null}]}),
+    )
+    .unwrap();
+    assert_eq!(out.proposal.unwrap().1, "applied");
+    let found = crate::dashboards::get(&conn, &d).unwrap();
+    assert_eq!(found.layout.widgets[0].title.as_deref(), Some("Note"));
+    assert_eq!(found.layout.widgets[0].text, None);
+
+    // A misspelled field and a change of type are refused, not dropped.
+    for bad in [
+        json!({"change": [{"id": "n", "databseId": "x"}]}),
+        json!({"change": [{"id": "n", "type": "section"}]}),
+        json!({"remove": ["missing"]}),
+        json!({}),
+    ] {
+        assert!(
+            dash_update(&mut conn, &w, &d, bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    // Text does not go on a dashboard.
+    assert!(call(
+        &mut conn,
+        &w,
+        "page_update",
+        json!({"page_id": d, "markdown": "Hi", "append": true})
+    )
+    .is_err());
+}
+
+#[test]
+fn dashboard_tools_stay_inside_the_agents_workspaces() {
+    let mut conn = open_in_memory().unwrap();
+    let ws = workspace(&mut conn, "Work");
+    let other = workspace(&mut conn, "Private");
+    let d = dashboard_in(&mut conn, &ws, "Overview");
+    let theirs = dashboard_in(&mut conn, &other, "Secret board");
+    let secret = database_in(&mut conn, &other, "Payroll");
+    let secret_page = page(&mut conn, &other, "Salaries", "Numbers.");
+    let a = agent(&mut conn, "Editor", &ws, "write");
+
+    assert!(dash_update(&mut conn, &a, &theirs, json!({"add": [{"type": "text"}]})).is_err());
+    assert!(call(&mut conn, &a, "page_read", json!({"page_id": theirs})).is_err());
+    for widget in [
+        count_widget("w", &secret),
+        json!({"type": "upcoming", "databaseId": secret}),
+        json!({"type": "page", "pageId": secret_page.id}),
+        json!({"type": "links", "linksMode": "chosen", "pageIds": [secret_page.id]}),
+        json!({"type": "upcoming", "databaseId": secret, "sources": [{"databaseId": secret, "datePropertyId": crate::domain::new_id()}]}),
+    ] {
+        let err = dash_update(&mut conn, &a, &d, json!({"add": [widget.clone()]})).unwrap_err();
+        assert!(
+            matches!(err, AppError::NotFound(_) | AppError::Validation(_)),
+            "{widget}: {err}"
+        );
+    }
+    let bound = json!({"filters": [{"propertyName": "Status", "type": "option", "value": "Done",
+        "bindings": {secret.clone(): {"propertyId": crate::domain::new_id()}}}]});
+    assert!(dash_update(&mut conn, &a, &d, bound).is_err());
+    assert!(widgets_of(&conn, &d).is_empty());
+
+    // The user put it there; the agent reads the dashboard without reading the database.
+    let mut both = agent(&mut conn, "Owner", &ws, "write");
+    both.workspace_ids.push(other.clone());
+    let actor = ops::Actor::agent(&both);
+    let revision = revision_of(&conn, &d);
+    let op = Op::UpdateDashboard {
+        page_id: d.clone(),
+        base_revision: revision,
+        add: vec![json!({"type": "text", "text": "Shown"})],
+        change: vec![],
+        remove: vec![],
+        filters: None,
+    };
+    ops::apply_as(&mut conn, &actor, "seed", None, &[op]).unwrap();
+    let mut layout = crate::dashboards::get(&conn, &d).unwrap().layout;
+    layout.widgets.push(
+        serde_json::from_value(
+            json!({"id": "pay", "type": "chart", "x": 0, "y": 20, "w": 6, "h": 4,
+            "databaseId": secret, "chart": {"chartType": "kpi", "aggregation": "count"}}),
+        )
+        .unwrap(),
+    );
+    crate::dashboards::save(
+        &mut conn,
+        crate::dashboards::DashboardSave {
+            page_id: d.clone(),
+            layout,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let read = call(&mut conn, &a, "page_read", json!({"page_id": d}))
+        .unwrap()
+        .text;
+    assert!(read.contains("(outside your access)"), "{read}");
+    assert!(
+        !read.contains("Payroll") && !read.contains(&secret) && !read.contains("current"),
+        "{read}"
+    );
 }

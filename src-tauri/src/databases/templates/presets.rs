@@ -292,62 +292,62 @@ fn build(b: &Builder, p: &Preset) -> AppResult<Vec<String>> {
     Ok(vec![db.page_id])
 }
 
-pub const PRESETS: &[TemplateInfo] = &[
-    TemplateInfo {
+pub(super) const PRESETS: &[Starter] = &[
+    Starter {
         id: "reading_list",
         name: "Reading List",
         blurb: "Books to read, reading and finished, with ratings, shelf gallery, pages pivot, add-book form and canvas.",
         databases: &["Books"],
     },
-    TemplateInfo {
+    Starter {
         id: "crm",
         name: "Contacts & Deals",
         blurb: "Light CRM with deal stage and value, pipeline board, value pivot, intake form and relationship canvas.",
         databases: &["Contacts"],
     },
-    TemplateInfo {
+    Starter {
         id: "content_calendar",
         name: "Content Calendar",
         blurb: "Plan posts by channel and date with a calendar, pipeline board, channel pivot, pitch form and storyboard canvas.",
         databases: &["Content"],
     },
-    TemplateInfo {
+    Starter {
         id: "expense_tracker",
         name: "Expense Tracker",
         blurb: "Spending by category and month with totals, charts, category-by-month pivot and quick-entry form.",
         databases: &["Expenses"],
     },
-    TemplateInfo {
+    Starter {
         id: "job_search",
         name: "Job Search",
         blurb: "Applications from wishlist to offer with salary, follow-ups, stage pivot, intake form and research canvas.",
         databases: &["Applications"],
     },
-    TemplateInfo {
+    Starter {
         id: "inventory",
         name: "Inventory",
         blurb: "Stock with quantity, price, reorder level, calculated stock value, low-stock flag, value pivot and add-item form.",
         databases: &["Inventory"],
     },
-    TemplateInfo {
+    Starter {
         id: "recipes",
         name: "Recipe Book",
         blurb: "Recipes with cuisine, meal, time and rating, gallery, newest-first feed, add-recipe form and meal canvas.",
         databases: &["Recipes"],
     },
-    TemplateInfo {
+    Starter {
         id: "meeting_notes",
         name: "Meeting Notes",
         blurb: "Meetings by type and date with calendar, follow-up list, recent feed, log form and workshop canvas.",
         databases: &["Meetings"],
     },
-    TemplateInfo {
+    Starter {
         id: "habit_tracker",
         name: "Habit Tracker",
         blurb: "Daily habit log with done checkbox, calendar, weekly chart, pivot summary and quick check-in form.",
         databases: &["Habit log"],
     },
-    TemplateInfo {
+    Starter {
         id: "goals_okrs",
         name: "Goals & OKRs",
         blurb: "Objectives with rolled-up key results, status pivot, alignment canvas and key-result entry form.",

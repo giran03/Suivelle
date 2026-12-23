@@ -71,11 +71,18 @@ export async function createFromPageTemplate(templateId: string, parentId: strin
   }
 }
 
-export async function applyPageTemplate(templateId: string, pageId: string, workspaceId: string, editor: Editor | null = null): Promise<string | null> {
+export const applyPageTemplate = (templateId: string, pageId: string, workspaceId: string, editor: Editor | null = null): Promise<string | null> =>
+  fillPage(() => ipc.pageApplyTemplate(templateId, pageId), pageId, workspaceId, editor);
+
+/** Fills an empty page with one of the built-in pages. */
+export const applyPageStarter = (starter: string, pageId: string, workspaceId: string, editor: Editor | null = null): Promise<string | null> =>
+  fillPage(() => ipc.templateCreate(workspaceId, starter, true, pageId), pageId, workspaceId, editor);
+
+async function fillPage(write: () => Promise<unknown>, pageId: string, workspaceId: string, editor: Editor | null): Promise<string | null> {
   try {
     await flushAllEditors(true);
     if (useWorkspace.getState().workspace?.id !== workspaceId) throw new Error("The workspace changed. Open the template picker again.");
-    await ipc.pageApplyTemplate(templateId, pageId);
+    await write();
     window.dispatchEvent(new CustomEvent("page-template-applied", { detail: { pageId, focusEditor: editor } }));
     try { await useWorkspace.getState().reloadTree(); }
     catch { useWorkspace.getState().notify("Template applied. Reopen the sidebar to refresh its pages."); }

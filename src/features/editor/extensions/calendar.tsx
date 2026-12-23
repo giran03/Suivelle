@@ -5,6 +5,7 @@ import {
   type NodeViewProps,
 } from "@tiptap/react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { CalendarSkeleton } from "../../calendar/CalendarSkeleton";
 const CalendarBlock = lazy(() =>
   import("../../calendar/CalendarBlock").then((m) => ({
     default: m.CalendarBlock,
@@ -16,6 +17,10 @@ import { ipc, toAppError } from "../../../lib/ipc";
 import type { CalendarEvent, CalendarSchedule } from "../../calendar/model";
 import { Icon } from "../../../components/Icon";
 import { DateTime } from "luxon";
+import { useLiveData } from "../../../lib/liveData";
+import { calendarConfig } from "../../calendar/model";
+import { hostPageOf } from "../../database/create/inline";
+import { docHas, useSidebarCare, type Placement } from "../useSidebarCare";
 function readData(element: HTMLElement, key: string) {
   try {
     const value = JSON.parse(element.getAttribute(key) ?? "{}");
@@ -26,17 +31,58 @@ function readData(element: HTMLElement, key: string) {
     return {};
   }
 }
-function CalendarNode({ node, updateAttributes }: NodeViewProps) {
+const showsCalendar = (doc: Parameters<typeof docHas>[0], pageId: string) =>
+  docHas(
+    doc,
+    (n) =>
+      n.type.name === "calendar" &&
+      calendarConfig(n.attrs.config ?? {}).sources.some((s) => s.pageId === pageId),
+  );
+
+/** Keeps the sidebar in step with one calendar this block shows. */
+function CalendarCare({ editor, pageId }: { editor: NodeViewProps["editor"]; pageId: string }) {
+  const live = useLiveData();
+  const [state, setState] = useState<Placement | null>(null);
+  useEffect(() => {
+    let alive = true;
+    ipc
+      .calendarPlacement(pageId)
+      .then((next) => alive && setState(next))
+      // A calendar that is gone for good has nothing to hide or show.
+      .catch(() => alive && setState(null));
+    return () => {
+      alive = false;
+    };
+  }, [pageId, live]);
+  useSidebarCare({ editor, pageId, state, shows: showsCalendar, read: ipc.calendarPlacement });
+  return null;
+}
+
+function CalendarNode({ node, updateAttributes, editor }: NodeViewProps) {
+  const host = hostPageOf(editor);
+  const calendars = calendarConfig(node.attrs.config ?? {}).sources.filter(
+    // A calendar's own page lists itself; that block neither hides it nor brings it back.
+    (s) => s.kind === "calendar" && s.pageId !== host,
+  );
+  const height =
+    typeof node.attrs.config?.height === "number"
+      ? node.attrs.config.height
+      : 560;
   return (
     <NodeViewWrapper contentEditable={false}>
-      <Suspense fallback={<p className="field-hint">Loading calendar…</p>}>
+      <Suspense fallback={<CalendarSkeleton height={height} />}>
         <CalendarBlock
           raw={node.attrs.config ?? {}}
           update={(patch) =>
             updateAttributes({ config: { ...node.attrs.config, ...patch } })
           }
+          editable={editor.isEditable}
+          hostPageId={() => hostPageOf(editor)}
         />
       </Suspense>
+      {calendars.map((s) => (
+        <CalendarCare key={s.pageId} editor={editor} pageId={s.pageId} />
+      ))}
     </NodeViewWrapper>
   );
 }

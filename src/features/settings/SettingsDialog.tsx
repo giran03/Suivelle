@@ -432,7 +432,7 @@ function SettingsBody() {
                 <Segmented<WeekStartPreference>
                   label="Start of week"
                   value={weekStart}
-                  options={[["monday", "Monday"], ["sunday", "Sunday"]]}
+                  options={[["sunday", "Sunday"], ["monday", "Monday"], ["saturday", "Saturday"]]}
                   onChange={(v) => usePreferences.getState().setWeekStart(v)}
                 />
               </Row>

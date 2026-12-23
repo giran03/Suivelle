@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChartData, ChartSpec, Property } from "../../types";
 import "./charts.css";
+import { pointLabel, pointTargets, useRoving, type OnPoint, type Roving, type Targets } from "./chartPoints";
 import { arcPath, buildModel, clip, compactNumber, describeChart, fullNumber, niceScale, type ChartModel } from "./chartModel";
 import { IconSwap } from "../../components/Swap";
 import { PopNumber } from "../../components/Feedback";
@@ -52,8 +53,9 @@ function Tooltip({ model, hover, spec }: { model: ChartModel; hover: Hover; spec
   );
 }
 
-function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; w: number; h: number }) {
+function Cartesian({ spec, model, w, h, targets, onPoint }: { spec: ChartSpec; model: ChartModel; w: number; h: number; targets: Targets; onPoint?: OnPoint }) {
   const [hover, setHover] = useState<Hover | null>(null);
+  const roving = useRoving();
   const n = model.categories.length;
   const kind = spec.chartType as "bar" | "line" | "area";
   const horizontal = kind === "bar" && n > 8;
@@ -80,6 +82,7 @@ function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; 
     setHover({ ci, x: Math.min(e.clientX - box.left + 12, w - 170), y: Math.max(0, e.clientY - box.top - 8) });
   };
 
+  const boxes: { ci: number; si: number; x: number; y: number; width: number; height: number }[] = [];
   const bars = model.categories.flatMap((cat, ci) => {
     const inner = Math.min(band * 0.7, 56);
     const gap = (band - inner) / 2;
@@ -95,6 +98,7 @@ function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; 
       const rect = horizontal
         ? { x: left + val(from), y: M.top + along, width: len, height: sub }
         : { x: left + along, y: M.top + ph - val(from) - len, width: sub, height: len };
+      boxes.push({ ci, si, ...rect });
       const fill = model.series.length === 1 && cat.tone ? tone(cat.tone) : tone(s.tone);
       return <rect key={`${ci}-${s.key}`} {...rect} width={Math.max(0, rect.width)} height={Math.max(0, rect.height)} fill={fill} stroke="var(--bg)" strokeWidth={model.stackable && model.series.length > 1 ? 1 : 0} rx={2} />;
     });
@@ -120,6 +124,12 @@ function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; 
           );
         });
 
+  // A split chart is clicked mark by mark; an unsplit one by its whole band, which is a far larger target.
+  const marks = !onPoint || !targets.split
+    ? []
+    : model.categories.flatMap((_, ci) => model.series.flatMap((_s, si) => (targets.cell(ci, si).count > 0 ? [{ ci, si }] : [])));
+  const bands = onPoint && !targets.split ? model.categories.flatMap((_, ci) => (targets.category(ci).count > 0 ? [ci] : [])) : [];
+
   return (
     <>
       <svg width={w} height={h} role="presentation" onPointerLeave={() => setHover(null)}>
@@ -140,7 +150,7 @@ function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; 
             </g>
           );
         })}
-        {bars}
+        {kind === "bar" && bars}
         {lines}
         {model.categories.map((c, ci) =>
           ci % labelStep ? null : horizontal ? (
@@ -163,16 +173,25 @@ function Cartesian({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; 
             fill={hover?.ci === ci ? "var(--fg)" : "transparent"}
             fillOpacity={0.06}
             onPointerMove={(e) => showTip(ci, e)}
+            {...(bands.includes(ci) ? { ...roving.svg(bands.indexOf(ci), bands.length, targets.category(ci), onPoint!), className: "chart-hit" } : {})}
           />
         ))}
+        {marks.map(({ ci, si }, i) => {
+          const props = { ...roving.svg(i, marks.length, targets.cell(ci, si), onPoint!), className: "chart-hit", fill: "transparent", onPointerMove: (e: React.PointerEvent) => showTip(ci, e) };
+          const key = `${model.categories[ci].key}-${model.series[si].key}`;
+          if (kind !== "bar") return <circle key={key} cx={px(ci)} cy={lineY(kind === "area" && model.stackable ? stackedTop(si, ci) : model.values[si][ci])} r={8} {...props} />;
+          const b = boxes.find((x) => x.ci === ci && x.si === si)!;
+          return <rect key={key} x={b.x} y={b.y} width={Math.max(6, b.width)} height={Math.max(6, b.height)} {...props} />;
+        })}
       </svg>
       {hover && <Tooltip model={model} hover={hover} spec={spec} />}
     </>
   );
 }
 
-function Radial({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; w: number; h: number }) {
+function Radial({ spec, model, w, h, targets, onPoint }: { spec: ChartSpec; model: ChartModel; w: number; h: number; targets: Targets; onPoint?: OnPoint }) {
   const [hover, setHover] = useState<number | null>(null);
+  const roving = useRoving();
   const total = model.totals.reduce((a, b) => a + b, 0);
   const r = Math.max(30, Math.min(w, h) / 2 - 10);
   const cx = w / 2;
@@ -185,6 +204,7 @@ function Radial({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; w: 
     const fill = c.tone ? tone(c.tone) : tone(["violet", "blue", "green", "orange", "red", "gray"][i % 6]);
     return { c, v, a0, a1: angle, fill };
   });
+  const shown = slices.flatMap((s, i) => (s.v > 0 && targets.category(i).count > 0 ? [i] : []));
   return (
     <svg width={w} height={h} role="presentation" onPointerLeave={() => setHover(null)}>
       {slices
@@ -201,6 +221,7 @@ function Radial({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; w: 
               data-tooltip={`${s.c.label}: ${fullNumber(s.v)} (${Math.round((s.v / total) * 100)}%)`}
               aria-label={`${s.c.label}: ${fullNumber(s.v)} (${Math.round((s.v / total) * 100)}%)`}
               onPointerEnter={() => setHover(i)}
+              {...(onPoint && shown.includes(i) ? slice(roving, shown, i, targets, onPoint, setHover) : {})}
             />
           );
         })}
@@ -218,7 +239,14 @@ function Radial({ spec, model, w, h }: { spec: ChartSpec; model: ChartModel; w: 
   );
 }
 
-function Legend({ spec, model }: { spec: ChartSpec; model: ChartModel }) {
+/** A slice as a control: the same number the pointer shows, and it swells when focused. */
+function slice(roving: Roving, shown: number[], i: number, targets: Targets, onPoint: OnPoint, setHover: (i: number) => void) {
+  const control = roving.svg(shown.indexOf(i), shown.length, targets.category(i), onPoint);
+  return { ...control, className: "chart-hit", onFocus: () => { control.onFocus(); setHover(i); } };
+}
+
+function Legend({ spec, model, targets, onPoint }: { spec: ChartSpec; model: ChartModel; targets: Targets; onPoint?: OnPoint }) {
+  const roving = useRoving();
   const radial = spec.chartType === "pie" || spec.chartType === "donut";
   const total = model.totals.reduce((a, b) => a + b, 0);
   const items = radial
@@ -227,22 +255,39 @@ function Legend({ spec, model }: { spec: ChartSpec; model: ChartModel }) {
       ? model.series.map((s) => ({ key: s.key, label: s.label, color: tone(s.tone), note: "" }))
       : [];
   if (items.length === 0) return null;
+  const rows = onPoint ? items.map((_, i) => (radial ? targets.category(i) : targets.series(i))) : [];
+  const clickable = rows.flatMap((t, i) => (t.count > 0 ? [i] : []));
   return (
-    <ul className="chart-legend" aria-label="Legend">
-      {items.map((it) => (
-        <li key={it.key}>
-          <i style={{ background: it.color }} aria-hidden="true" />
-          <span className="chart-legend-label">{it.label}</span>
-          {it.note && <span className="chart-legend-note">{it.note}</span>}
-        </li>
-      ))}
+    <ul className="chart-legend" aria-label="Legend" data-points="">
+      {items.map((it, i) => {
+        const body = (
+          <>
+            <i style={{ background: it.color }} aria-hidden="true" />
+            <span className="chart-legend-label">{it.label}</span>
+            {it.note && <span className="chart-legend-note">{it.note}</span>}
+          </>
+        );
+        return (
+          <li key={it.key}>
+            {onPoint && clickable.includes(i) ? (
+              <button type="button" className="chart-legend-pick" {...roving.button(clickable.indexOf(i), clickable.length, rows[i], onPoint)}>
+                {body}
+              </button>
+            ) : (
+              body
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 /** The same numbers as text, for reading, screen readers and copying. */
-export function ChartTable({ model, xName }: { model: ChartModel; xName: string }) {
+export function ChartTable({ model, xName, targets, onPoint }: { model: ChartModel; xName: string; targets?: Targets; onPoint?: OnPoint }) {
   const multi = model.series.length > 1;
+  const roving = useRoving();
+  const rows = onPoint && targets ? model.categories.flatMap((_, ci) => (targets.category(ci).count > 0 ? [ci] : [])) : [];
   return (
     <div className="chart-table-wrap">
       <table className="chart-table">
@@ -261,15 +306,32 @@ export function ChartTable({ model, xName }: { model: ChartModel; xName: string 
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody data-points="">
           {model.categories.map((c, ci) => (
             <tr key={c.key}>
-              <th scope="row">{c.label}</th>
-              {model.series.map((s, si) => (
-                <td key={s.key} className="num">
-                  {fullNumber(model.values[si][ci])}
-                </td>
-              ))}
+              <th scope="row">
+                {rows.includes(ci) ? (
+                  <button type="button" className="link" {...roving.button(rows.indexOf(ci), rows.length, targets!.category(ci), onPoint!)}>
+                    {c.label}
+                  </button>
+                ) : (
+                  c.label
+                )}
+              </th>
+              {model.series.map((s, si) => {
+                const cell = onPoint && targets?.split ? targets.cell(ci, si) : null;
+                return (
+                  <td key={s.key} className="num">
+                    {cell && cell.count > 0 ? (
+                      <button type="button" className="link" aria-label={pointLabel(cell.label, cell.count)} onClick={(e) => onPoint!(cell.point, cell.label, cell.count, e)}>
+                        {fullNumber(model.values[si][ci])}
+                      </button>
+                    ) : (
+                      fullNumber(model.values[si][ci])
+                    )}
+                  </td>
+                );
+              })}
               {multi && model.stackable && <td className="num">{fullNumber(model.totals[ci])}</td>}
             </tr>
           ))}
@@ -283,8 +345,9 @@ export function ChartTable({ model, xName }: { model: ChartModel; xName: string 
  * A chart drawn as SVG from a query result. Bars, lines and areas share one set of axes; pies and
  * donuts have a legend with values; a number shows one figure. Every chart has a table twin.
  */
-export function Chart({ spec, props, data, compact = false }: { spec: ChartSpec; props: Property[]; data: ChartData; compact?: boolean }) {
+export function Chart({ spec, props, data, compact = false, onPoint }: { spec: ChartSpec; props: Property[]; data: ChartData; compact?: boolean; /** Makes the numbers controls that show what they count. */ onPoint?: OnPoint }) {
   const model = useMemo(() => buildModel(spec, props, data), [spec, props, data]);
+  const targets = useMemo(() => pointTargets(spec, props, data, model), [spec, props, data, model]);
   const [box, size] = useSize<HTMLDivElement>();
   const [asTable, setAsTable] = useState(false);
   const name = describeChart(spec, props);
@@ -295,7 +358,13 @@ export function Chart({ spec, props, data, compact = false }: { spec: ChartSpec;
     const value = p ? (spec.aggregation === "count" ? p.count : p.value) : 0;
     return (
       <figure className={`kpi${compact ? " compact" : ""}`} aria-label={name}>
-        <div className="kpi-number"><PopNumber text={value === null || value === undefined ? "–" : fullNumber(value)} /></div>
+        {onPoint && data.records > 0 ? (
+          <button type="button" className="kpi-number kpi-open" aria-label={pointLabel(`${model.valueLabel}: ${value === null || value === undefined ? "–" : fullNumber(value)}`, data.records)} onClick={(e) => onPoint(null, model.valueLabel, data.records, e)}>
+            <PopNumber text={value === null || value === undefined ? "–" : fullNumber(value)} />
+          </button>
+        ) : (
+          <div className="kpi-number"><PopNumber text={value === null || value === undefined ? "–" : fullNumber(value)} /></div>
+        )}
         <figcaption className="kpi-label">{model.valueLabel}</figcaption>
         {spec.aggregation !== "count" && <div className="kpi-sub">{data.records.toLocaleString()} {data.records === 1 ? "record" : "records"}</div>}
       </figure>
@@ -310,13 +379,13 @@ export function Chart({ spec, props, data, compact = false }: { spec: ChartSpec;
         <IconSwap name={asTable ? "columns" : "table"} size={14} />
       </button>
       {asTable ? (
-        <ChartTable model={model} xName={xName} />
+        <ChartTable model={model} xName={xName} targets={targets} onPoint={onPoint} />
       ) : (
         <>
-          <div className={`chart-plot${radial ? " radial" : ""}`} ref={box} role="img" aria-label={`${name}. ${model.categories.slice(0, 6).map((c, i) => `${c.label}: ${fullNumber(model.totals[i])}`).join("; ")}${model.categories.length > 6 ? "; and more" : ""}.`}>
-            {size.w > 0 && size.h > 0 && (radial ? <Radial spec={spec} model={model} w={size.w} h={size.h} /> : <Cartesian spec={spec} model={model} w={size.w} h={size.h} />)}
+          <div className={`chart-plot${radial ? " radial" : ""}`} ref={box} role={onPoint ? "group" : "img"} data-points="" aria-label={`${name}. ${model.categories.slice(0, 6).map((c, i) => `${c.label}: ${fullNumber(model.totals[i])}`).join("; ")}${model.categories.length > 6 ? "; and more" : ""}.`}>
+            {size.w > 0 && size.h > 0 && (radial ? <Radial spec={spec} model={model} w={size.w} h={size.h} targets={targets} onPoint={onPoint} /> : <Cartesian spec={spec} model={model} w={size.w} h={size.h} targets={targets} onPoint={onPoint} />)}
           </div>
-          <Legend spec={spec} model={model} />
+          <Legend spec={spec} model={model} targets={targets} onPoint={onPoint} />
           {data.truncated && <p className="chart-note">Only the first {data.points.length.toLocaleString()} groups are shown. Narrow the chart with a filter.</p>}
         </>
       )}

@@ -1,0 +1,88 @@
+{
+  "id": "budget_planner", "name": "Budget Planner", "category": "life", "icon": "chart", "tone": "green",
+  "blurb": "Set a limit for each category, log what you spend, and see what is left. Includes savings goals and bills on a calendar.",
+  "intro": "Every payment belongs to a category with a limit. What you have spent and what is left are worked out for you.",
+  "steps": [
+    "Change the limits in Categories to match your month.",
+    "Log each payment with Quick add on the dashboard and pick its category.",
+    "Put regular bills in the calendar so they never surprise you.",
+    "At the start of a month, delete or archive last month's payments, or keep them and raise the limits."
+  ],
+  "databases": [
+    {
+      "title": "Categories", "note": "a limit for each kind of spending, and what is left of it",
+      "props": [
+        ["Limit", "number", null],
+        ["Kind", "select", [["Needs", "blue"], ["Wants", "violet"], ["Savings", "green"]]],
+        ["Spent", "rollup", ["Payments", "Amount", "sum"]],
+        ["Left", "formula", "prop(\"Limit\") - prop(\"Spent\")"],
+        ["Over", "formula", "prop(\"Spent\") > prop(\"Limit\")"]
+      ],
+      "rows": [
+        ["Rent", {"Limit": 950, "Kind": "Needs"}], ["Groceries", {"Limit": 320, "Kind": "Needs"}],
+        ["Transport", {"Limit": 110, "Kind": "Needs"}], ["Eating out", {"Limit": 90, "Kind": "Wants"}],
+        ["Fun", {"Limit": 80, "Kind": "Wants"}], ["Set aside", {"Limit": 250, "Kind": "Savings"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All categories", "show": ["Kind", "Limit", "Spent", "Left", "Over"], "sort": ["Limit", "desc"], "totals": {"Limit": "sum"}},
+        {"type": "board", "name": "By kind", "group": "Kind", "show": ["Limit", "Left"]}
+      ]
+    },
+    {
+      "title": "Payments", "note": "one record for each payment",
+      "props": [
+        ["Amount", "number", null], ["Date", "date", null],
+        ["Category", "relation", ["Categories", "Payments"]],
+        ["Type", "select", [["Bill", "blue"], ["Everyday", "green"], ["One-off", "orange"]]],
+        ["Note", "text", null]
+      ],
+      "rows": [
+        ["Rent", {"Amount": 950, "Date": -17, "Category": ["Rent"], "Type": "Bill"}],
+        ["Weekly shop", {"Amount": 74.2, "Date": -13, "Category": ["Groceries"], "Type": "Everyday"}],
+        ["Bus pass", {"Amount": 58, "Date": -12, "Category": ["Transport"], "Type": "Bill"}],
+        ["Pizza night", {"Amount": 41.5, "Date": -9, "Category": ["Eating out"], "Type": "Everyday"}],
+        ["Weekly shop", {"Amount": 81.6, "Date": -6, "Category": ["Groceries"], "Type": "Everyday"}],
+        ["Concert ticket", {"Amount": 45, "Date": -5, "Category": ["Fun"], "Type": "One-off"}],
+        ["Birthday lunch", {"Amount": 62, "Date": -3, "Category": ["Eating out"], "Type": "One-off", "Note": "Split with Jo"}],
+        ["To savings", {"Amount": 250, "Date": -2, "Category": ["Set aside"], "Type": "Bill"}],
+        ["Market", {"Amount": 23.8, "Date": 0, "Category": ["Groceries"], "Type": "Everyday"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All payments", "show": ["Amount", "Date", "Category", "Type", "Note"], "sort": ["Date", "desc"], "totals": {"Amount": "sum"}},
+        {"type": "calendar", "name": "Calendar", "date": "Date", "show": ["Amount"]},
+        {"type": "chart", "name": "By week", "chart": {"kind": "bar", "x": "Date", "y": "Amount", "bucket": "week"}},
+        {"type": "form", "name": "Log a payment", "show": ["Amount", "Date", "Category", "Type", "Note"], "form": ["What did you pay for?", "Save payment"]}
+      ]
+    },
+    {
+      "title": "Savings goals", "note": "what you are saving for and how far along you are",
+      "props": [
+        ["Goal", "number", null], ["Saved", "number", null], ["By", "date", null],
+        ["Percent", "formula", "round(prop(\"Saved\") / prop(\"Goal\") * 100)"]
+      ],
+      "rows": [
+        ["Emergency fund", {"Goal": 3000, "Saved": 1850, "By": 240}],
+        ["Summer trip", {"Goal": 1200, "Saved": 430, "By": 150}],
+        ["New bike", {"Goal": 700, "Saved": 610, "By": 45}]
+      ],
+      "views": [
+        {"type": "table", "name": "All goals", "show": ["Goal", "Saved", "Percent", "By"], "sort": ["By", "asc"], "totals": {"Saved": "sum"}}
+      ]
+    }
+  ],
+  "calendar": {"title": "Bills", "events": [
+    {"title": "Phone bill", "day": 4, "repeat": "monthly"},
+    {"title": "Electricity", "day": 9, "repeat": "monthly"},
+    {"title": "Rent", "day": 13, "repeat": "monthly"},
+    {"title": "Insurance", "day": 27, "repeat": "yearly"}
+  ]},
+  "dashboard": [
+    {"kind": "number", "w": 3, "h": 2, "title": "Spent", "db": "Payments", "chart": {"kind": "kpi", "y": "Amount"}},
+    {"kind": "number", "w": 3, "h": 2, "title": "Limit in total", "db": "Categories", "chart": {"kind": "kpi", "y": "Limit"}},
+    {"kind": "quick_add", "w": 6, "h": 2, "title": "Log a payment", "db": "Payments", "fields": ["Amount", "Date"]},
+    {"kind": "linked_view", "w": 7, "h": 6, "title": "What is left", "db": "Categories", "view": "All categories"},
+    {"kind": "chart", "w": 5, "h": 6, "title": "Spending by week", "db": "Payments", "chart": {"kind": "bar", "x": "Date", "y": "Amount", "bucket": "week"}},
+    {"kind": "linked_view", "w": 7, "h": 4, "title": "Savings goals", "db": "Savings goals", "view": "All goals"},
+    {"kind": "calendar", "w": 5, "h": 4, "title": "Bills", "days": 30}
+  ]
+}

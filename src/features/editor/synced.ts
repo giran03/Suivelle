@@ -46,7 +46,7 @@ export function withoutIds(node: JSONContent): JSONContent {
 }
 
 /** Blocks that make sense to turn into a synced block (a list item is only part of a list). */
-const SYNCABLE_NOT = new Set(["listItem", "taskItem", "column", "syncedBlock", "databaseView", "tableOfContents"]);
+const SYNCABLE_NOT = new Set(["listItem", "taskItem", "column", "syncedBlock", "databaseView", "dashboard", "tableOfContents"]);
 
 function contains(node: PMNode, type: string): boolean {
   let found = false;

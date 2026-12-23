@@ -276,7 +276,8 @@ pub fn set_links(
 pub fn list_databases(conn: &Connection, workspace_id: &str) -> AppResult<Vec<DatabaseRef>> {
     crate::domain::validate_id(workspace_id, "workspace")?;
     let mut stmt = conn.prepare(
-        "SELECT d.id, d.page_id, p.title FROM db_database d JOIN page p ON p.id = d.page_id
+        "SELECT d.id, d.page_id, p.title, p.icon, par.title
+         FROM db_database d JOIN page p ON p.id = d.page_id LEFT JOIN page par ON par.id = p.parent_page_id
          WHERE d.workspace_id = ?1 AND p.deleted_at IS NULL ORDER BY p.title COLLATE NOCASE, p.created_at",
     )?;
     let rows = stmt.query_map([workspace_id], |r| {
@@ -284,6 +285,8 @@ pub fn list_databases(conn: &Connection, workspace_id: &str) -> AppResult<Vec<Da
             id: r.get(0)?,
             page_id: r.get(1)?,
             title: r.get(2)?,
+            icon: r.get(3)?,
+            parent_title: r.get(4)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

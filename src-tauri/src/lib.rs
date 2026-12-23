@@ -476,6 +476,8 @@ pub fn run() {
             commands::reminder_create,
             commands::calendar::calendar_snapshot,
             commands::calendar::calendar_create,
+            commands::calendar::calendar_placement,
+            commands::calendar::calendar_set_placement,
             commands::calendar::calendar_save,
             commands::calendar::calendar_import,
             commands::reminder_delete,
@@ -487,6 +489,7 @@ pub fn run() {
             commands::node_map_edit,
             queries::page_unlinked_mentions,
             commands::database_create,
+            commands::database_set_inline,
             commands::property_create,
             commands::property_update,
             commands::property_delete,
@@ -515,6 +518,10 @@ pub fn run() {
             commands::record_template_delete,
             commands::dashboard_create,
             commands::dashboard_save,
+            commands::dashboard_set_placement,
+            queries::dashboard_placement,
+            queries::dashboard_usage,
+            queries::chart_records,
             commands::history_checkpoint,
             commands::history_restore,
             commands::backup_create,
@@ -575,6 +582,7 @@ pub fn run() {
             queries::formula_preview,
             queries::record_previews,
             queries::template_list,
+            queries::template_preview,
             queries::history_list,
             queries::automation_list,
             queries::automation_runs,
@@ -582,6 +590,7 @@ pub fn run() {
             queries::pivot_data,
             queries::record_template_list,
             queries::dashboard_get,
+            queries::database_whereabouts,
             queries::history_get,
             queries::backup_list,
             queries::backup_preview,
@@ -598,14 +607,18 @@ pub fn run() {
                     .encode_wide()
                     .chain(Some(0))
                     .collect();
-                let msg: Vec<u16> = std::ffi::OsStr::new(&format!(
-                    "Suivelle could not start:\n\n{e}"
-                ))
-                .encode_wide()
-                .chain(Some(0))
-                .collect();
+                let msg: Vec<u16> =
+                    std::ffi::OsStr::new(&format!("Suivelle could not start:\n\n{e}"))
+                        .encode_wide()
+                        .chain(Some(0))
+                        .collect();
                 unsafe {
-                    MessageBoxW(None, PCWSTR(msg.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR);
+                    MessageBoxW(
+                        None,
+                        PCWSTR(msg.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONERROR,
+                    );
                 }
             }
             panic!("error while building Suivelle: {e}");

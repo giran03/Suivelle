@@ -2,7 +2,11 @@ import { useState } from "react";
 import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
 import { Icon, type IconName } from "../../components/Icon";
 import { Popover, anchorOf, type Anchor } from "../../components/Popover";
-import type { DbView, ViewType } from "../../types";
+import type { DbView, Property, ViewType } from "../../types";
+import { READ_ONLY } from "../../lib/access";
+import { useAddToDashboard, viewWidget } from "../dashboard/addToDashboardStore";
+import { chartWidget } from "../dashboard/chartWidget";
+import { UsedIn } from "../dashboard/usedIn";
 
 export const VIEW_META: Record<ViewType, { label: string; icon: IconName; blurb: string }> = {
   table: { label: "Table", icon: "table", blurb: "Rows and columns" },
@@ -30,6 +34,7 @@ export function ViewTabs({
   onDuplicate,
   onDelete,
   onExport,
+  properties,
 }: {
   views: DbView[];
   activeId: string;
@@ -40,6 +45,8 @@ export function ViewTabs({
   onDelete: (id: string) => void;
   /** Saves the view as CSV: its filter, sort and visible columns. */
   onExport?: (id: string) => void;
+  /** What a chart view draws from, so it can also go to a dashboard as a chart. */
+  properties?: Property[];
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; view: DbView } | null>(null);
   const [adding, setAdding] = useState<Anchor | null>(null);
@@ -57,6 +64,8 @@ export function ViewTabs({
     },
     { label: "Duplicate", onSelect: () => onDuplicate(v.id) },
     ...(onExport && v.type !== "form" && v.type !== "canvas" ? [{ label: "Export view as CSV…", onSelect: () => onExport(v.id) }] : []),
+    ...(READ_ONLY || v.type === "canvas" ? [] : [{ label: "Add to dashboard…", onSelect: () => useAddToDashboard.getState().open({ make: () => viewWidget(v), label: `The “${v.name}” view, live` }) }]),
+    ...(READ_ONLY || v.type !== "chart" || !properties ? [] : [{ label: "Add chart to dashboard…", onSelect: () => useAddToDashboard.getState().open({ make: () => chartWidget(v, properties), label: `The “${v.name}” chart` }) }]),
     { label: "Delete view", danger: true, separated: true, disabled: views.length <= 1, onSelect: () => setConfirm({ view: v, anchor }) },
   ];
 
@@ -150,6 +159,7 @@ export function ViewTabs({
       {confirm && (
         <Popover anchor={confirm.anchor} onClose={() => setConfirm(null)} label="Delete view" className="picker">
           <p className="confirm-text">Delete the “{confirm.view.name}” view? The records stay; only this layout is removed.</p>
+          <UsedIn ids={[confirm.view.id]} className="confirm-text" />
           <div className="picker-actions">
             <button type="button" className="btn" onClick={() => setConfirm(null)}>
               Cancel

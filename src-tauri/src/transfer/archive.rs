@@ -23,7 +23,7 @@ use crate::domain::{new_id, now, BlockBatch, MAX_BLOCK_DATA_BYTES};
 use crate::errors::{AppError, AppResult};
 use crate::files;
 use crate::repositories as repo;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -134,16 +134,39 @@ fn page_json(conn: &Connection, p: &crate::domain::Page) -> AppResult<Value> {
         "kind": p.kind, "position": p.position, "favorite": p.favorite, "archived": p.archived,
         "createdAt": p.created_at, "updatedAt": p.updated_at, "blocks": blocks,
     });
-    if conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM calendar_collection WHERE page_id=?1)",
-        [&p.id],
-        |r| r.get::<_, bool>(0),
-    )? {
+    if let Some(in_sidebar) = conn
+        .query_row(
+            "SELECT in_sidebar FROM calendar_collection WHERE page_id=?1",
+            [&p.id],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+    {
         v["calendarCollection"] = json!(true);
+        if in_sidebar {
+            v["calendarInSidebar"] = json!(true);
+        }
+    }
+    if p.kind == "database"
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM db_database WHERE page_id=?1 AND inline=1)",
+            [&p.id],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        v["inlineDatabase"] = json!(true);
     }
     if p.kind == "dashboard" {
         if let Ok(d) = dashboards::get(conn, &p.id) {
-            v["dashboard"] = serde_json::to_value(&d.layout).unwrap_or(Value::Null);
+            if d.unreadable {
+                // As it is, so a restore elsewhere loses nothing.
+                v["dashboardRaw"] = json!(dashboards::stored_json(conn, &p.id)?.map(|s| s.0));
+            } else {
+                v["dashboard"] = dashboards::to_stored(&d.layout).unwrap_or(Value::Null);
+            }
+        }
+        if dashboards::placement(conn, &p.id)?.inline {
+            v["inlineDashboard"] = json!(true);
         }
     }
     if p.kind == "canvas" {
@@ -914,8 +937,13 @@ fn apply_in(
                 tx,
                 DatabaseCreate {
                     workspace_id: workspace_id.into(),
+                    inline: parent.is_some()
+                        && p.get("inlineDatabase")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
                     parent_page_id: parent,
                     title: Some(title),
+                    starter: None,
                 },
                 &title_prop,
             )?;
@@ -948,7 +976,11 @@ fn apply_in(
             });
             st.databases += 1;
         } else {
-            let kind = if s(p, "kind") == "canvas" { "canvas" } else { "page" };
+            let kind = if s(p, "kind") == "canvas" {
+                "canvas"
+            } else {
+                "page"
+            };
             let made = insert_page(
                 tx,
                 None,
@@ -964,8 +996,14 @@ fn apply_in(
                 .unwrap_or(false)
             {
                 tx.execute(
-                    "INSERT INTO calendar_collection(page_id,workspace_id) VALUES(?1,?2)",
-                    params![made.id, workspace_id],
+                    "INSERT INTO calendar_collection(page_id,workspace_id,in_sidebar) VALUES(?1,?2,?3)",
+                    params![
+                        made.id,
+                        workspace_id,
+                        p.get("calendarInSidebar")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                    ],
                 )?;
             }
             id_map.insert(old, made.id);
@@ -1263,6 +1301,28 @@ fn apply_in(
         }
     }
 
+    // ---- dashboard pages, before anything that can show or mention one ----
+    let mut dashboard_pages = Vec::new();
+    for p in pages.iter().filter(|p| s(p, "kind") == "dashboard") {
+        let parent = p
+            .get("parentId")
+            .and_then(Value::as_str)
+            .and_then(|pp| id_map.get(pp).cloned())
+            .or_else(|| container.map(String::from));
+        let made = insert_page(
+            tx,
+            None,
+            workspace_id,
+            parent.as_deref(),
+            &s(p, "title").chars().take(500).collect::<String>(),
+            p.get("icon").and_then(Value::as_str),
+            "dashboard",
+            false,
+        )?;
+        id_map.insert(s(p, "id").to_string(), made.id.clone());
+        dashboard_pages.push((p, made.id));
+    }
+
     // ---- canvas layouts (need the imported record ids) ----
     for (view_id, data) in canvas_work {
         let ops = crate::databases::canvas::import_ops(&data, &|old| id_map.get(old).cloned());
@@ -1292,32 +1352,26 @@ fn apply_in(
     }
 
     // ---- dashboards ----
-    for p in pages.iter().filter(|p| s(p, "kind") == "dashboard") {
-        let parent = p
-            .get("parentId")
-            .and_then(Value::as_str)
-            .and_then(|pp| id_map.get(pp).cloned())
-            .or_else(|| container.map(String::from));
-        let made = insert_page(
-            tx,
-            None,
-            workspace_id,
-            parent.as_deref(),
-            &s(p, "title").chars().take(500).collect::<String>(),
-            p.get("icon").and_then(Value::as_str),
-            "dashboard",
-            false,
-        )?;
-        let mut layout = p.get("dashboard").cloned().unwrap_or(json!({}));
-        remap(&mut layout, &id_map);
-        let layout: dashboards::Layout = serde_json::from_value(layout)
-            .map_err(|e| AppError::Validation(format!("Invalid dashboard: {e}")))?;
-        let layout = dashboards::normalize(layout)?;
+    for (p, page_id) in dashboard_pages {
+        let layout = match p.get("dashboardRaw").and_then(Value::as_str) {
+            Some(raw) => raw.to_string(),
+            None => {
+                let mut layout = p.get("dashboard").cloned().unwrap_or(json!({}));
+                remap(&mut layout, &id_map);
+                let layout = dashboards::from_stored(&layout)
+                    .ok_or_else(|| AppError::Validation("Invalid dashboard".into()))?;
+                dashboards::to_stored(&dashboards::normalize(layout)?)?.to_string()
+            }
+        };
+        let in_sidebar = !p
+            .get("inlineDashboard")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         tx.execute(
-            "INSERT INTO dashboard (page_id, workspace_id, layout_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-            params![made.id, workspace_id, serde_json::to_string(&layout).unwrap_or_else(|_| "{}".into()), now()],
+            "INSERT INTO dashboard (page_id, workspace_id, layout_json, created_at, updated_at, in_sidebar) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+            params![page_id, workspace_id, layout, now(), in_sidebar],
         )?;
-        id_map.insert(s(p, "id").to_string(), made.id);
+        crate::search::index::upsert_dashboard(tx, workspace_id, &page_id, &layout)?;
         st.dashboards += 1;
     }
 

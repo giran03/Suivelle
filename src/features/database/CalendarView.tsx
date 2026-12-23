@@ -96,8 +96,8 @@ export function CalendarView({ db, view, queryVersion }: { db: Db; view: DbView;
   if (!valid) return null;
 
   const reloadAll = () => {
-    dated.reload();
-    undated.reload();
+    void dated.refresh();
+    void undated.refresh();
   };
 
   const save = async (row: RecordRow, value: unknown) => {

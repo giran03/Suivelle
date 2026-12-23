@@ -161,7 +161,7 @@ pub fn report(
     if want("broken_links") {
         let mut stmt = conn.prepare(
             "SELECT DISTINCT r.source_page_id, s.title, r.target_page_id, t.title, t.deleted_at IS NOT NULL
-             FROM page_reference r JOIN page s ON s.id = r.source_page_id AND s.deleted_at IS NULL
+             FROM page_link r JOIN page s ON s.id = r.source_page_id AND s.deleted_at IS NULL
              LEFT JOIN page t ON t.id = r.target_page_id
              WHERE s.workspace_id = ?1 AND (t.id IS NULL OR t.deleted_at IS NOT NULL) LIMIT ?2",
         )?;
@@ -315,7 +315,7 @@ pub fn report(
              WHERE p.workspace_id = ?1 AND p.deleted_at IS NULL AND p.kind = 'page' AND p.parent_page_id IS NULL
                AND EXISTS (SELECT 1 FROM block b WHERE b.page_id = p.id)
                AND NOT EXISTS (SELECT 1 FROM page c WHERE c.parent_page_id = p.id AND c.deleted_at IS NULL)
-               AND NOT EXISTS (SELECT 1 FROM page_reference r WHERE r.source_page_id = p.id OR r.target_page_id = p.id)
+               AND NOT EXISTS (SELECT 1 FROM page_link r WHERE r.source_page_id = p.id OR r.target_page_id = p.id)
              ORDER BY p.updated_at LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![workspace_id, limit], |r| {

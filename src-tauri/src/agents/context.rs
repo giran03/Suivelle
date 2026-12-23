@@ -24,8 +24,8 @@ pub fn adjacent(conn: &Connection, agent: &Agent, page_id: &str) -> AppResult<Ve
         "WITH n(id, via) AS (
              SELECT parent_page_id, 'parent' FROM page WHERE id = ?1 AND parent_page_id IS NOT NULL
              UNION ALL SELECT id, 'child' FROM page WHERE parent_page_id = ?1
-             UNION ALL SELECT target_page_id, 'links to' FROM page_reference WHERE source_page_id = ?1
-             UNION ALL SELECT source_page_id, 'linked from' FROM page_reference WHERE target_page_id = ?1
+             UNION ALL SELECT target_page_id, 'links to' FROM page_link WHERE source_page_id = ?1
+             UNION ALL SELECT source_page_id, 'linked from' FROM page_link WHERE target_page_id = ?1
              UNION ALL SELECT tb.page_id, pr.name FROM db_record ra
                  JOIN db_relation r ON r.from_record_id = ra.id
                  JOIN db_record tb ON tb.id = r.to_record_id

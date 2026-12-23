@@ -32,6 +32,8 @@ import { Toast } from "../components/Toast";
 const Palette = lazy(() => import("../features/palette/Palette").then((m) => ({ default: m.Palette })));
 import { useBackupsDialog } from "../features/backup/store";
 import { useHistoryPanel } from "../features/history/store";
+import { useAddToDashboard } from "../features/dashboard/addToDashboardStore";
+import { useRecordsPanel } from "../features/dashboard/recordsStore";
 import { usePalette } from "../features/palette/store";
 import { Sidebar } from "../features/pages/Sidebar";
 import { Topbar } from "../features/pages/Topbar";
@@ -45,6 +47,8 @@ import { Icon } from "../components/Icon";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useShortcut } from "../features/shortcuts/useShortcut";
 import { useTemplateGallery } from "../features/templates/store";
+import { useNewDatabase } from "../features/database/create/store";
+import { useCreateDashboard } from "../features/dashboard/createStore";
 import { useTransferDialog } from "../features/transfer/store";
 import { PageCover, PageIconRow } from "../features/pages/PageHeader";
 import { SidebarResizer } from "../features/pages/SidebarResizer";
@@ -94,10 +98,14 @@ const BackupsDialog = lazy(() => import("../features/backup/BackupsDialog").then
 const TransferDialog = lazy(() => import("../features/transfer/TransferDialog").then((m) => ({ default: m.TransferDialog })));
 const HistoryPanel = lazy(() => import("../features/history/HistoryPanel").then((m) => ({ default: m.HistoryPanel })));
 const TemplateGallery = lazy(() => import("../features/templates/TemplateGallery").then((m) => ({ default: m.TemplateGallery })));
+const NewDatabaseDialog = lazy(() => import("../features/database/create/NewDatabaseDialog").then((m) => ({ default: m.NewDatabaseDialog })));
 const FilesDialog = lazy(() => import("../features/files/FilesDialog").then((m) => ({ default: m.FilesDialog })));
 const FindBar = lazy(() => import("../features/find/FindBar").then((m) => ({ default: m.FindBar })));
 const DatabaseView = lazy(() => import("../features/database/DatabaseView").then((m) => ({ default: m.DatabaseView })));
+const CreateDashboardDialog = lazy(() => import("../features/dashboard/CreateDashboard").then((m) => ({ default: m.CreateDashboardDialog })));
 const DashboardView = lazy(() => import("../features/dashboard/DashboardView").then((m) => ({ default: m.DashboardView })));
+const RecordsPanel = lazy(() => import("../features/dashboard/RecordsPanel").then((m) => ({ default: m.RecordsPanel })));
+const AddToDashboard = lazy(() => import("../features/dashboard/AddToDashboard").then((m) => ({ default: m.AddToDashboard })));
 const PagePreviewCard = lazy(() => import("../features/preview/PagePreviewCard").then((m) => ({ default: m.PagePreviewCard })));
 
 /** Load a feature on first use, then keep its shell so dialog exit and focus restoration still run. */
@@ -290,7 +298,7 @@ function Content() {
         <Icon name="forward" />
       </button>
       <div className="empty-actions">
-        <button className="btn" onClick={() => void useWorkspace.getState().createDatabase(null)}>
+        <button className="btn" onClick={() => useNewDatabase.getState().show(null)}>
           <Icon name="table" />
           New database
         </button>
@@ -360,9 +368,13 @@ export function App() {
   const TransferDialogOpen = useTransferDialog((s) => s.open);
   const HistoryPanelOpen = useHistoryPanel((s) => s.open);
   const TemplateGalleryOpen = useTemplateGallery((s) => s.open);
+  const NewDatabaseOpen = useNewDatabase((s) => s.open);
+  const createDashboardOpen = useCreateDashboard((s) => !!s.request);
   const FilesDialogOpen = useFilesDialog((s) => s.open);
   const SendToCanvasOpen = useSendToCanvas((s) => s.page !== null);
   const PaletteOpen = usePalette((s) => s.open);
+  const recordsOpen = useRecordsPanel((s) => s.request !== null);
+  const addToDashboardOpen = useAddToDashboard((s) => s.request !== null);
   const FindBarOpen = useFindBar((s) => s.open);
 
   const workspaceId = useWorkspace((s) => s.workspace?.id);
@@ -394,7 +406,11 @@ export function App() {
     useBackupsDialog.getState().hide();
     useTransferDialog.getState().hide();
     useTemplateGallery.getState().hide();
+    useNewDatabase.getState().hide();
+    useCreateDashboard.getState().close();
     usePageTransfer.getState().hide();
+    useRecordsPanel.getState().close();
+    useAddToDashboard.getState().close();
   }, [workspaceId]);
   useEffect(() => installSessionPersistence(), []);
   useEffect(() => installFileDropGuard(), []);
@@ -529,6 +545,7 @@ export function App() {
           </ErrorBoundary>
         </div>
         </SplitFrame>
+        <OnDemand open={recordsOpen}><RecordsPanel /></OnDemand>
         </div>
         <OnDemand open={FindBarOpen}><FindBar /></OnDemand>
         <Toast />
@@ -536,7 +553,10 @@ export function App() {
       <AppContextMenu />
       <OnDemand open={PaletteOpen}><Palette /></OnDemand>
       <OnDemand open={CalendarComposerOpen}><CalendarComposer /></OnDemand>
+      <OnDemand open={addToDashboardOpen}><AddToDashboard /></OnDemand>
       <OnDemand open={TemplateGalleryOpen}><TemplateGallery /></OnDemand>
+      <OnDemand open={NewDatabaseOpen}><NewDatabaseDialog /></OnDemand>
+      <OnDemand open={createDashboardOpen}><CreateDashboardDialog /></OnDemand>
       <OnDemand open={BackupsDialogOpen}><BackupsDialog /></OnDemand>
       <OnDemand open={ReviewDialogOpen}><ReviewDialog /></OnDemand>
       <Suspense fallback={null}><PageTransferDialog /></Suspense>

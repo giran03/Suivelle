@@ -55,3 +55,28 @@ pub async fn calendar_import(
     })
     .await
 }
+#[tauri::command]
+pub async fn calendar_placement(
+    app: tauri::AppHandle,
+    page_id: String,
+) -> AppResult<calendar::Placement> {
+    super::worker::blocking("calendar_placement", move || {
+        let db = app.state::<Db>();
+        let conn = super::lock(&db)?;
+        calendar::placement(&conn, &page_id)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn calendar_set_placement(
+    app: tauri::AppHandle,
+    page_id: String,
+    host_page_id: Option<String>,
+) -> AppResult<calendar::Placement> {
+    super::worker::blocking("calendar_set_placement", move || {
+        let db = app.state::<Db>();
+        let mut conn = super::lock(&db)?;
+        calendar::set_placement(&mut conn, &page_id, host_page_id.as_deref())
+    })
+    .await
+}

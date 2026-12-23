@@ -1,0 +1,92 @@
+{
+  "id": "event_planner", "name": "Event Planner", "category": "work", "icon": "star", "tone": "orange",
+  "blurb": "A party, workshop or launch: jobs to do, a guest list with replies, what it costs, and the running order on a calendar.",
+  "intro": "Everything one event needs. Jobs and costs are separate lists, so you can see at a glance what is left to do and what is left to pay.",
+  "steps": [
+    "Change the dates in the calendar to your own event day.",
+    "Add guests, then set each reply as it comes in.",
+    "Give every job an owner and a due date.",
+    "Put the quote in Planned and the real price in Actual once you have paid."
+  ],
+  "databases": [
+    {
+      "title": "Jobs", "note": "what has to happen before the day, with an owner and a due date",
+      "props": [
+        ["Status", "status", [["To do", "gray", "todo"], ["Doing", "blue", "doing"], ["Done", "green", "done"]]],
+        ["Due", "date", null], ["Owner", "text", null],
+        ["Area", "select", [["Venue", "blue"], ["Food", "orange"], ["Invitations", "violet"], ["Programme", "green"]]]
+      ],
+      "rows": [
+        ["Confirm the room", {"Status": "Done", "Due": -8, "Owner": "Sam", "Area": "Venue"}],
+        ["Send invitations", {"Status": "Done", "Due": -5, "Owner": "Jo", "Area": "Invitations"}],
+        ["Choose the menu", {"Status": "Doing", "Due": 2, "Owner": "Sam", "Area": "Food"}, [
+          ["paragraph", "Two guests are vegetarian and one cannot have nuts."], ["todo_done", "Ask three caterers"], ["todo", "Compare quotes"], ["todo", "Confirm numbers a week before"]]],
+        ["Chase missing replies", {"Status": "To do", "Due": 6, "Owner": "Jo", "Area": "Invitations"}],
+        ["Test the projector", {"Status": "To do", "Due": 16, "Owner": "Priya", "Area": "Venue"}],
+        ["Print name badges", {"Status": "To do", "Due": 18, "Owner": "Priya", "Area": "Programme"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All jobs", "show": ["Status", "Due", "Owner", "Area"], "sort": ["Due", "asc"]},
+        {"type": "board", "name": "Board", "group": "Status", "show": ["Due", "Owner"]},
+        {"type": "calendar", "name": "Calendar", "date": "Due", "show": ["Owner", "Status"]}
+      ]
+    },
+    {
+      "title": "Guests", "note": "who is invited, their reply and what they eat",
+      "props": [
+        ["Reply", "status", [["Invited", "gray", "todo"], ["Maybe", "orange", "doing"], ["Coming", "green", "done"], ["Not coming", "red", "done"]]],
+        ["Seats", "number", null],
+        ["Food", "select", [["Anything", "gray"], ["Vegetarian", "green"], ["Vegan", "blue"], ["No nuts", "red"]]],
+        ["Email", "email", null]
+      ],
+      "rows": [
+        ["Mira Okafor", {"Reply": "Coming", "Seats": 2, "Food": "Vegetarian", "Email": "mira@example.com"}],
+        ["Daniel Cho", {"Reply": "Coming", "Seats": 1, "Food": "Anything"}],
+        ["The Alvarez family", {"Reply": "Coming", "Seats": 4, "Food": "No nuts"}],
+        ["Hana Sato", {"Reply": "Maybe", "Seats": 1, "Food": "Vegetarian"}],
+        ["Oskar Berg", {"Reply": "Invited", "Seats": 2}],
+        ["Leila Karimi", {"Reply": "Not coming", "Seats": 1}]
+      ],
+      "views": [
+        {"type": "table", "name": "Guest list", "show": ["Reply", "Seats", "Food", "Email"], "sort": ["Reply", "asc"], "totals": {"Seats": "sum"}},
+        {"type": "board", "name": "By reply", "group": "Reply", "show": ["Seats", "Food"]},
+        {"type": "form", "name": "Reply form", "show": ["Reply", "Seats", "Food", "Email"], "form": ["Type a reply you got by phone or in person.", "Save reply"]}
+      ]
+    },
+    {
+      "title": "Costs", "note": "quotes next to what you really paid",
+      "props": [
+        ["Area", "select", [["Venue", "blue"], ["Food", "orange"], ["Print", "violet"], ["Other", "gray"]]],
+        ["Planned", "number", null], ["Actual", "number", null], ["Paid", "checkbox", null],
+        ["Over budget", "formula", "prop(\"Actual\") > prop(\"Planned\")"]
+      ],
+      "rows": [
+        ["Room hire", {"Area": "Venue", "Planned": 400, "Actual": 400, "Paid": true}],
+        ["Catering", {"Area": "Food", "Planned": 620}],
+        ["Invitations", {"Area": "Print", "Planned": 60, "Actual": 74, "Paid": true}],
+        ["Flowers", {"Area": "Other", "Planned": 90}]
+      ],
+      "views": [
+        {"type": "table", "name": "All costs", "show": ["Area", "Planned", "Actual", "Paid", "Over budget"], "sort": ["Area", "asc"], "totals": {"Planned": "sum", "Actual": "sum", "Paid": "percent_checked"}},
+        {"type": "chart", "name": "Planned by area", "chart": {"kind": "bar", "x": "Area", "y": "Planned"}}
+      ]
+    }
+  ],
+  "calendar": {"title": "Running order", "events": [
+    {"title": "Site visit", "day": 9, "time": "15:00-16:00"},
+    {"title": "Set up the room", "day": 21, "time": "14:00-16:30"},
+    {"title": "Doors open", "day": 21, "time": "17:00-17:30"},
+    {"title": "Welcome and talk", "day": 21, "time": "17:30-18:30"},
+    {"title": "Dinner", "day": 21, "time": "18:30-21:00"},
+    {"title": "Thank-you notes", "day": 23}
+  ]},
+  "dashboard": [
+    {"kind": "progress", "w": 6, "h": 2, "title": "Jobs done", "db": "Jobs"},
+    {"kind": "number", "w": 3, "h": 2, "title": "Seats taken", "db": "Guests", "chart": {"kind": "kpi", "y": "Seats"}, "filter": [["Reply", "=", "Coming"]]},
+    {"kind": "number", "w": 3, "h": 2, "title": "Planned cost", "db": "Costs", "chart": {"kind": "kpi", "y": "Planned"}},
+    {"kind": "upcoming", "w": 6, "h": 5, "title": "Next jobs", "db": "Jobs", "date": "Due", "days": 30, "fields": ["Owner"]},
+    {"kind": "calendar", "w": 6, "h": 5, "title": "Running order", "days": 30},
+    {"kind": "chart", "w": 5, "h": 5, "title": "Replies", "db": "Guests", "chart": {"kind": "donut", "x": "Reply", "y": "Seats"}},
+    {"kind": "linked_view", "w": 7, "h": 5, "title": "Costs", "db": "Costs", "view": "All costs"}
+  ]
+}

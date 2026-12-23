@@ -1,0 +1,85 @@
+{
+  "id": "client_work", "name": "Client Work", "category": "work", "icon": "note", "tone": "blue",
+  "blurb": "For freelancers and small studios: clients, projects and invoices linked together, with totals for what is paid and what is still owed.",
+  "intro": "Clients have projects, and projects have invoices. Totals add up by themselves, so you can see who owes what without a spreadsheet.",
+  "steps": [
+    "Add a client, then a project linked to them.",
+    "Add an invoice for each payment you expect and link it to its project.",
+    "Set the invoice to Sent when it goes out and Paid when the money arrives.",
+    "Check the dashboard once a week for invoices that are due."
+  ],
+  "databases": [
+    {
+      "title": "Clients", "note": "who you work for, with what they have been billed",
+      "props": [
+        ["Status", "status", [["Prospect", "gray", "todo"], ["Active", "green", "doing"], ["Past", "blue", "done"]]],
+        ["Email", "email", null], ["Phone", "phone", null], ["Notes", "text", null],
+        ["Billed", "rollup", ["Invoices", "Amount", "sum"]]
+      ],
+      "rows": [
+        ["Harbor Bakery", {"Status": "Active", "Email": "hello@harbor.example", "Notes": "Prefers calls before noon"}],
+        ["Lumen Studio", {"Status": "Active", "Email": "team@lumen.example"}],
+        ["Fern & Co", {"Status": "Prospect", "Email": "fern@example.com", "Notes": "Asked for a quote"}],
+        ["Tidewater Press", {"Status": "Past", "Email": "desk@tidewater.example"}]
+      ],
+      "views": [
+        {"type": "table", "name": "All clients", "show": ["Status", "Email", "Phone", "Projects", "Billed", "Notes"], "sort": ["Status", "asc"]},
+        {"type": "board", "name": "By status", "group": "Status", "show": ["Email", "Billed"]}
+      ]
+    },
+    {
+      "title": "Projects", "note": "the work, with a fee, dates and how much of it is billed",
+      "props": [
+        ["Status", "status", [["Quoted", "gray", "todo"], ["In progress", "blue", "doing"], ["Waiting on client", "orange", "doing"], ["Delivered", "green", "done"]]],
+        ["Fee", "number", null], ["Dates", "date", null],
+        ["Client", "relation", ["Clients", "Projects"]],
+        ["Billed", "rollup", ["Invoices", "Amount", "sum"]],
+        ["Left to bill", "formula", "prop(\"Fee\") - prop(\"Billed\")"]
+      ],
+      "rows": [
+        ["Bakery website", {"Status": "In progress", "Fee": 3200, "Dates": [-20, 12], "Client": ["Harbor Bakery"]}, [
+          ["heading_2", "Scope"], ["bullet_list", "Five pages and an order form"], ["bullet_list", "Photos supplied by the client"],
+          ["heading_2", "Next"], ["todo_done", "Agree on the page list"], ["todo", "Menu page layout"], ["todo", "Test the order form"]]],
+        ["Menu redesign", {"Status": "Waiting on client", "Fee": 650, "Dates": [-6, 5], "Client": ["Harbor Bakery"]}],
+        ["Brand guidelines", {"Status": "In progress", "Fee": 2400, "Dates": [-10, 18], "Client": ["Lumen Studio"]}],
+        ["Shop signage", {"Status": "Quoted", "Fee": 900, "Dates": [15, 30], "Client": ["Fern & Co"]}],
+        ["Spring catalogue", {"Status": "Delivered", "Fee": 1800, "Dates": [-70, -40], "Client": ["Tidewater Press"]}]
+      ],
+      "views": [
+        {"type": "table", "name": "All projects", "show": ["Client", "Status", "Dates", "Fee", "Billed", "Left to bill"], "sort": ["Dates", "desc"], "totals": {"Fee": "sum"}},
+        {"type": "board", "name": "Board", "group": "Status", "show": ["Client", "Dates", "Fee"]},
+        {"type": "timeline", "name": "Timeline", "date": "Dates", "show": ["Status", "Client"]}
+      ]
+    },
+    {
+      "title": "Invoices", "note": "what you asked for, when it is due and whether it was paid",
+      "props": [
+        ["Status", "status", [["Draft", "gray", "todo"], ["Sent", "blue", "doing"], ["Paid", "green", "done"]]],
+        ["Amount", "number", null], ["Issued", "date", null], ["Due", "date", null],
+        ["Project", "relation", ["Projects", "Invoices"]],
+        ["Client", "relation", ["Clients", "Invoices"]]
+      ],
+      "rows": [
+        ["INV-001", {"Status": "Paid", "Amount": 1800, "Issued": -62, "Due": -34, "Project": ["Spring catalogue"], "Client": ["Tidewater Press"]}],
+        ["INV-002", {"Status": "Paid", "Amount": 1600, "Issued": -35, "Due": -10, "Project": ["Bakery website"], "Client": ["Harbor Bakery"]}],
+        ["INV-003", {"Status": "Sent", "Amount": 1200, "Issued": -16, "Due": -2, "Project": ["Brand guidelines"], "Client": ["Lumen Studio"]}],
+        ["INV-004", {"Status": "Sent", "Amount": 325, "Issued": -4, "Due": 10, "Project": ["Menu redesign"], "Client": ["Harbor Bakery"]}],
+        ["INV-005", {"Status": "Draft", "Amount": 1600, "Due": 14, "Project": ["Bakery website"], "Client": ["Harbor Bakery"]}]
+      ],
+      "views": [
+        {"type": "table", "name": "All invoices", "show": ["Client", "Project", "Status", "Amount", "Issued", "Due"], "sort": ["Due", "desc"], "totals": {"Amount": "sum"}},
+        {"type": "table", "name": "Waiting for payment", "show": ["Client", "Amount", "Due"], "filter": [["Status", "=", "Sent"]], "sort": ["Due", "asc"]},
+        {"type": "calendar", "name": "Due dates", "date": "Due", "show": ["Client", "Amount"]},
+        {"type": "chart", "name": "Paid by month", "chart": {"kind": "bar", "x": "Issued", "y": "Amount", "bucket": "month"}, "filter": [["Status", "=", "Paid"]]}
+      ]
+    }
+  ],
+  "dashboard": [
+    {"kind": "number", "w": 4, "h": 2, "title": "Waiting for payment", "db": "Invoices", "chart": {"kind": "kpi", "y": "Amount"}, "filter": [["Status", "=", "Sent"]]},
+    {"kind": "number", "w": 4, "h": 2, "title": "Paid", "db": "Invoices", "chart": {"kind": "kpi", "y": "Amount"}, "filter": [["Status", "=", "Paid"]]},
+    {"kind": "number", "w": 4, "h": 2, "title": "Projects in progress", "db": "Projects", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "In progress"]]},
+    {"kind": "upcoming", "w": 6, "h": 5, "title": "Invoices due", "db": "Invoices", "date": "Due", "days": 30, "fields": ["Amount"]},
+    {"kind": "chart", "w": 6, "h": 5, "title": "Invoiced by month", "db": "Invoices", "chart": {"kind": "bar", "x": "Issued", "y": "Amount", "bucket": "month", "group": "Status"}},
+    {"kind": "linked_view", "w": 12, "h": 7, "title": "Projects", "db": "Projects", "view": "Board"}
+  ]
+}

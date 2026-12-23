@@ -13,6 +13,7 @@ use super::csvio;
 use super::html;
 use super::markdown::{self, Ctx};
 use super::notion::names;
+use crate::dashboards::{self, describe};
 use crate::databases::service::{self as dbs, load_rows};
 use crate::databases::{Property, RecordQuery, RecordRow};
 use crate::domain::Page;
@@ -144,6 +145,8 @@ impl ExportOptions {
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
     Doc,
+    /// Written as a summary of its widgets.
+    Dashboard,
     Database,
     /// A record's page; its database's page id.
     Record(String),
@@ -260,8 +263,19 @@ fn plan(
         };
         match page.kind.as_str() {
             "dashboard" => {
+                let file = match name {
+                    Some(n) => n.to_string(),
+                    None => file_name(page, opts.ext(), used, with_id),
+                };
+                let path = format!("{dir}{file}");
+                plan.paths.insert(page.id.clone(), path.clone());
+                plan.items.push(Item {
+                    page: page.clone(),
+                    kind: Kind::Dashboard,
+                    path,
+                });
                 plan.notices.push(format!(
-                    "The dashboard “{}” is left out (dashboards are only in the workspace archive).",
+                    "The dashboard “{}” is written as a summary (the dashboard itself is in the workspace archive).",
                     page.title
                 ));
             }
@@ -319,6 +333,7 @@ fn plan(
                         repo::page::list_children(conn, &page.workspace_id, Some(&page.id))?
                             .into_iter()
                             .filter(|c| c.kind != "record")
+                            .chain(repo::page::list_hidden_children(conn, &page.id)?)
                             .collect();
                     if !kids.is_empty() {
                         let next = sub(&file, opts.ext());
@@ -455,7 +470,57 @@ fn resolve_embeds(conn: &Connection, blocks: Vec<Blk>, depth: usize) -> AppResul
                     ));
                 }
             }
+            "dashboard" => {
+                if let Some(page) = b.target.as_deref().map(live).transpose()?.flatten() {
+                    let title = if page.title.is_empty() {
+                        "Untitled".to_string()
+                    } else {
+                        page.title.clone()
+                    };
+                    out.push(Blk::with_inline(
+                        "paragraph",
+                        vec![Inline::Text {
+                            text: format!("Dashboard: {title}"),
+                            marks: vec![Mark::Link(format!("{INTERNAL_PAGE_LINK}{}", page.id))],
+                        }],
+                    ));
+                    out.extend(dashboard_summary(conn, &page.id)?);
+                }
+            }
             _ => out.push(b),
+        }
+    }
+    Ok(out)
+}
+
+/// A dashboard as readable blocks: each widget's title and what it shows, or its text.
+fn dashboard_summary(conn: &Connection, page_id: &str) -> AppResult<Vec<Blk>> {
+    let found = dashboards::get(conn, page_id)?;
+    let line = |kind: &str, text: String| Blk::with_inline(kind, vec![plain(text)]);
+    if found.unreadable {
+        return Ok(vec![line(
+            "paragraph",
+            "This dashboard could not be read.".into(),
+        )]);
+    }
+    let mut out = Vec::new();
+    for w in describe::widgets(conn, &found.layout, &|_| true)? {
+        if w.kind == "section" {
+            out.push(line("heading_3", w.title));
+        } else if let Some(text) = w.text.filter(|_| w.kind == "text") {
+            if !w.title.is_empty() {
+                out.push(line("paragraph", w.title));
+            }
+            out.extend(text.lines().map(|l| line("paragraph", l.to_string())));
+        } else {
+            let mut about = w.summary;
+            if !w.sources.is_empty() {
+                about = format!("{about} ({})", w.sources.join(", "));
+            }
+            if let Some(now) = w.current {
+                about = format!("{about}. Now: {now}");
+            }
+            out.push(line("bullet_list", format!("{}: {about}", w.title)));
         }
     }
     Ok(out)
@@ -526,7 +591,13 @@ fn prepare(
     visit_mut(blocks, &mut |b| {
         if matches!(
             b.kind.as_str(),
-            "columns" | "column" | "tabs" | "tab_panel" | "synced_block" | "database_view"
+            "columns"
+                | "column"
+                | "tabs"
+                | "tab_panel"
+                | "synced_block"
+                | "database_view"
+                | "dashboard"
         ) {
             notices.push(format!(
                 "{} content uses a portable fallback.",
@@ -1045,11 +1116,15 @@ impl Exporter<'_> {
     }
 
     fn page(&mut self, item: &Item) -> AppResult<()> {
-        let mut blocks = resolve_embeds(
-            self.conn,
-            tree_from_rows(&repo::block::list(self.conn, &item.page.id)?),
-            0,
-        )?;
+        let mut blocks = if item.kind == Kind::Dashboard {
+            dashboard_summary(self.conn, &item.page.id)?
+        } else {
+            resolve_embeds(
+                self.conn,
+                tree_from_rows(&repo::block::list(self.conn, &item.page.id)?),
+                0,
+            )?
+        };
         let mut notices = Vec::new();
         {
             let link = linker(self.plan, &item.path);

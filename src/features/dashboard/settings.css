@@ -1,0 +1,59 @@
+/* Widget settings panel, add-widget picker, new-dashboard dialog and dashboard settings. */
+.dw-panel { display: flex; flex-direction: column; align-items: stretch; width: 100%; height: 100%; min-height: 0; padding: 0 14px 14px; overflow-y: auto; overscroll-behavior: contain; background: var(--surface-1); border-left: 1px solid var(--border); }
+.dw-panel > * { flex: none; }
+.dw-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dw-panel-head h2 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.dw-panel > .dw-panel-head { position: sticky; top: 0; z-index: 1; margin: 0 -14px; padding: 10px 14px 6px; background: var(--surface-1); }
+.dw-panel section { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.dw-panel h3 { margin: 0 0 6px; font-size: 0.875rem; font-weight: 600; }
+.dw-panel > .btn { align-self: flex-start; margin-top: 14px; }
+
+.dw-panel .field select, .dw-panel .field input, .dw-panel .field textarea, .dw-rule select, .dw-rule input, .dw-pages > input, .dw-create .field input, .dw-create .field select {
+  width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); color: var(--fg); font: inherit;
+}
+.dw-panel .field textarea { resize: vertical; }
+.dw-panel :is(input, select, textarea):focus-visible, .dw-create :is(input, select):focus-visible, .dw-pages > input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.dw-panel .chart-settings { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.dw-panel .chart-settings .seg { flex-wrap: wrap; }
+.dw-lost { margin: 4px 0; color: var(--danger); font-size: 0.875rem; }
+
+.dw-checks, .dw-tones { min-width: 0; margin: 8px 0; padding: 0; border: 0; }
+.dw-checks legend, .dw-tones legend { padding: 0; margin-bottom: 4px; color: var(--muted); font-size: 0.875rem; }
+.dw-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; align-items: center; margin-bottom: 4px; }
+.dw-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 6px; }
+.dw-source > :not(span, button) { grid-column: 1 / -1; }
+.dw-chosen { margin: 0 0 8px; padding: 0; list-style: none; }
+.dw-chosen li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dw-page-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.dw-pages ul { max-height: 240px; margin: 4px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.dw-icon-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.dw-tones { display: flex; flex-wrap: wrap; gap: 4px; }
+.dw-tones label { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--border); border-radius: var(--r-sm); font-size: 0.8125rem; cursor: pointer; }
+.dw-tones label:hover { background: var(--surface-hover); }
+.dw-tones label:has(:checked) { background: var(--select); border-color: var(--border-strong); }
+.dw-swatch { width: 10px; height: 10px; border-radius: 50%; }
+
+.popover.dw-picker { width: min(380px, calc(100vw - 16px)); }
+.dw-picker-head { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.dw-picker-head h3 { margin: 0; padding: 0 4px; font-size: 0.9375rem; font-weight: 600; }
+.dw-step > input[type="search"] { margin-bottom: 4px; }
+.dw-step .view-type:disabled { opacity: 0.6; }
+.dw-preview { display: flex; flex-direction: column; margin-top: 4px; padding: 10px 12px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-1); }
+.dw-preview-title { margin: 0 0 6px; font-size: 0.875rem; font-weight: 600; }
+.dw-preview-body { flex: 1; min-height: 0; overflow: hidden; }
+.dw-preview-body .db-wrap { padding: 0; }
+
+.dw-create { width: min(560px, calc(100vw - 32px)); max-height: min(720px, 88dvh); }
+.dw-create-body { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 16px; overflow-y: auto; }
+.dw-create-body > * { flex: none; }
+.dw-starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px; margin: 8px -8px; padding: 0; list-style: none; }
+.dw-starts .view-type { height: 100%; }
+.dw-starts .view-type.on { background: var(--select); }
+.dw-many { max-height: 160px; overflow-y: auto; }
+.dw-schematic { max-height: 220px; margin-top: 8px; padding: 8px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--r-md); }
+.dw-schematic > div { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; }
+.dw-schematic span { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface-1); color: var(--text-secondary); font-size: 0.6875rem; white-space: nowrap; }
+.dw-schematic-empty { margin: 8px 0 0; padding: 16px; border: 1px dashed var(--border); border-radius: var(--r-md); color: var(--muted); text-align: center; font-size: 0.875rem; }
+
+.dw-page-settings { width: min(280px, calc(100vw - 16px)); }
+.dw-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 10px; font-size: 0.875rem; color: var(--muted); }

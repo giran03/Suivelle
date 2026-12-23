@@ -150,10 +150,25 @@ pub const TOOLS: &[Tool] = &[
         }), &["page_id", "markdown"]),
     },
     Tool {
+        name: "dashboard_update",
+        group: Some("pages"),
+        writes: true,
+        description: "Edits a dashboard. base_revision: from page_read. add: widgets (type and settings as page_read shows; no x/y = bottom). change: {id, fields; null clears}. remove: ids. filters: the whole new list.",
+        schema: || obj(json!({
+            "page_id": {"type": "string"},
+            "base_revision": {"type": "integer"},
+            "add": {"type": "array"},
+            "change": {"type": "array"},
+            "remove": {"type": "array"},
+            "filters": {"type": "array"},
+            "rationale": {"type": "string"}
+        }), &["page_id", "base_revision"]),
+    },
+    Tool {
         name: "changes_propose",
         group: Some("pages"),
         writes: true,
-        description: "Several changes as one all-or-nothing proposal. Each change has an \"op\": create_page {key?, title, markdown?, parent?, workspaceId?, aliases?}, update_content {pageId, markdown, append?, baseHash?}, rename_page {pageId, title}, move_page {pageId, parent?}, trash_page {pageId}, create_record {key?, database, title, values?, markdown?}, set_values {pageId, values}, set_aliases {pageId, aliases}. Refer to an earlier created page as \"key:<key>\".",
+        description: "Several changes as one all-or-nothing proposal. Each change has an \"op\": create_page {key?, title, markdown?, parent?, workspaceId?, aliases?}, update_content {pageId, markdown, append?, baseHash?}, rename_page {pageId, title}, move_page {pageId, parent?}, trash_page {pageId}, create_record {key?, database, title, values?, markdown?}, set_values {pageId, values}, set_aliases {pageId, aliases}, update_dashboard (dashboard_update fields, camelCase). Refer to an earlier created page as \"key:<key>\".",
         schema: || obj(json!({
             "title": {"type": "string"},
             "rationale": {"type": "string"},
@@ -626,6 +641,21 @@ struct PageUpdate {
     #[serde(default)]
     append: bool,
     base_hash: Option<String>,
+    #[serde(default)]
+    rationale: String,
+}
+
+#[derive(Deserialize)]
+struct DashboardUpdate {
+    page_id: String,
+    base_revision: i64,
+    #[serde(default)]
+    add: Vec<Value>,
+    #[serde(default)]
+    change: Vec<Value>,
+    #[serde(default)]
+    remove: Vec<String>,
+    filters: Option<Vec<Value>>,
     #[serde(default)]
     rationale: String,
 }
@@ -1175,7 +1205,11 @@ pub fn call_with_root_and_ctx(
                 &page.workspace_id,
                 false,
             )?;
-            let body = content::body_markdown(conn, &page.id)?;
+            let body = if page.kind == "dashboard" {
+                super::dashboard::text(conn, agent, &page.id)?
+            } else {
+                content::body_markdown(conn, &page.id)?
+            };
             Ok(Output::text(format!(
                 "{}# {}\n\n{}",
                 page_header(conn, &page)?,
@@ -1269,6 +1303,26 @@ pub fn call_with_root_and_ctx(
             };
             let eff = effective_agent_for_page(agent, auth, &page);
             propose(conn, eff.as_ref(), &title, &x.rationale, vec![op])
+        }
+        // No session grants here: a widget can point at any database in the dashboard's
+        // workspace, which a grant on one page does not cover.
+        "dashboard_update" => {
+            let x: DashboardUpdate = args(a)?;
+            let page = agent.page(conn, &x.page_id)?;
+            propose(
+                conn,
+                agent,
+                &format!("Change the dashboard “{}”", page.title),
+                &x.rationale,
+                vec![Op::UpdateDashboard {
+                    page_id: x.page_id,
+                    base_revision: x.base_revision,
+                    add: x.add,
+                    change: x.change,
+                    remove: x.remove,
+                    filters: x.filters,
+                }],
+            )
         }
         "changes_propose" => {
             let x: Propose = args(a)?;
@@ -1981,7 +2035,9 @@ pub fn call_with_root_and_ctx(
         "session_status" => {
             let grants = super::session_grants::list_for_connection(ctx.connection_id);
             if grants.is_empty() {
-                return Ok(Output::text("No active per-session grants on this connection."));
+                return Ok(Output::text(
+                    "No active per-session grants on this connection.",
+                ));
             }
             let lines: Vec<String> = grants
                 .into_iter()
@@ -2003,7 +2059,10 @@ pub fn call_with_root_and_ctx(
                     )
                 })
                 .collect();
-            Ok(Output::text(format!("# Active session grants\n{}", lines.join("\n"))))
+            Ok(Output::text(format!(
+                "# Active session grants\n{}",
+                lines.join("\n")
+            )))
         }
         "session_close" => {
             let grant_id = a.get("grant_id").and_then(Value::as_str);
@@ -2019,14 +2078,8 @@ pub fn call_with_root_and_ctx(
             })
         }
         "page_collab" => {
-            let action = a
-                .get("action")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let page_id = a
-                .get("page_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let action = a.get("action").and_then(Value::as_str).unwrap_or_default();
+            let page_id = a.get("page_id").and_then(Value::as_str).unwrap_or_default();
             let check_rw = || {
                 if read_only {
                     Err(AppError::Validation(
@@ -2036,7 +2089,12 @@ pub fn call_with_root_and_ctx(
                     Ok(())
                 }
             };
-            let load_authorized = |conn: &Connection, write: bool| -> AppResult<(crate::domain::Page, super::session_grants::AuthSource)> {
+            let load_authorized = |conn: &Connection,
+                                   write: bool|
+             -> AppResult<(
+                crate::domain::Page,
+                super::session_grants::AuthSource,
+            )> {
                 let page = repo::page::get(conn, page_id)?
                     .filter(|p| p.deleted_at.is_none())
                     .ok_or_else(|| AppError::NotFound("page".into()))?;
@@ -2069,7 +2127,11 @@ pub fn call_with_root_and_ctx(
                             "This page is locked. Unlock it before editing.".into(),
                         ));
                     }
-                    let markdown = a.get("markdown").and_then(Value::as_str).unwrap_or("").to_string();
+                    let markdown = a
+                        .get("markdown")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     let append = a.get("append").and_then(Value::as_bool).unwrap_or(false);
                     let base_hash = a.get("base_hash").and_then(Value::as_str).map(String::from);
                     let op = Op::UpdateContent {
@@ -2079,7 +2141,13 @@ pub fn call_with_root_and_ctx(
                         base_hash,
                     };
                     let eff = effective_agent_for_page(agent, auth, &page);
-                    propose(conn, eff.as_ref(), &format!("Update “{}”", page.title), "", vec![op])
+                    propose(
+                        conn,
+                        eff.as_ref(),
+                        &format!("Update “{}”", page.title),
+                        "",
+                        vec![op],
+                    )
                 }
                 "patch_section" => {
                     check_rw()?;
@@ -2089,9 +2157,19 @@ pub fn call_with_root_and_ctx(
                             "This page is locked. Unlock it before editing.".into(),
                         ));
                     }
-                    let heading = a.get("heading").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
-                        .ok_or_else(|| AppError::Validation("heading is required for patch_section".into()))?;
-                    let replacement = a.get("markdown").or_else(|| a.get("body")).and_then(Value::as_str).unwrap_or("");
+                    let heading = a
+                        .get("heading")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            AppError::Validation("heading is required for patch_section".into())
+                        })?;
+                    let replacement = a
+                        .get("markdown")
+                        .or_else(|| a.get("body"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
                     let base_hash = a.get("base_hash").and_then(Value::as_str).map(String::from);
                     let current = content::body_markdown(conn, &page.id)?;
                     let patched = patch_markdown_section(&current, heading, replacement)?;
@@ -2102,17 +2180,38 @@ pub fn call_with_root_and_ctx(
                         base_hash,
                     };
                     let eff = effective_agent_for_page(agent, auth, &page);
-                    propose(conn, eff.as_ref(), &format!("Patch section “{heading}” in {}", page.title), "", vec![op])
+                    propose(
+                        conn,
+                        eff.as_ref(),
+                        &format!("Patch section “{heading}” in {}", page.title),
+                        "",
+                        vec![op],
+                    )
                 }
                 "note" | "question" => {
                     check_rw()?;
                     let (page, _) = load_authorized(conn, true)?;
-                    let body = a.get("body").or_else(|| a.get("markdown")).and_then(Value::as_str).unwrap_or("");
-                    let options: Option<Vec<String>> = a.get("options").and_then(Value::as_array).map(|arr| {
-                        arr.iter().filter_map(Value::as_str).map(String::from).collect()
-                    });
-                    let hashes: Vec<String> = a.get("attachment_hashes").and_then(Value::as_array)
-                        .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+                    let body = a
+                        .get("body")
+                        .or_else(|| a.get("markdown"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let options: Option<Vec<String>> =
+                        a.get("options").and_then(Value::as_array).map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(String::from)
+                                .collect()
+                        });
+                    let hashes: Vec<String> = a
+                        .get("attachment_hashes")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(String::from)
+                                .collect()
+                        })
                         .unwrap_or_default();
                     let parent_id = a.get("parent_id").and_then(Value::as_str);
                     let item = super::card_review::add_item(
@@ -2128,7 +2227,10 @@ pub fn call_with_root_and_ctx(
                         parent_id,
                     )?;
                     Ok(Output {
-                        text: format!("Added {action} `{}` to page **{}** (`{}`).", item.id, page.title, page.id),
+                        text: format!(
+                            "Added {action} `{}` to page **{}** (`{}`).",
+                            item.id, page.title, page.id
+                        ),
                         changed: vec![page.id],
                         ..Default::default()
                     })
@@ -2152,7 +2254,10 @@ pub fn call_with_root_and_ctx(
                         a.get("caption").and_then(Value::as_str),
                     )?;
                     Ok(Output {
-                        text: format!("Attached {} (hash `{}`) to page `{}`.", att.original_name, att.hash, page.id),
+                        text: format!(
+                            "Attached {} (hash `{}`) to page `{}`.",
+                            att.original_name, att.hash, page.id
+                        ),
                         changed: vec![page.id],
                         ..Default::default()
                     })
@@ -2160,7 +2265,11 @@ pub fn call_with_root_and_ctx(
                 "request_review" => {
                     check_rw()?;
                     let (page, _) = load_authorized(conn, true)?;
-                    let summary = a.get("summary").and_then(Value::as_str).unwrap_or("").trim();
+                    let summary = a
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
                     let st = super::card_review::request_review_ctx(
                         conn, agent, ctx, &page.id, summary, false,
                     )?;
@@ -2177,23 +2286,33 @@ pub fn call_with_root_and_ctx(
                     let (page, _) = load_authorized(conn, false)?;
                     match super::card_review::wait_begin_ctx(conn, agent, ctx, &page.id, false)? {
                         Some(t) => Ok(Output::text(t)),
-                        None => Ok(Output::text(format!("Page review/input for {} is still pending.", page.id))),
+                        None => Ok(Output::text(format!(
+                            "Page review/input for {} is still pending.",
+                            page.id
+                        ))),
                     }
                 }
                 "get_feedback" => {
                     let (page, _) = load_authorized(conn, false)?;
-                    Ok(Output::text(super::card_review::format_feedback(conn, &page.id)?))
+                    Ok(Output::text(super::card_review::format_feedback(
+                        conn, &page.id,
+                    )?))
                 }
                 "read_asset" => {
                     let hash = a.get("hash").and_then(Value::as_str).unwrap_or_default();
-                    let max_dim = a.get("max_dimension").and_then(Value::as_u64).map(|v| v as u32);
+                    let max_dim = a
+                        .get("max_dimension")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as u32);
                     let root = attachment_root.ok_or_else(|| {
                         AppError::Internal("Attachment store is not available.".into())
                     })?;
                     let (mime, b64, size) = super::card_review::read_attachment_base64_ctx(
                         conn, root, agent, ctx, hash, max_dim,
                     )?;
-                    Ok(Output::text(format!("mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}")))
+                    Ok(Output::text(format!(
+                        "mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}"
+                    )))
                 }
                 "open_as_canvas" => {
                     check_rw()?;
@@ -2201,7 +2320,9 @@ pub fn call_with_root_and_ctx(
                     if !agent.in_workspace(&page.workspace_id) {
                         return Err(AppError::NotFound("page".into()));
                     }
-                    let board_name = a.get("name").and_then(Value::as_str)
+                    let board_name = a
+                        .get("name")
+                        .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(String::from)
@@ -2265,11 +2386,7 @@ fn is_protected_title(title: &str) -> bool {
 
 /// Replaces the body of the Markdown section matching `heading` up to the next heading
 /// of equal or higher level, preserving the rest of the page byte for byte.
-fn patch_markdown_section(
-    markdown: &str,
-    heading: &str,
-    replacement: &str,
-) -> AppResult<String> {
+fn patch_markdown_section(markdown: &str, heading: &str, replacement: &str) -> AppResult<String> {
     let target = heading.trim().trim_start_matches('#').trim().to_lowercase();
     let lines: Vec<&str> = markdown.lines().collect();
     let mut start: Option<(usize, usize)> = None;

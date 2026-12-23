@@ -95,6 +95,49 @@ pub mod index {
         Ok(())
     }
 
+    /// Indexes a dashboard's widget titles and written text, so search finds the dashboard by them.
+    pub fn upsert_dashboard(
+        conn: &Connection,
+        workspace_id: &str,
+        page_id: &str,
+        layout_json: &str,
+    ) -> AppResult<()> {
+        let layout: serde_json::Value = serde_json::from_str(layout_json).unwrap_or_default();
+        let body = layout["widgets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|w| [w["title"].as_str(), w["text"].as_str()])
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        upsert(
+            conn,
+            &format!("d:{page_id}"),
+            workspace_id,
+            page_id,
+            None,
+            "",
+            &body,
+        )
+    }
+
+    /// Indexes every stored dashboard: when the index learns about them, and on a rebuild.
+    pub fn backfill_dashboards(conn: &Connection) -> AppResult<()> {
+        let all: Vec<(String, String, String)> = {
+            let mut stmt =
+                conn.prepare("SELECT workspace_id, page_id, layout_json FROM dashboard")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (workspace_id, page_id, layout) in all {
+            upsert_dashboard(conn, &workspace_id, &page_id, &layout)?;
+        }
+        Ok(())
+    }
+
     /// Indexes a block's text and replaces its page references.
     pub fn upsert_block(
         conn: &Connection,
@@ -125,7 +168,21 @@ pub mod index {
             "DELETE FROM page_reference WHERE source_block_id = ?1",
             [block_id],
         )?;
-        for target in text::extract_refs(data_json) {
+        let mut targets = text::extract_refs(data_json);
+        // An embedded database is a reference too: it gives the database a backlink, and it is what
+        // keeps an inline database out of the sidebar (see `repositories::hidden_child`).
+        if matches!(block_type, "database_view" | "dashboard") {
+            targets.extend(text::root_page_ref(data_json));
+        }
+        // A calendar block's sources count the same way. A calendar's own page lists itself.
+        if block_type == "calendar" {
+            targets.extend(
+                text::calendar_source_refs(data_json)
+                    .into_iter()
+                    .filter(|id| id != page_id),
+            );
+        }
+        for target in targets {
             conn.execute(
                 "INSERT OR IGNORE INTO page_reference (source_page_id, source_block_id, target_page_id) VALUES (?1, ?2, ?3)",
                 params![page_id, block_id, target],
@@ -316,6 +373,8 @@ pub mod index {
                 "",
             )?;
         }
+        // Writes over itself for other workspaces, which is harmless.
+        backfill_dashboards(conn)?;
         let blocks: Vec<Block> = {
             let mut stmt = conn.prepare(
                 "SELECT b.id, b.page_id, b.parent_block_id, b.type, b.position, b.data_json, b.schema_version,
@@ -644,8 +703,42 @@ pub fn backlinks(conn: &Connection, page_id: &str) -> AppResult<Vec<Backlink>> {
     for group in rows {
         out.extend(group?);
     }
+    out.extend(dashboard_backlinks(conn, &target)?);
     out.truncate(200);
     Ok(out)
+}
+
+/// Dashboard widgets that show the page. `source_block_id` is the widget's id.
+fn dashboard_backlinks(conn: &Connection, target: &str) -> AppResult<Vec<Backlink>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.source_page_id, sp.title, pp.title, l.widget_id,
+                (SELECT json_extract(e.value, '$.title') FROM json_each(d.layout_json, '$.widgets') e
+                 WHERE e.type = 'object' AND json_extract(e.value, '$.id') = l.widget_id)
+         FROM dashboard_link l
+         JOIN page sp ON sp.id = l.source_page_id AND sp.deleted_at IS NULL
+         JOIN dashboard d ON d.page_id = l.source_page_id
+         LEFT JOIN page pp ON pp.id = sp.parent_page_id
+         WHERE l.target_page_id = ?1
+         ORDER BY sp.updated_at DESC, l.widget_id
+         LIMIT 200",
+    )?;
+    let rows = stmt.query_map([target], |r| {
+        let title: Option<String> = r.get(4)?;
+        Ok(Backlink {
+            source_page_id: r.get(0)?,
+            source_page_title: r.get(1)?,
+            parent_title: r.get(2)?,
+            source_block_id: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            snippet: title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Shown in a dashboard widget".into()),
+            context_kind: "paragraph".into(),
+            row_index: None,
+            header: Vec::new(),
+            cells: Vec::new(),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -851,7 +944,7 @@ pub fn link_graph(conn: &Connection, workspace_id: &str) -> AppResult<LinkGraph>
         })?
         .collect::<Result<_, _>>()?;
     let mut stmt = conn.prepare(
-        "SELECT DISTINCT r.source_page_id, r.target_page_id FROM page_reference r
+        "SELECT DISTINCT r.source_page_id, r.target_page_id FROM page_link r
          JOIN page s ON s.id = r.source_page_id AND s.deleted_at IS NULL AND s.kind != 'record'
          JOIN page t ON t.id = r.target_page_id AND t.deleted_at IS NULL AND t.kind != 'record'
          WHERE s.workspace_id = ?1 AND r.source_page_id != r.target_page_id",

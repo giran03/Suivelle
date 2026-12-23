@@ -1,36 +1,84 @@
 import { useEffect, useRef, useState } from "react";
-import { useLiveData } from "../../lib/liveData";
+import { liveVersion, useLiveData } from "../../lib/liveData";
 import { ipc, toAppError } from "../../lib/ipc";
-import type { ChartData, ChartSpec, DateBucket, DbView, FilterNode, Property } from "../../types";
+import type { ChartData, ChartSpec, DatabaseDetail, DateBucket, DbView, FilterNode, Property, SharedFilter } from "../../types";
 import { andFilters, useExtraFilter, useStable } from "../database/extraFilter";
 import type { useDatabase } from "../database/useDatabase";
+import { useDashboardInfo } from "../dashboard/context";
+import { useRecordsPanel } from "../dashboard/recordsStore";
+import { useToday } from "../dashboard/useToday";
+import { filterFromPoint } from "../dashboard/sharedFilters";
 import { Chart } from "./Chart";
+import type { OnPoint } from "./chartPoints";
 import { AGGREGATIONS, CHART_TYPES, canAxis, canMeasure, canSeries, defaultChartSpec } from "./chartModel";
 import { Loading } from "../../components/Loading";
 
 type Db = ReturnType<typeof useDatabase>;
 
+type ChartInput = Parameters<typeof ipc.chartData>[0];
+
+const inFlight = new Map<string, { version: number; request: Promise<ChartData> }>();
+
+/** Asks for a chart, sharing the request with every widget that asks the same thing after the same change. */
+export function readChart(input: ChartInput, own = 0): Promise<ChartData> {
+  const key = JSON.stringify([input.databaseId, input.viewId ?? null, input.chart ?? null, input.filter ?? null, input.goal ?? null, own]);
+  const version = liveVersion();
+  const running = inFlight.get(key);
+  if (running && running.version === version) return running.request;
+  const request = ipc.chartData(input).finally(() => {
+    if (inFlight.get(key)?.request === request) inFlight.delete(key);
+  });
+  inFlight.set(key, { version, request });
+  return request;
+}
+
+/**
+ * What clicking a chart's numbers does: opens the records behind them, listed with the same filter the
+ * chart used. Chart views and dashboard widgets both go through here.
+ */
+export function showPoint({ detail, spec, filter, title, applyFilter }: { detail: DatabaseDetail; spec: ChartSpec; filter?: FilterNode | null; title: string; applyFilter?: (filter: SharedFilter) => void }): OnPoint {
+  return (point, label, count) => {
+    const series = point?.across === "categories";
+    // A whole category or series is not one cell, so the split leaves the question.
+    const chart = !point?.across ? spec : series ? { ...spec, xPropertyId: spec.groupPropertyId, groupPropertyId: null, bucket: null } : { ...spec, groupPropertyId: null };
+    const at = point ? (series ? { x: point.group, group: null } : { x: point.x, group: point.group }) : null;
+    // Only a point along one property can be written as a dashboard filter.
+    const property = point && (point.across || !spec.groupPropertyId) ? detail.properties.find((p) => p.id === chart.xPropertyId) : undefined;
+    useRecordsPanel.getState().show({
+      title: point ? label : title,
+      databasePageId: detail.page.id,
+      query: { databaseId: detail.database.id, chart, filter: filter ?? null, point: at },
+      expected: count,
+      filter: property && at ? filterFromPoint(property, at.x ?? "__empty", label, chart.bucket) : null,
+      applyFilter,
+    });
+  };
+}
+
 /** Fetches a chart and refetches when anything it depends on changes (including the shared filters). */
-export function useChartData(input: { databaseId: string; viewId?: string | null; chart?: ChartSpec | null; filter?: FilterNode | null; version?: number; enabled?: boolean }) {
+export function useChartData(input: { databaseId: string; viewId?: string | null; chart?: ChartSpec | null; filter?: FilterNode | null; goal?: FilterNode | null; version?: number; enabled?: boolean }) {
   const extra = useExtraFilter();
   const filter = useStable(andFilters(input.filter, extra));
   const chart = useStable(input.chart ?? null);
+  const goal = useStable(input.goal ?? null);
   const [state, setState] = useState<{ data: ChartData | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
   const gen = useRef(0);
   const { databaseId, viewId, enabled = true } = input;
-  const version = (input.version ?? 0) + useLiveData();
+  const [attempt, setAttempt] = useState(0);
+  const version = (input.version ?? 0) + useLiveData() + attempt;
+  // "In the last 7 days" means other days after midnight.
+  const today = useToday();
 
   useEffect(() => {
     if (!enabled) return;
     const mine = ++gen.current;
     setState((s) => ({ ...s, loading: true }));
-    ipc
-      .chartData({ databaseId, viewId, chart, filter })
+    readChart({ databaseId, viewId, chart, filter, goal }, input.version)
       .then((data) => mine === gen.current && setState({ data, error: null, loading: false }))
-      .catch((e) => mine === gen.current && setState({ data: null, error: toAppError(e).message, loading: false }));
-  }, [databaseId, viewId, chart, filter, version, enabled]);
+      .catch((e) => mine === gen.current && setState((s) => ({ ...s, error: toAppError(e).message, loading: false })));
+  }, [databaseId, viewId, chart, filter, goal, version, enabled, today]);
 
-  return state;
+  return { ...state, reload: () => setAttempt((n) => n + 1) };
 }
 
 const BUCKETS: { value: DateBucket; label: string }[] = [
@@ -136,6 +184,9 @@ export function ChartView({ db, view, queryVersion, bare = false }: { db: Db; vi
   const spec = view.config.chart ?? defaultChartSpec(props);
   const needsAxis = spec.chartType !== "kpi" && !spec.xPropertyId;
   const chart = useChartData({ databaseId: db.detail!.database.id, viewId: view.id, version: queryVersion, enabled: !needsAxis });
+  const extra = useExtraFilter();
+  const dashboard = useDashboardInfo();
+  const onPoint = showPoint({ detail: db.detail!, spec, filter: andFilters(view.config.filter, extra), title: view.name, applyFilter: dashboard?.filterFor });
 
   return (
     <div className={`chart-view${bare ? " bare" : ""}`}>
@@ -149,7 +200,7 @@ export function ChartView({ db, view, queryVersion, bare = false }: { db: Db; vi
         {needsAxis ? (
           <p className="chart-empty">Choose a property to chart across{props.some(canAxis) ? "." : ". Add a select, status, checkbox or date property first."}</p>
         ) : chart.data ? (
-          <Chart spec={spec} props={props} data={chart.data} />
+          <Chart spec={spec} props={props} data={chart.data} onPoint={onPoint} />
         ) : (
           !chart.error && <p className="chart-empty" aria-busy="true"><Loading /></p>
         )}

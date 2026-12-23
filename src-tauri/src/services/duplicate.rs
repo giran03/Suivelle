@@ -3,18 +3,25 @@
 //! search index and page references stay correct. Files, mentions and embedded databases are
 //! shared with the original rather than copied.
 //!
+//! Calendars follow the same rule: a copied page shows the calendar the original shows, even one kept
+//! inside that page. Duplicating a calendar itself makes a second calendar with its own events.
+//!
+//! Dashboards are copied with the pages around them: new widget ids, the same databases. Where the copy
+//! holds a copy of what a dashboard or dashboard block shows, it shows that copy.
+//!
 //! A copy can also go to another workspace (`target_workspace_id`): the pages and their blocks are
 //! copied there, and every file a block uses gets a record in the destination workspace, so the copy
 //! keeps working on its own. Mentions of other pages and embedded databases still point at the
-//! original workspace.
+//! original workspace. A dashboard cannot go: the databases it reads are not there.
 
 use super::block as block_service;
+use crate::dashboards;
 use crate::domain::*;
 use crate::errors::{AppError, AppResult};
 use crate::files;
 use crate::repositories as repo;
 use crate::search;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -79,15 +86,25 @@ fn retarget_files(tx: &Connection, data_json: &str, dest: &str) -> AppResult<Str
     Ok(data.to_string())
 }
 
+/// Original page id to the id of its copy.
+type Copies = HashMap<String, String>;
+
 fn copy_one(
     tx: &Connection,
     src: &Page,
     dest: &str,
     parent: Option<&str>,
     title: String,
-    count: &mut usize,
+    copies: &mut Copies,
+    calendar: Option<(&str, &str)>,
 ) -> AppResult<Page> {
-    if *count >= MAX_PAGES {
+    if src.kind == "dashboard" && src.workspace_id != dest {
+        return Err(AppError::Validation(
+            "A dashboard cannot be copied to another workspace, because its databases are not there."
+                .into(),
+        ));
+    }
+    if copies.len() >= MAX_PAGES {
         return Err(AppError::Validation(format!(
             "that would copy more than {MAX_PAGES} pages at once"
         )));
@@ -109,17 +126,99 @@ fn copy_one(
         created_at: stamp.clone(),
         updated_at: stamp,
         child_count: 0,
-        kind: "page".into(),
+        kind: src.kind.clone(),
     };
     repo::page::insert(tx, &page)?;
     search::index::upsert_page(tx, &page)?;
+    copies.insert(src.id.clone(), page.id.clone());
+    if src.kind == "dashboard" {
+        // Its layout is written once every page is copied (see `retarget`).
+        return Ok(page);
+    }
 
-    copy_blocks(tx, src, &page, vec![])?;
-    *count += 1;
+    let own_calendar = is_calendar(tx, &src.id)?;
+    if own_calendar {
+        tx.execute(
+            "INSERT INTO calendar_collection(page_id,workspace_id) VALUES(?1,?2)",
+            params![page.id, dest],
+        )?;
+    }
+    let calendar = if own_calendar {
+        Some((src.id.as_str(), page.id.as_str()))
+    } else {
+        calendar
+    };
+    copy_blocks(tx, src, &page, vec![], calendar)?;
     Ok(page)
 }
 
-fn copy_blocks(tx: &Connection, src: &Page, page: &Page, delete_ids: Vec<String>) -> AppResult<()> {
+/// Gives each copied dashboard its layout, and points copied dashboard blocks at copied dashboards.
+fn retarget(tx: &Connection, copies: &Copies) -> AppResult<()> {
+    for (from, to) in copies {
+        let page = repo::page::get(tx, to)?.ok_or_else(|| AppError::NotFound("page".into()))?;
+        if page.kind == "dashboard" {
+            let layout = dashboards::stored_json(tx, from)?.map_or_else(|| "{}".into(), |v| v.0);
+            dashboards::write_stored(tx, &page, &dashboards::copy_layout(&layout, copies))?;
+            // Kept inside its page like the original.
+            tx.execute(
+                "UPDATE dashboard SET in_sidebar = COALESCE((SELECT in_sidebar FROM dashboard WHERE page_id = ?1), 1) WHERE page_id = ?2",
+                params![from, to],
+            )?;
+            continue;
+        }
+        let upserts: Vec<BlockUpsert> = repo::block::list(tx, to)?
+            .into_iter()
+            .filter(|b| b.block_type == "dashboard")
+            .filter_map(|b| {
+                let mut data: Value = serde_json::from_str(&b.data_json).ok()?;
+                let copy = copies.get(data["pageId"].as_str()?)?;
+                data["pageId"] = Value::String(copy.clone());
+                Some(BlockUpsert {
+                    id: b.id,
+                    parent_block_id: b.parent_block_id,
+                    block_type: b.block_type,
+                    position: b.position,
+                    data_json: data.to_string(),
+                    schema_version: b.schema_version,
+                })
+            })
+            .collect();
+        if !upserts.is_empty() {
+            block_service::apply_batch_in(
+                tx,
+                &BlockBatch {
+                    page_id: to.clone(),
+                    upserts,
+                    delete_ids: vec![],
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The pages inside `parent` that a copy of it takes along: those the page tree lists, and
+/// dashboards kept inside it, which the tree leaves out.
+fn children(tx: &Connection, workspace_id: &str, parent: &str) -> AppResult<Vec<Page>> {
+    let mut kids = repo::page::list_children(tx, workspace_id, Some(parent))?;
+    kids.extend(
+        repo::page::list_hidden_children(tx, parent)?
+            .into_iter()
+            .filter(|p| p.kind == "dashboard"),
+    );
+    kids.sort_by(|a, b| a.position.total_cmp(&b.position));
+    Ok(kids)
+}
+
+/// `calendar` is (original, copy) when a calendar is being duplicated, so that its blocks and events
+/// belong to the copy.
+fn copy_blocks(
+    tx: &Connection,
+    src: &Page,
+    page: &Page,
+    delete_ids: Vec<String>,
+    calendar: Option<(&str, &str)>,
+) -> AppResult<()> {
     let dest = &page.workspace_id;
     let blocks = repo::block::list(tx, &src.id)?;
     let ids: HashMap<&str, String> = blocks.iter().map(|b| (b.id.as_str(), new_id())).collect();
@@ -135,10 +234,18 @@ fn copy_blocks(tx: &Connection, src: &Page, page: &Page, delete_ids: Vec<String>
                     .and_then(|p| ids.get(p.as_str()).cloned()),
                 block_type: b.block_type.clone(),
                 position: b.position,
-                data_json: if moving {
-                    retarget_files(tx, &b.data_json, dest)?
-                } else {
-                    b.data_json.clone()
+                data_json: {
+                    let mut data = if moving {
+                        retarget_files(tx, &b.data_json, dest)?
+                    } else {
+                        b.data_json.clone()
+                    };
+                    if let Some((from, to)) = calendar {
+                        if matches!(b.block_type.as_str(), "calendar" | "calendar_event") {
+                            data = data.replace(from, to);
+                        }
+                    }
+                    data
                 },
                 schema_version: b.schema_version,
             })
@@ -155,23 +262,9 @@ fn copy_blocks(tx: &Connection, src: &Page, page: &Page, delete_ids: Vec<String>
     Ok(())
 }
 
-/// Apply a template only while the destination is still empty. Keep its identity and title.
-pub fn apply_template(conn: &mut Connection, template_id: &str, page_id: &str) -> AppResult<()> {
-    validate_id(template_id, "template")?;
-    validate_id(page_id, "page")?;
-    let tx = conn.transaction()?;
-    let src = repo::page::get(&tx, template_id)?
-        .filter(|p| p.deleted_at.is_none() && p.kind == "page")
-        .ok_or_else(|| AppError::NotFound("template page".into()))?;
-    let dest = repo::page::get(&tx, page_id)?
-        .filter(|p| p.deleted_at.is_none() && p.kind == "page")
-        .ok_or_else(|| AppError::NotFound("destination page".into()))?;
-    if src.id == dest.id || src.workspace_id != dest.workspace_id {
-        return Err(AppError::Validation(
-            "Choose a different page template from this workspace.".into(),
-        ));
-    }
-    let existing = repo::block::list(&tx, page_id)?;
+/// The blocks of a page that holds nothing yet (none, or one empty paragraph). Refuses any other.
+fn blank_blocks(tx: &Connection, page_id: &str) -> AppResult<Vec<String>> {
+    let existing = repo::block::list(tx, page_id)?;
     let blank = existing.is_empty()
         || (existing.len() == 1 && existing[0].block_type == "paragraph" && {
             let data: Value = serde_json::from_str(&existing[0].data_json).map_err(|_| {
@@ -195,54 +288,134 @@ pub fn apply_template(conn: &mut Connection, template_id: &str, page_id: &str) -
             "This page has content now. Apply a template to an empty page instead.".into(),
         ));
     }
-    copy_blocks(
-        &tx,
-        &src,
-        &dest,
-        existing.into_iter().map(|b| b.id).collect(),
+    Ok(existing.into_iter().map(|b| b.id).collect())
+}
+
+/// Makes room for a built-in page template: an unlocked page of this workspace that is still empty.
+pub fn clear_blank_page(tx: &Connection, page_id: &str, workspace: &str) -> AppResult<()> {
+    let page = repo::page::get(tx, page_id)?
+        .filter(|p| p.workspace_id == workspace && p.deleted_at.is_none() && p.kind == "page")
+        .ok_or_else(|| AppError::NotFound("page".into()))?;
+    if page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before editing.".into(),
+        ));
+    }
+    let delete_ids = blank_blocks(tx, page_id)?;
+    block_service::apply_batch_in(
+        tx,
+        &BlockBatch {
+            page_id: page_id.into(),
+            upserts: vec![],
+            delete_ids,
+        },
     )?;
-    let kids = repo::page::list_children(&tx, &src.workspace_id, Some(&src.id))?;
-    let (mut count, mut skipped) = (0, 0);
+    Ok(())
+}
+
+/// Apply a template only while the destination is still empty. Keep its identity and title.
+pub fn apply_template(conn: &mut Connection, template_id: &str, page_id: &str) -> AppResult<()> {
+    validate_id(template_id, "template")?;
+    validate_id(page_id, "page")?;
+    let tx = conn.transaction()?;
+    let src = repo::page::get(&tx, template_id)?
+        .filter(|p| p.deleted_at.is_none() && p.kind == "page")
+        .ok_or_else(|| AppError::NotFound("template page".into()))?;
+    let dest = repo::page::get(&tx, page_id)?
+        .filter(|p| p.deleted_at.is_none() && p.kind == "page")
+        .ok_or_else(|| AppError::NotFound("destination page".into()))?;
+    if src.id == dest.id || src.workspace_id != dest.workspace_id {
+        return Err(AppError::Validation(
+            "Choose a different page template from this workspace.".into(),
+        ));
+    }
+    let existing = blank_blocks(&tx, page_id)?;
+    copy_blocks(&tx, &src, &dest, existing, None)?;
+    let kids = children(&tx, &src.workspace_id, &src.id)?;
+    let (mut copies, mut skipped) = (Copies::new(), 0);
     copy_children(
         &tx,
         kids,
         &dest.workspace_id,
         &dest.id,
         1,
-        &mut count,
+        &mut copies,
         &mut skipped,
+        None,
     )?;
     if skipped > 0 {
         return Err(AppError::Validation(
-            "This template contains a database or dashboard. Create a new page from it instead."
-                .into(),
+            "This template contains a database. Create a new page from it instead.".into(),
         ));
     }
+    // The destination keeps its own id, and stands for the template.
+    copies.insert(src.id.clone(), dest.id.clone());
+    retarget(&tx, &copies)?;
     tx.commit()?;
     Ok(())
 }
 
+fn is_calendar(tx: &Connection, page_id: &str) -> AppResult<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM calendar_collection WHERE page_id=?1)",
+        [page_id],
+        |r| r.get(0),
+    )?)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn copy_children(
     tx: &Connection,
     kids: Vec<Page>,
     dest: &str,
     new_parent: &str,
     depth: usize,
-    count: &mut usize,
+    copies: &mut Copies,
     skipped: &mut usize,
+    calendar: Option<(&str, &str)>,
 ) -> AppResult<()> {
     if depth > MAX_DEPTH {
         return Ok(());
     }
     for kid in kids {
-        if kid.kind != "page" {
+        // A dashboard's databases are not in the other workspace, so it stays behind as they do.
+        if kid.kind != "page" && (kid.kind != "dashboard" || kid.workspace_id != dest) {
             *skipped += 1;
             continue;
         }
+        // A calendar inside the page is shared with the copy, not copied: its events would otherwise
+        // appear twice.
+        // Another workspace cannot show it, so there it is copied with its events.
+        if kid.workspace_id == dest && is_calendar(tx, &kid.id)? {
+            continue;
+        }
         // Listed before the copy exists, so a copy placed inside its own source is never revisited.
-        let grandkids = repo::page::list_children(tx, &kid.workspace_id, Some(&kid.id))?;
-        let copy = copy_one(tx, &kid, dest, Some(new_parent), kid.title.clone(), count)?;
-        copy_children(tx, grandkids, dest, &copy.id, depth + 1, count, skipped)?;
+        let grandkids = children(tx, &kid.workspace_id, &kid.id)?;
+        let copy = copy_one(
+            tx,
+            &kid,
+            dest,
+            Some(new_parent),
+            kid.title.clone(),
+            copies,
+            calendar,
+        )?;
+        // The events inside a calendar copied this way belong to the copy.
+        let inside = if is_calendar(tx, &kid.id)? {
+            Some((kid.id.as_str(), copy.id.as_str()))
+        } else {
+            calendar
+        };
+        copy_children(
+            tx,
+            grandkids,
+            dest,
+            &copy.id,
+            depth + 1,
+            copies,
+            skipped,
+            inside,
+        )?;
     }
     Ok(())
 }
@@ -259,10 +432,9 @@ pub fn duplicate(conn: &mut Connection, input: PageDuplicate) -> AppResult<Dupli
     let src = repo::page::get(&tx, &input.id)?
         .filter(|p| p.deleted_at.is_none())
         .ok_or_else(|| AppError::NotFound("page".into()))?;
-    if src.kind != "page" {
+    if !matches!(src.kind.as_str(), "page" | "dashboard") {
         return Err(AppError::Validation(
-            "only ordinary pages can be duplicated; databases and dashboards cannot be copied yet"
-                .into(),
+            "only pages and dashboards can be duplicated; databases cannot be copied yet".into(),
         ));
     }
     let dest = input
@@ -304,18 +476,39 @@ pub fn duplicate(conn: &mut Connection, input: PageDuplicate) -> AppResult<Dupli
         None => src.title.clone(),
     };
     let kids = if input.include_children {
-        repo::page::list_children(&tx, &src.workspace_id, Some(&src.id))?
+        children(&tx, &src.workspace_id, &src.id)?
     } else {
         Vec::new()
     };
-    let (mut count, mut skipped) = (0usize, 0usize);
-    let page = copy_one(&tx, &src, &dest, parent.as_deref(), title, &mut count)?;
-    copy_children(&tx, kids, &dest, &page.id, 1, &mut count, &mut skipped)?;
+    let (mut copies, mut skipped) = (Copies::new(), 0usize);
+    let own_calendar = is_calendar(&tx, &src.id)?;
+    let page = copy_one(
+        &tx,
+        &src,
+        &dest,
+        parent.as_deref(),
+        title,
+        &mut copies,
+        None,
+    )?;
+    // Its events are the pages inside it; they move to the copy.
+    let calendar = own_calendar.then_some((src.id.as_str(), page.id.as_str()));
+    copy_children(
+        &tx,
+        kids,
+        &dest,
+        &page.id,
+        1,
+        &mut copies,
+        &mut skipped,
+        calendar,
+    )?;
+    retarget(&tx, &copies)?;
     tx.commit()?;
     let page = repo::page::get(conn, &page.id)?.unwrap_or(page);
     Ok(Duplicated {
         page,
-        pages: count,
+        pages: copies.len(),
         skipped,
     })
 }

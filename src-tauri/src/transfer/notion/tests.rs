@@ -658,6 +658,7 @@ fn seeded() -> (Connection, String, PathBuf, String) {
             workspace_id: ws.clone(),
             parent_page_id: Some(plan.id.clone()),
             title: Some("Projects".into()),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -667,6 +668,7 @@ fn seeded() -> (Connection, String, PathBuf, String) {
             workspace_id: ws.clone(),
             parent_page_id: Some(plan.id.clone()),
             title: Some("Tasks".into()),
+            ..Default::default()
         },
     )
     .unwrap();

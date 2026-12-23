@@ -134,7 +134,7 @@ pub fn snapshot(conn: &Connection, input: &MapQuery) -> AppResult<MapData> {
         return Err(AppError::NotFound("workspace".into()));
     }
     if overview {
-        let mut stmt=conn.prepare("SELECT s.workspace_id,t.workspace_id,COUNT(DISTINCT r.source_page_id || ':' || r.target_page_id) FROM page_reference r JOIN page s ON s.id=r.source_page_id AND s.deleted_at IS NULL JOIN page t ON t.id=r.target_page_id AND t.deleted_at IS NULL WHERE s.workspace_id!=t.workspace_id GROUP BY s.workspace_id,t.workspace_id")?;
+        let mut stmt=conn.prepare("SELECT s.workspace_id,t.workspace_id,COUNT(DISTINCT r.source_page_id || ':' || r.target_page_id) FROM page_link r JOIN page s ON s.id=r.source_page_id AND s.deleted_at IS NULL JOIN page t ON t.id=r.target_page_id AND t.deleted_at IS NULL WHERE s.workspace_id!=t.workspace_id GROUP BY s.workspace_id,t.workspace_id")?;
         let edges = stmt
             .query_map([], |r| {
                 let a = workspace_node(&r.get::<_, String>(0)?);
@@ -189,7 +189,7 @@ pub fn snapshot(conn: &Connection, input: &MapQuery) -> AppResult<MapData> {
             "s.kind!='record' AND t.kind!='record'"
         };
         let relations = if input.include_records { "1" } else { "0" };
-        conditions.push(format!("p.id IN (WITH RECURSIVE adjacency(a,b) AS (SELECT s.id,t.id FROM page s JOIN page t ON t.id=s.parent_page_id WHERE s.deleted_at IS NULL AND t.deleted_at IS NULL AND {visible} UNION SELECT r.source_page_id,r.target_page_id FROM page_reference r JOIN page s ON s.id=r.source_page_id AND s.deleted_at IS NULL JOIN page t ON t.id=r.target_page_id AND t.deleted_at IS NULL WHERE {visible} UNION SELECT a.page_id,b.page_id FROM db_relation r JOIN db_record a ON a.id=r.from_record_id JOIN db_record b ON b.id=r.to_record_id JOIN page s ON s.id=a.page_id AND s.deleted_at IS NULL JOIN page t ON t.id=b.page_id AND t.deleted_at IS NULL WHERE {relations}), walk(id,depth) AS (SELECT ?,0 UNION SELECT CASE WHEN a=walk.id THEN b ELSE a END,depth+1 FROM adjacency JOIN walk ON a=walk.id OR b=walk.id WHERE depth<?) SELECT id FROM walk)"));
+        conditions.push(format!("p.id IN (WITH RECURSIVE adjacency(a,b) AS (SELECT s.id,t.id FROM page s JOIN page t ON t.id=s.parent_page_id WHERE s.deleted_at IS NULL AND t.deleted_at IS NULL AND {visible} UNION SELECT r.source_page_id,r.target_page_id FROM page_link r JOIN page s ON s.id=r.source_page_id AND s.deleted_at IS NULL JOIN page t ON t.id=r.target_page_id AND t.deleted_at IS NULL WHERE {visible} UNION SELECT a.page_id,b.page_id FROM db_relation r JOIN db_record a ON a.id=r.from_record_id JOIN db_record b ON b.id=r.to_record_id JOIN page s ON s.id=a.page_id AND s.deleted_at IS NULL JOIN page t ON t.id=b.page_id AND t.deleted_at IS NULL WHERE {relations}), walk(id,depth) AS (SELECT ?,0 UNION SELECT CASE WHEN a=walk.id THEN b ELSE a END,depth+1 FROM adjacency JOIN walk ON a=walk.id OR b=walk.id WHERE depth<?) SELECT id FROM walk)"));
         args.push(SqlValue::Text(id.clone()));
         args.push(SqlValue::Integer(input.hops.unwrap_or(1) as i64));
     }
@@ -267,7 +267,7 @@ pub fn snapshot(conn: &Connection, input: &MapQuery) -> AppResult<MapData> {
     let mut truncated = total_nodes > page_ids.len() as i64;
     if !page_ids.is_empty() {
         let ids = placeholders(page_ids.len());
-        let mut references=conn.prepare(&format!("SELECT DISTINCT source_page_id,target_page_id FROM page_reference WHERE source_page_id IN ({ids}) ORDER BY source_page_id,target_page_id LIMIT 20001"))?;
+        let mut references=conn.prepare(&format!("SELECT DISTINCT source_page_id,target_page_id FROM page_link WHERE source_page_id IN ({ids}) ORDER BY source_page_id,target_page_id LIMIT 20001"))?;
         let mut read = 0;
         for row in references.query_map(params_from_iter(page_ids.iter()), |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))

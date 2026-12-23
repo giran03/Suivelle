@@ -4,6 +4,7 @@ import { Icon } from "../../components/Icon";
 import { useWorkspace } from "../../stores/workspace";
 import { modKey } from "../palette/store";
 import { useTemplateGallery } from "../templates/store";
+import { useNewDatabase } from "../database/create/store";
 import { pastePages, usePageClipboard } from "./pageClipboard";
 import { READ_ONLY } from "../../lib/access";
 import { useShortcut } from "../shortcuts/useShortcut";
@@ -57,7 +58,7 @@ export function PagesToolbar() {
   const items: MenuItem[] = menu?.kind === "new" ? [
     { label: "New page", shortcut: "new-page", onSelect: () => void useWorkspace.getState().createPage(null) },
     { label: "New canvas", shortcut: "new-canvas", onSelect: () => void useWorkspace.getState().createCanvas(null) },
-    { label: "New database", shortcut: "new-database", onSelect: () => void useWorkspace.getState().createDatabase(null) },
+    { label: "New database…", shortcut: "new-database", onSelect: () => useNewDatabase.getState().show(null) },
     { label: "New dashboard", shortcut: "new-dashboard", onSelect: () => void useWorkspace.getState().createDashboard(null) },
     { label: "New from template…", shortcut: "new-from-template", separated: true, onSelect: () => useTemplateGallery.getState().show() },
   ] : [

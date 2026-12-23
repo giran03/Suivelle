@@ -8,6 +8,8 @@ use super::content::{self, WriteMode};
 use super::hub;
 use super::Agent;
 use crate::automation::engine::{change_events, Event};
+use crate::dashboards::edit::Edit;
+use crate::dashboards::{self, describe, Layout, SharedFilter, Widget};
 use crate::databases::service::{create_record_in, load_database, load_rows, set_value_in};
 use crate::databases::{Database, RecordCreate, SetValue};
 use crate::domain::{new_id, now, validate_id, validate_title, Page};
@@ -17,7 +19,7 @@ use crate::search;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_OPS: usize = 200;
 
@@ -88,6 +90,176 @@ pub enum Op {
         page_id: String,
         aliases: Vec<String>,
     },
+    /// Adds, changes or removes a dashboard's widgets, or sets its filters. `base_revision` (from
+    /// page_read) is required: the change is refused when the dashboard changed since.
+    UpdateDashboard {
+        page_id: String,
+        base_revision: i64,
+        #[serde(default)]
+        add: Vec<Value>,
+        #[serde(default)]
+        change: Vec<Value>,
+        #[serde(default)]
+        remove: Vec<String>,
+        #[serde(default)]
+        filters: Option<Vec<Value>>,
+    },
+}
+
+/// The widget changes of an [`Op::UpdateDashboard`].
+fn dashboard_edit(
+    add: &[Value],
+    change: &[Value],
+    remove: &[String],
+    filters: &Option<Vec<Value>>,
+) -> Edit {
+    Edit {
+        add: add.to_vec(),
+        change: change.to_vec(),
+        remove: remove.to_vec(),
+        filters: filters.clone(),
+    }
+}
+
+/// What a widget or filter points at: a database (and view of it), or a page.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) enum Target {
+    Database(String),
+    View(String, String),
+    Page(String),
+}
+
+pub(super) fn widget_targets(w: &Widget) -> Vec<Target> {
+    let mut out = Vec::new();
+    out.extend(w.database_id.clone().map(Target::Database));
+    if let (Some(db), Some(view)) = (&w.database_id, &w.view_id) {
+        out.push(Target::View(db.clone(), view.clone()));
+    }
+    out.extend(
+        w.sources
+            .iter()
+            .map(|s| Target::Database(s.database_id.clone())),
+    );
+    let pages = w.page_id.iter().chain(&w.calendar_id).chain(&w.page_ids);
+    out.extend(pages.cloned().map(Target::Page));
+    out
+}
+
+pub(super) fn filter_targets(f: &SharedFilter) -> Vec<Target> {
+    let related = f.value.as_array().into_iter().flatten();
+    f.bindings
+        .keys()
+        .cloned()
+        .chain(related.filter_map(|r| r["databaseId"].as_str().map(String::from)))
+        .map(Target::Database)
+        .collect()
+}
+
+/// Refuses anything a widget or filter newly points at that is not in the actor's reach and in the
+/// dashboard's own workspace.
+fn check_targets(
+    tx: &Connection,
+    actor: &Actor,
+    workspace_id: &str,
+    before: &Layout,
+    after: &Layout,
+) -> AppResult<()> {
+    let page = |id: &str| -> AppResult<()> {
+        if actor.page(tx, id)?.workspace_id != workspace_id {
+            return Err(AppError::NotFound(format!("page {id}")));
+        }
+        Ok(())
+    };
+    let mut new: Vec<Target> = Vec::new();
+    for w in &after.widgets {
+        let had: HashSet<Target> = before
+            .widgets
+            .iter()
+            .find(|b| b.id == w.id)
+            .map(widget_targets)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        new.extend(widget_targets(w).into_iter().filter(|t| !had.contains(t)));
+    }
+    let had: HashSet<Target> = before.filters.iter().flat_map(filter_targets).collect();
+    new.extend(
+        after
+            .filters
+            .iter()
+            .flat_map(filter_targets)
+            .filter(|t| !had.contains(t)),
+    );
+    for target in new {
+        match target {
+            Target::Page(id) => page(&id)?,
+            Target::Database(id) => {
+                let db = load_database(tx, &id)
+                    .map_err(|_| AppError::NotFound(format!("database {id}")))?;
+                page(&db.page_id).map_err(|_| AppError::NotFound(format!("database {id}")))?;
+            }
+            Target::View(db, view) => {
+                let found: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM db_view WHERE id = ?1 AND database_id = ?2)",
+                    params![view, db],
+                    |r| r.get(0),
+                )?;
+                if !found {
+                    return Err(AppError::NotFound(format!("view {view} of database {db}")));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A dashboard before and after a change, for review.
+fn edited(conn: &Connection, page_id: &str, edit: &Edit) -> AppResult<(String, String)> {
+    let now = dashboards::get(conn, page_id)?.layout;
+    let after = dashboards::edit::apply(now.clone(), edit)?;
+    Ok((dashboard_text(conn, &now)?, dashboard_text(conn, &after)?))
+}
+
+/// Every widget and filter with all its settings, so a reviewer sees each thing that changes.
+fn dashboard_text(conn: &Connection, layout: &Layout) -> AppResult<String> {
+    let mut lines = Vec::new();
+    for info in describe::widgets(conn, layout, &|_| true)? {
+        let widget = layout.widgets.iter().find(|w| w.id == info.id);
+        let mut settings = serde_json::to_value(widget).unwrap_or_default();
+        if let Some(o) = settings.as_object_mut() {
+            o.retain(|k, v| !v.is_null() && !matches!(k.as_str(), "id" | "raw"));
+        }
+        lines.push(format!(
+            "{} — {}{}\n    {settings}",
+            if info.title.is_empty() {
+                "Text"
+            } else {
+                &info.title
+            },
+            info.summary,
+            if info.sources.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", info.sources.join(", "))
+            },
+        ));
+    }
+    for f in &layout.filters {
+        // The matching to each database changes what a filter does, so the reviewer sees all of it.
+        let mut settings = serde_json::to_value(f).unwrap_or_default();
+        if let Some(o) = settings.as_object_mut() {
+            o.retain(|k, _| !matches!(k.as_str(), "id" | "raw"));
+        }
+        let mut words = format!("Filter — {}", describe::filter_words(f));
+        for (database, b) in &f.bindings {
+            words.push_str(&format!(
+                "\n    {}",
+                describe::binding_words(conn, database, b)?
+            ));
+        }
+        lines.push(format!("{words}\n    {settings}"));
+    }
+    Ok(lines.join("\n\n"))
 }
 
 /// Who is applying the change.
@@ -251,6 +423,7 @@ pub fn op_name(op: &Op) -> &'static str {
         Op::CreateRecord { .. } => "create_record",
         Op::SetValues { .. } => "set_values",
         Op::SetAliases { .. } => "set_aliases",
+        Op::UpdateDashboard { .. } => "update_dashboard",
     }
 }
 
@@ -331,6 +504,11 @@ fn apply_one(
         } => {
             let page = actor.page(tx, &resolve(keys, page_id)?)?;
             check_unlocked(&page)?;
+            if page.kind == "dashboard" {
+                return Err(AppError::Validation(
+                    "A dashboard holds widgets, not text; use dashboard_update.".into(),
+                ));
+            }
             if page.kind == "database" {
                 return Err(AppError::Validation(
                     "A database's page holds its table; change its records instead.".into(),
@@ -502,6 +680,51 @@ fn apply_one(
             rec.touch(tx, &page.id, "aliases")?;
             content::set_aliases(tx, &page, aliases)?;
         }
+        Op::UpdateDashboard {
+            page_id,
+            base_revision,
+            add,
+            change,
+            remove,
+            filters,
+        } => {
+            let page = actor.page(tx, &resolve(keys, page_id)?)?;
+            check_unlocked(&page)?;
+            if page.kind != "dashboard" {
+                return Err(AppError::Validation("That page is not a dashboard.".into()));
+            }
+            let found = dashboards::get(tx, &page.id)?;
+            if found.unreadable {
+                return Err(AppError::Validation(
+                    "This dashboard could not be read. The user can restore it in the app.".into(),
+                ));
+            }
+            if found.revision != *base_revision {
+                return Err(AppError::Conflict(format!(
+                    "This dashboard changed since it was read (revision {}, not {base_revision}). Read it again.",
+                    found.revision
+                )));
+            }
+            let edit = dashboard_edit(add, change, remove, filters);
+            let after = dashboards::edit::apply(found.layout.clone(), &edit)?;
+            check_targets(tx, actor, &page.workspace_id, &found.layout, &after)?;
+            let stored = dashboards::stored_json(tx, &page.id)?.map(|s| s.0);
+            rec.touch_with(
+                tx,
+                &page.id,
+                "updated",
+                stored.map(|json| format!("layout:{json}")),
+            )?;
+            dashboards::save_in(
+                tx,
+                dashboards::DashboardSave {
+                    page_id: page.id.clone(),
+                    layout: after,
+                    expected_revision: Some(*base_revision),
+                    start_over: false,
+                },
+            )?;
+        }
     }
     Ok(())
 }
@@ -525,6 +748,14 @@ pub fn additive(conn: &Connection, agent_id: &str, ops: &[Op]) -> bool {
     ops.iter().all(|op| match op {
         Op::CreatePage { .. } | Op::CreateRecord { .. } | Op::SetAliases { .. } => true,
         Op::UpdateContent { append: true, .. } => true,
+        // Adding widgets is to a dashboard what appending is to a page.
+        Op::UpdateDashboard {
+            page_id,
+            change,
+            remove,
+            filters,
+            ..
+        } => (change.is_empty() && remove.is_empty() && filters.is_none()) || own(page_id),
         Op::UpdateContent { page_id, .. }
         | Op::RenamePage { page_id, .. }
         | Op::SetValues { page_id, .. } => own(page_id),
@@ -570,7 +801,8 @@ pub fn guarded(conn: &Connection, ops: &[Op]) -> bool {
         | Op::MovePage { page_id, .. }
         | Op::TrashPage { page_id }
         | Op::SetValues { page_id, .. }
-        | Op::SetAliases { page_id, .. } => steering(page_id),
+        | Op::SetAliases { page_id, .. }
+        | Op::UpdateDashboard { page_id, .. } => steering(page_id),
         Op::CreateRecord { .. } => false,
     })
 }
@@ -629,7 +861,8 @@ fn workspace_of(conn: &Connection, actor: &Actor, ops: &[Op]) -> String {
             | Op::MovePage { page_id, .. }
             | Op::TrashPage { page_id }
             | Op::SetValues { page_id, .. }
-            | Op::SetAliases { page_id, .. } => Some(page_id),
+            | Op::SetAliases { page_id, .. }
+            | Op::UpdateDashboard { page_id, .. } => Some(page_id),
             Op::CreatePage {
                 workspace_id: Some(w),
                 ..
@@ -931,6 +1164,35 @@ fn preview(conn: &Connection, op: &Op, detail: bool) -> OpPreview {
             None,
             None,
         ),
+        Op::UpdateDashboard {
+            page_id,
+            add,
+            change,
+            remove,
+            filters,
+            ..
+        } => {
+            let edit = dashboard_edit(add, change, remove, filters);
+            let what: Vec<String> = [
+                ("add", add.len()),
+                ("change", change.len()),
+                ("remove", remove.len()),
+            ]
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(verb, n)| format!("{verb} {n} widget{}", if *n == 1 { "" } else { "s" }))
+            .chain(filters.as_ref().map(|_| "set the filters".to_string()))
+            .collect();
+            // Cannot be worked out once the dashboard has moved on; the summary still says what was asked.
+            let both = detail.then(|| edited(conn, page_id, &edit).ok()).flatten();
+            let (before, after) = both.map_or((None, None), |(b, a)| (Some(b), Some(a)));
+            (
+                format!("Dashboard: {}", what.join(", ")),
+                Some(page_id.clone()),
+                before,
+                after,
+            )
+        }
     };
     OpPreview {
         op: op_name(op).into(),
@@ -1096,7 +1358,8 @@ fn page_of(op: &Op) -> Option<&String> {
         | Op::MovePage { page_id, .. }
         | Op::TrashPage { page_id }
         | Op::SetValues { page_id, .. }
-        | Op::SetAliases { page_id, .. } => Some(page_id),
+        | Op::SetAliases { page_id, .. }
+        | Op::UpdateDashboard { page_id, .. } => Some(page_id),
         _ => None,
     }
 }

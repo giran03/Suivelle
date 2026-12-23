@@ -57,6 +57,7 @@ fn fx() -> Fx {
             workspace_id: ws.id,
             parent_page_id: None,
             title: Some("Tasks".into()),
+            ..Default::default()
         },
     )
     .unwrap();

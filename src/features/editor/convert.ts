@@ -156,6 +156,9 @@ export function blocksToDoc(rows: BlockRow[]): JSONContent {
         case "calendar_event":
           out.push({type:"calendarEvent",attrs:{...attrs,schedule:data}});
           break;
+        case "dashboard":
+          out.push({ type: "dashboard", attrs: { ...attrs, pageId: typeof data.pageId === "string" ? data.pageId : null, height: typeof data.height === "number" ? data.height : null } });
+          break;
         case "table_of_contents":
           out.push({ type: "tableOfContents", attrs });
           break;
@@ -306,6 +309,9 @@ function collect(n: JSONContent, out: Desc[]): void {
       break;
     case "calendarEvent":
       out.push({id:idOf(n),type:"calendar_event",data:n.attrs?.schedule ?? {},children:[]});
+      break;
+    case "dashboard":
+      out.push({ id: idOf(n), type: "dashboard", data: { pageId: n.attrs?.pageId ?? null, height: n.attrs?.height ?? null }, children: [] });
       break;
     case "tableOfContents":
       out.push({ id: idOf(n), type: "table_of_contents", data: {}, children: [] });

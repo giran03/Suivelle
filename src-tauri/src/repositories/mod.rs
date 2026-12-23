@@ -109,10 +109,62 @@ pub mod workspace {
 
 const PAGE_COLS: &str =
     "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind";
+/// SQL that is true for a child page kept out of the page tree because a page's content already
+/// shows it: a calendar or dashboard made inside a page, or an inline database, for as long as some live page
+/// still embeds it. Once nothing does, it shows up in the tree again, so removing the block never
+/// strands events or records. `$p` is the page table's name or alias.
+macro_rules! hidden_child {
+    ($p:literal) => {
+        concat!(
+            "(",
+            $p,
+            ".parent_page_id IS NOT NULL AND (",
+            "(EXISTS(SELECT 1 FROM calendar_collection cc WHERE cc.page_id = ",
+            $p,
+            ".id AND cc.in_sidebar = 0)",
+            " AND EXISTS(SELECT 1 FROM page_reference pr",
+            " JOIN block b ON b.id = pr.source_block_id AND b.type = 'calendar'",
+            " JOIN page s ON s.id = pr.source_page_id AND s.deleted_at IS NULL",
+            " WHERE pr.target_page_id = ",
+            $p,
+            // A block on the calendar or anywhere beneath it does not make the calendar reachable.
+            ".id AND NOT EXISTS(WITH RECURSIVE up(id) AS (SELECT s.id",
+            " UNION SELECT a.parent_page_id FROM page a JOIN up ON a.id = up.id)",
+            " SELECT 1 FROM up WHERE up.id = ",
+            $p,
+            ".id)))",
+            " OR (",
+            $p,
+            ".kind = 'database'",
+            " AND EXISTS(SELECT 1 FROM db_database d WHERE d.page_id = ",
+            $p,
+            ".id AND d.inline = 1)",
+            " AND EXISTS(SELECT 1 FROM page_reference pr",
+            " JOIN block b ON b.id = pr.source_block_id AND b.type = 'database_view'",
+            " JOIN page s ON s.id = pr.source_page_id AND s.deleted_at IS NULL",
+            " WHERE pr.target_page_id = ",
+            $p,
+            ".id))",
+            " OR (",
+            $p,
+            ".kind = 'dashboard'",
+            " AND EXISTS(SELECT 1 FROM dashboard db WHERE db.page_id = ",
+            $p,
+            ".id AND db.in_sidebar = 0)",
+            " AND EXISTS(SELECT 1 FROM page_reference pr",
+            " JOIN block b ON b.id = pr.source_block_id AND b.type = 'dashboard'",
+            " JOIN page s ON s.id = pr.source_page_id AND s.deleted_at IS NULL",
+            " WHERE pr.target_page_id = ",
+            $p,
+            ".id))))"
+        )
+    };
+}
+
 /// Read projection: the stored columns plus the derived live child count.
-const PAGE_SELECT: &str = "id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind,
+const PAGE_SELECT: &str = concat!("id, workspace_id, parent_page_id, title, icon, cover, position, favorite, archived, locked, deleted_at, revision, created_at, updated_at, kind,
     (SELECT COUNT(*) FROM page c WHERE c.parent_page_id = page.id AND c.deleted_at IS NULL AND c.kind <> 'record'
-     AND NOT (c.parent_page_id IS NOT NULL AND EXISTS(SELECT 1 FROM calendar_collection cc WHERE cc.page_id = c.id)))";
+     AND NOT ", hidden_child!("c"), ")");
 
 fn page_row(r: &Row) -> rusqlite::Result<Page> {
     Ok(Page {
@@ -356,10 +408,37 @@ pub mod page {
         let mut stmt = conn.prepare(&format!(
             "SELECT {PAGE_SELECT} FROM page
              WHERE workspace_id = ?1 AND parent_page_id IS ?2 AND deleted_at IS NULL AND kind <> 'record'
-             AND NOT (parent_page_id IS NOT NULL AND EXISTS(SELECT 1 FROM calendar_collection cc WHERE cc.page_id = page.id))
-             ORDER BY position, id"
+             AND NOT {}
+             ORDER BY position, id",
+            hidden_child!("page")
         ))?;
         let rows = stmt.query_map(params![workspace_id, parent], page_row)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Whether the page is a child its parent already shows, so the page tree leaves it out.
+    pub fn is_hidden_child(conn: &Connection, id: &str) -> AppResult<bool> {
+        Ok(conn.query_row(
+            concat!(
+                "SELECT EXISTS(SELECT 1 FROM page WHERE id = ?1 AND ",
+                hidden_child!("page"),
+                ")"
+            ),
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Live inline databases and calendars of a page that `list_children` leaves out, for exports that
+    /// must be complete.
+    pub fn list_hidden_children(conn: &Connection, parent: &str) -> AppResult<Vec<Page>> {
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {PAGE_SELECT} FROM page
+             WHERE parent_page_id = ?1 AND deleted_at IS NULL AND {}
+             ORDER BY position, id",
+            hidden_child!("page")
+        ))?;
+        let rows = stmt.query_map([parent], page_row)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 }

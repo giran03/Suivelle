@@ -9,7 +9,9 @@ const ALLOWED_FONT_HOST: &str = "https://fonts.gstatic.com/";
 fn validate_family(raw: &str) -> AppResult<String> {
     let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if clean.is_empty() || clean.len() > 64 {
-        return Err(AppError::Validation("Invalid Google Font family name.".into()));
+        return Err(AppError::Validation(
+            "Invalid Google Font family name.".into(),
+        ));
     }
     if !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ') {
         return Err(AppError::Validation(
@@ -48,12 +50,17 @@ fn fetch_google_font_ttf(family: &str) -> AppResult<(String, Vec<u8>)> {
         .send()
         .map_err(|e| AppError::Internal(format!("Could not reach Google Fonts: {e}")))?
         .error_for_status()
-        .map_err(|e| AppError::Validation(format!("Font \"{family}\" was not found on Google Fonts: {e}")))?
+        .map_err(|e| {
+            AppError::Validation(format!(
+                "Font \"{family}\" was not found on Google Fonts: {e}"
+            ))
+        })?
         .text()
         .map_err(|e| AppError::Internal(format!("Could not read font stylesheet: {e}")))?;
 
-    let font_url = extract_font_url(&css)
-        .ok_or_else(|| AppError::Validation(format!("No downloadable font file found for \"{family}\".")))?;
+    let font_url = extract_font_url(&css).ok_or_else(|| {
+        AppError::Validation(format!("No downloadable font file found for \"{family}\"."))
+    })?;
 
     let ext = if font_url.ends_with(".woff2") {
         "woff2"
@@ -75,7 +82,9 @@ fn fetch_google_font_ttf(family: &str) -> AppResult<(String, Vec<u8>)> {
         .read_to_end(&mut bytes)
         .map_err(|e| AppError::Internal(format!("Could not read font bytes: {e}")))?;
     if bytes.len() > MAX_FONT_BYTES {
-        return Err(AppError::Validation("Font file exceeds the 16 MB limit.".into()));
+        return Err(AppError::Validation(
+            "Font file exceeds the 16 MB limit.".into(),
+        ));
     }
     Ok((ext.to_string(), bytes))
 }

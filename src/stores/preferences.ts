@@ -171,7 +171,7 @@ export const SHELL_DEFAULTS: ShellChoices = { launchAtStartup: false, startMinim
 export type WindowCornerStyle = "sharp" | "soft" | "round";
 export type WindowControlsStyle = "macos" | "windows";
 export type WindowControlsSide = "left" | "right";
-export type WeekStartPreference = "monday" | "sunday";
+export type WeekStartPreference = "sunday" | "monday" | "saturday";
 export type TimeFormatPreference = "24h" | "12h";
 export type DateFormatPreference = "short" | "iso";
 export type OpenLinksInPreference = "current" | "peek";
@@ -262,14 +262,17 @@ function read(): Saved {
     const canvasZoomPlaceholders = v.canvasZoomPlaceholders === true;
     const canvasOutlineTextLabels = v.canvasOutlineTextLabels === true;
     const spellcheck = v.spellcheck !== false;
-    const weekStart: WeekStartPreference = v.weekStart === "sunday" ? "sunday" : "monday";
+    const weekStart: WeekStartPreference =
+      v.weekStart === "monday" || v.weekStart === "saturday"
+        ? v.weekStart
+        : "sunday";
     const timeFormat: TimeFormatPreference = v.timeFormat === "12h" ? "12h" : "24h";
     const dateFormat: DateFormatPreference = v.dateFormat === "iso" ? "iso" : "short";
     const openLinksIn: OpenLinksInPreference = v.openLinksIn === "peek" ? "peek" : "current";
     const pageGoogleFont = typeof v.pageGoogleFont === "string" && v.pageGoogleFont.trim() ? v.pageGoogleFont.trim() : null;
     return { ...sanitize(v), theme, windowCorners: windowCornersFrom(v), windowControls, windowControlsSide, shell, canvasDoubleClickNote, canvasZoomPlaceholders, canvasOutlineTextLabels, spellcheck, weekStart, timeFormat, dateFormat, openLinksIn, pageGoogleFont };
   } catch {
-    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS, canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null };
+    return { ...defaults(), theme: null, windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", shell: SHELL_DEFAULTS, canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "sunday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null };
   }
 }
 
@@ -330,6 +333,6 @@ export const usePreferences = create<PreferencesState>((set, get) => {
     setDateFormat: (dateFormat) => save({ dateFormat }),
     setOpenLinksIn: (openLinksIn) => save({ openLinksIn }),
     setPageGoogleFont: (pageGoogleFont) => save({ pageGoogleFont }),
-    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "monday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null }),
+    reset: () => save({ ...defaults(), windowCorners: "soft", windowControls: "macos", windowControlsSide: "right", canvasDoubleClickNote: false, canvasZoomPlaceholders: false, canvasOutlineTextLabels: false, spellcheck: true, weekStart: "sunday", timeFormat: "24h", dateFormat: "short", openLinksIn: "current", pageGoogleFont: null }),
   };
 });

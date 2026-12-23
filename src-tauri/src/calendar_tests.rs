@@ -333,3 +333,269 @@ fn split_preserves_earlier_occurrences_and_remaining_count() {
         Some(3)
     );
 }
+
+fn page(c: &mut rusqlite::Connection, w: &str) -> Page {
+    services::page::create(
+        c,
+        PageCreate {
+            workspace_id: w.into(),
+            parent_page_id: None,
+            title: Some("Host".into()),
+            icon: None,
+        },
+    )
+    .unwrap()
+}
+/// Saves a calendar block the way the editor does, and returns the block's id.
+fn embed(c: &mut rusqlite::Connection, host: &str, calendar: &str) -> String {
+    let id = new_id();
+    services::block::apply_batch(
+        c,
+        BlockBatch {
+            page_id: host.into(),
+            upserts: vec![BlockUpsert {
+                id: id.clone(),
+                parent_block_id: None,
+                block_type: "calendar".into(),
+                position: 1.0,
+                data_json: serde_json::json!({"sources":[{"kind":"calendar","pageId":calendar}]})
+                    .to_string(),
+                schema_version: BLOCK_SCHEMA_VERSION,
+            }],
+            delete_ids: vec![],
+        },
+    )
+    .unwrap();
+    id
+}
+fn unembed(c: &mut rusqlite::Connection, host: &str, block: &str) {
+    services::block::apply_batch(
+        c,
+        BlockBatch {
+            page_id: host.into(),
+            upserts: vec![],
+            delete_ids: vec![block.into()],
+        },
+    )
+    .unwrap();
+}
+fn tree(c: &rusqlite::Connection, w: &str, parent: &str) -> Vec<String> {
+    crate::repositories::page::list_children(c, w, Some(parent))
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect()
+}
+
+#[test]
+fn a_calendar_in_a_page_is_hidden_only_while_a_live_page_shows_it() {
+    let (mut c, w, _) = setup();
+    let host = page(&mut c, &w);
+    let cal = create_collection_under(&mut c, &w, "Trip", Some(&host.id)).unwrap();
+    // Its own block lists it, which must not count.
+    assert_eq!(tree(&c, &w, &host.id), std::slice::from_ref(&cal.id));
+
+    let block = embed(&mut c, &host.id, &cal.id);
+    assert!(tree(&c, &w, &host.id).is_empty());
+    assert!(placement(&c, &cal.id).unwrap().hidden);
+
+    unembed(&mut c, &host.id, &block);
+    assert_eq!(tree(&c, &w, &host.id), std::slice::from_ref(&cal.id));
+
+    // Undo hides it again, and a second page showing it keeps it hidden until that page is trashed.
+    let block = embed(&mut c, &host.id, &cal.id);
+    let other = page(&mut c, &w);
+    embed(&mut c, &other.id, &cal.id);
+    unembed(&mut c, &host.id, &block);
+    assert!(tree(&c, &w, &host.id).is_empty());
+    services::page::delete(&mut c, &other.id).unwrap();
+    assert_eq!(tree(&c, &w, &host.id), [cal.id]);
+}
+
+#[test]
+fn a_calendar_moves_to_the_sidebar_and_back_into_a_page() {
+    let (mut c, w, id) = setup();
+    let host = page(&mut c, &w);
+    embed(&mut c, &host.id, &id);
+    assert!(set_placement(&mut c, &id, Some(&host.id)).unwrap().hidden);
+    assert!(tree(&c, &w, &host.id).is_empty());
+    let shown = set_placement(&mut c, &id, None).unwrap();
+    assert!(!shown.hidden && !shown.inline);
+    assert_eq!(tree(&c, &w, &host.id), std::slice::from_ref(&id));
+    let event = write(&mut c, &w, schedule(&id));
+    assert!(set_placement(&mut c, &id, Some(&event.page_id)).is_err());
+    assert!(set_placement(&mut c, &host.id, None).is_err());
+}
+
+#[test]
+fn a_large_workspace_keeps_the_events_in_view() {
+    let (mut c, w, id) = setup();
+    let old: Vec<Save> = (0..5000)
+        .map(|_| {
+            let mut data = schedule(&id);
+            data.start = "2020-01-05".into();
+            data.end = "2020-01-06".into();
+            Save {
+                workspace_id: w.clone(),
+                page_id: None,
+                revision: None,
+                title: "Old".into(),
+                data,
+                split_date: None,
+            }
+        })
+        .collect();
+    let mut old = old.into_iter().peekable();
+    while old.peek().is_some() {
+        import(&mut c, &w, old.by_ref().take(1000).collect()).unwrap();
+    }
+    let current = write(&mut c, &w, schedule(&id));
+    let mut series = schedule(&id);
+    series.start = "2019-03-01".into();
+    series.end = "2019-03-02".into();
+    series.recurrence = Some(Repeat {
+        frequency: "daily".into(),
+        interval: 1,
+        days: vec![],
+        until: None,
+        count: None,
+    });
+    let series = write(&mut c, &w, series);
+    let mut moved = schedule(&id);
+    moved.start = "2027-05-01".into();
+    moved.end = "2027-05-02".into();
+    moved.recurrence = Some(Repeat {
+        frequency: "daily".into(),
+        interval: 1,
+        days: vec![],
+        until: None,
+        count: None,
+    });
+    moved.exceptions = vec![Exception {
+        date: "2027-05-02".into(),
+        cancelled: false,
+        start: Some("2026-10-13".into()),
+        end: Some("2026-10-14".into()),
+    }];
+    let moved = write(&mut c, &w, moved);
+
+    let result = snapshot(&c, &w, "2026-10-13", "2026-10-14").unwrap();
+    assert!(!result.truncated);
+    let mut got: Vec<_> = result.events.iter().map(|e| e.page_id.clone()).collect();
+    let mut want = vec![current.page_id, series.page_id, moved.page_id];
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn a_calendar_never_ends_up_where_the_sidebar_cannot_show_it() {
+    let (mut c, w, _) = setup();
+    let host = page(&mut c, &w);
+    let record = page(&mut c, &w);
+    c.execute("UPDATE page SET kind='record' WHERE id=?1", [&record.id])
+        .unwrap();
+    let made = create_collection_under(&mut c, &w, "From a record", Some(&record.id)).unwrap();
+    assert_eq!(made.parent_page_id, None);
+    assert!(set_placement(&mut c, &made.id, Some(&record.id)).is_err());
+
+    // A block beneath the calendar does not keep it hidden.
+    let cal = create_collection_under(&mut c, &w, "Trip", Some(&host.id)).unwrap();
+    let event = write(&mut c, &w, schedule(&cal.id));
+    let note = services::page::create(
+        &mut c,
+        PageCreate {
+            workspace_id: w.clone(),
+            parent_page_id: Some(event.page_id),
+            title: Some("Notes".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    embed(&mut c, &note.id, &cal.id);
+    assert_eq!(tree(&c, &w, &host.id), std::slice::from_ref(&cal.id));
+}
+
+fn duplicate(c: &mut rusqlite::Connection, id: &str) -> Page {
+    services::duplicate::duplicate(
+        c,
+        services::duplicate::PageDuplicate {
+            id: id.into(),
+            beside: true,
+            include_children: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .page
+}
+
+#[test]
+fn a_copied_page_shares_the_calendar_and_adds_no_events() {
+    let (mut c, w, _) = setup();
+    let host = page(&mut c, &w);
+    let cal = create_collection_under(&mut c, &w, "Trip", Some(&host.id)).unwrap();
+    embed(&mut c, &host.id, &cal.id);
+    write(&mut c, &w, schedule(&cal.id));
+    // Listed in the sidebar or not, it is the page's content that is copied, not the calendar.
+    for in_sidebar in [false, true] {
+        let target = (!in_sidebar).then_some(host.id.as_str());
+        set_placement(&mut c, &cal.id, target).unwrap();
+        let copy = duplicate(&mut c, &host.id);
+        assert!(tree(&c, &w, &copy.id).is_empty());
+        let shown = snapshot(&c, &w, "2026-10-13", "2026-10-14").unwrap();
+        assert_eq!((shown.collections.len(), shown.events.len()), (2, 1));
+    }
+}
+
+#[test]
+fn a_page_copied_to_another_workspace_takes_its_calendar_along() {
+    let (mut c, w, _) = setup();
+    let other = services::workspace::create(
+        &mut c,
+        WorkspaceCreate {
+            name: "Other".into(),
+            icon: None,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let host = page(&mut c, &w);
+    let cal = create_collection_under(&mut c, &w, "Trip", Some(&host.id)).unwrap();
+    write(&mut c, &w, schedule(&cal.id));
+    services::duplicate::duplicate(
+        &mut c,
+        services::duplicate::PageDuplicate {
+            id: host.id,
+            include_children: true,
+            target_workspace_id: Some(other.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let there = snapshot(&c, &other, "2026-10-13", "2026-10-14").unwrap();
+    assert_eq!((there.collections.len(), there.events.len()), (1, 1));
+}
+
+#[test]
+fn duplicating_a_calendar_makes_a_second_one_with_its_own_events() {
+    let (mut c, w, id) = setup();
+    write(&mut c, &w, schedule(&id));
+    let copy = duplicate(&mut c, &id);
+    let shown = snapshot_selected(
+        &c,
+        &w,
+        "2026-10-13",
+        "2026-10-14",
+        Some(vec![copy.id.clone()]),
+        false,
+    )
+    .unwrap();
+    assert_eq!(shown.events.len(), 1);
+    assert_eq!(shown.events[0].data.calendar_id, copy.id);
+    let all = snapshot(&c, &w, "2026-10-13", "2026-10-14").unwrap();
+    assert_eq!((all.collections.len(), all.events.len()), (2, 2));
+    let block = crate::repositories::block::list(&c, &copy.id).unwrap();
+    assert!(block[0].data_json.contains(&copy.id) && !block[0].data_json.contains(&id));
+}

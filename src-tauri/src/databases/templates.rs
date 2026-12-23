@@ -19,38 +19,74 @@ use std::collections::HashMap;
 
 mod overview;
 mod presets;
+pub mod preview;
+mod recipe;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateInfo {
     pub id: &'static str,
     pub name: &'static str,
     pub blurb: &'static str,
     /// The databases it creates, in order.
-    pub databases: &'static [&'static str],
+    pub databases: Vec<&'static str>,
+    /// Which shelf of the gallery it is on: "work", "life" or "pages".
+    pub category: &'static str,
+    pub icon: &'static str,
+    pub tone: &'static str,
+    /// It also makes a dashboard.
+    pub dashboard: bool,
+    /// The calendar it makes, if any.
+    pub calendar: Option<&'static str>,
+    /// A page to write in, with no databases, which can also fill a page that is still empty.
+    pub page_only: bool,
+}
+
+/// A starter written in Rust, as listed before its extras.
+struct Starter {
+    id: &'static str,
+    name: &'static str,
+    blurb: &'static str,
+    databases: &'static [&'static str],
 }
 
 /// The starters shown in the gallery: the project setups, then the everyday ones.
 pub fn all() -> Vec<TemplateInfo> {
-    TEMPLATES.iter().chain(presets::PRESETS).cloned().collect()
+    let written = TEMPLATES.iter().chain(presets::PRESETS).map(|s| {
+        let info = TemplateInfo {
+            id: s.id,
+            name: s.name,
+            blurb: s.blurb,
+            databases: s.databases.to_vec(),
+            category: "work",
+            icon: icon_for(s.id),
+            tone: "blue",
+            ..Default::default()
+        };
+        match recipe::extra(s.id) {
+            Some(r) => info.with(r),
+            None => info,
+        }
+    });
+    written.chain(recipe::infos()).collect()
 }
 
-const TEMPLATES: &[TemplateInfo] = &[
-    TemplateInfo {
+const TEMPLATES: &[Starter] = &[
+    Starter {
         id: "project_manager",
         name: "Project Manager",
         blurb:
             "Projects, milestones, sprints and tasks with subtasks, dependencies, live progress, canvas, intake form and pivot summary.",
         databases: &["Projects", "Milestones", "Sprints", "Tasks"],
     },
-    TemplateInfo {
+    Starter {
         id: "task_tracker",
         name: "Task Tracker",
         blurb:
             "One Tasks database with subtasks, dependencies, board, calendar, timeline, canvas, quick-add form and pivot summary.",
         databases: &["Tasks"],
     },
-    TemplateInfo {
+    Starter {
         id: "software_project",
         name: "Software Project",
         blurb:
@@ -61,20 +97,20 @@ const TEMPLATES: &[TemplateInfo] = &[
 
 fn icon_for(id: &str) -> &'static str {
     match id {
-        "project_manager" => "icon:timeline",
-        "task_tracker" => "icon:todo",
-        "software_project" => "icon:code",
-        "reading_list" => "icon:bullet",
-        "crm" => "icon:mail",
-        "content_calendar" => "icon:calendar",
-        "expense_tracker" => "icon:chart",
-        "job_search" => "icon:todo",
-        "inventory" => "icon:layers",
-        "recipes" => "icon:image",
-        "meeting_notes" => "icon:clock",
-        "habit_tracker" => "icon:todo",
-        "goals_okrs" => "icon:timeline",
-        _ => "icon:page",
+        "project_manager" => "timeline",
+        "task_tracker" => "todo",
+        "software_project" => "code",
+        "reading_list" => "bullet",
+        "crm" => "mail",
+        "content_calendar" => "calendar",
+        "expense_tracker" => "chart",
+        "job_search" => "todo",
+        "inventory" => "layers",
+        "recipes" => "image",
+        "meeting_notes" => "clock",
+        "habit_tracker" => "todo",
+        "goals_okrs" => "timeline",
+        _ => "page",
     }
 }
 
@@ -87,6 +123,13 @@ pub struct TemplateCreate {
     /// Fill the databases with a few example records.
     #[serde(default = "yes")]
     pub sample_data: bool,
+    /// Fill this page, which must still be empty, in place of making a new one. Only for starters
+    /// that are a page to write in.
+    #[serde(default)]
+    pub into_page_id: Option<String>,
+    /// The IANA zone of example calendar events.
+    #[serde(default)]
+    pub timezone: Option<String>,
 }
 
 fn yes() -> bool {
@@ -99,6 +142,8 @@ pub struct TemplateResult {
     /// The page that holds the new databases.
     pub page_id: String,
     pub database_page_ids: Vec<String>,
+    pub calendar_page_id: Option<String>,
+    pub dashboard_page_id: Option<String>,
 }
 
 fn bad<T>(msg: impl Into<String>) -> AppResult<T> {
@@ -146,6 +191,7 @@ struct Builder<'a> {
     root: String,
     today: NaiveDate,
     sample: bool,
+    timezone: String,
 }
 
 fn options(list: &[(&str, &str, &str)]) -> Value {
@@ -173,6 +219,7 @@ impl Builder<'_> {
                 workspace_id: self.ws.clone(),
                 parent_page_id: Some(self.root.clone()),
                 title: Some(title.into()),
+                ..Default::default()
             },
         )?;
         let mut db = Db {
@@ -990,13 +1037,28 @@ pub fn create_from_template(
             _ => return Err(AppError::NotFound("parent page".into())),
         }
     }
+    if let Some(id) = &input.into_page_id {
+        validate_id(id, "page")?;
+        let Some(r) = recipe::find(info.id).filter(|_| info.page_only) else {
+            return bad("This template makes its own pages. Create it as a new page instead.");
+        };
+        crate::services::duplicate::clear_blank_page(&tx, id, &input.workspace_id)?;
+        recipe::write_page(&builder(&tx, &input, id.clone()), r)?;
+        tx.commit()?;
+        return Ok(TemplateResult {
+            page_id: id.clone(),
+            database_page_ids: vec![],
+            calendar_page_id: None,
+            dashboard_page_id: None,
+        });
+    }
     let now_s = now();
     let root = Page {
         id: new_id(),
         workspace_id: input.workspace_id.clone(),
         parent_page_id: input.parent_page_id.clone(),
         title: info.name.into(),
-        icon: Some(icon_for(info.id).into()),
+        icon: Some(format!("icon:{}", info.icon)),
         cover: None,
         position: repo::page::next_position(
             &tx,
@@ -1016,25 +1078,46 @@ pub fn create_from_template(
     repo::page::insert(&tx, &root)?;
     search::index::upsert_page(&tx, &root)?;
 
-    let b = Builder {
-        tx: &tx,
-        ws: input.workspace_id.clone(),
-        root: root.id.clone(),
-        today: chrono::Local::now().date_naive(),
-        sample: input.sample_data,
+    let b = builder(&tx, &input, root.id.clone());
+    let recipe = recipe::find(info.id);
+    let database_page_ids = match (info.id, recipe) {
+        ("task_tracker", _) => build_task_tracker(&b)?,
+        ("project_manager", _) => build_project_manager(&b, false)?,
+        ("software_project", _) => build_project_manager(&b, true)?,
+        (_, Some(r)) => recipe::build(&b, r)?,
+        (other, None) => presets::build_preset(&b, other)?,
     };
-    let database_page_ids = match info.id {
-        "task_tracker" => build_task_tracker(&b)?,
-        "project_manager" => build_project_manager(&b, false)?,
-        "software_project" => build_project_manager(&b, true)?,
-        other => presets::build_preset(&b, other)?,
-    };
-    overview::write(&b, info.id, &database_page_ids)?;
-    tx.commit()?;
-    Ok(TemplateResult {
+    let mut made = TemplateResult {
         page_id: root.id,
         database_page_ids,
-    })
+        calendar_page_id: None,
+        dashboard_page_id: None,
+    };
+    if let Some(r) = recipe.or_else(|| recipe::extra(info.id)) {
+        (made.calendar_page_id, made.dashboard_page_id) =
+            recipe::finish(&b, r, &made.database_page_ids)?;
+    }
+    match recipe.filter(|_| info.page_only) {
+        Some(r) => recipe::write_page(&b, r)?,
+        None => overview::write(&b, info.id, &made)?,
+    }
+    tx.commit()?;
+    Ok(made)
+}
+
+fn builder<'a>(tx: &'a Connection, input: &TemplateCreate, root: String) -> Builder<'a> {
+    Builder {
+        tx,
+        ws: input.workspace_id.clone(),
+        root,
+        today: chrono::Local::now().date_naive(),
+        sample: input.sample_data,
+        timezone: input
+            .timezone
+            .clone()
+            .filter(|z| z.parse::<chrono_tz::Tz>().is_ok())
+            .unwrap_or_else(|| "UTC".into()),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1075,6 +1158,7 @@ pub(crate) fn build_agent_hub(
         root: root.into(),
         today: chrono::Local::now().date_naive(),
         sample: false,
+        timezone: "UTC".into(),
     };
     let mut m = b.database("Memory")?;
     b.prop(&mut m, "Kind", "select", options(&MEMORY_KINDS))?;

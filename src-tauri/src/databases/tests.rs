@@ -1,5 +1,6 @@
 use super::calc;
 use super::previews;
+use super::service;
 use super::service::*;
 use super::templates;
 use super::*;
@@ -33,6 +34,7 @@ fn new_db(conn: &mut Connection, ws: &Workspace) -> DatabaseDetail {
             workspace_id: ws.id.clone(),
             parent_page_id: None,
             title: Some("Tasks".into()),
+            ..Default::default()
         },
     )
     .unwrap()
@@ -2127,6 +2129,7 @@ fn project_and_tasks(conn: &mut Connection, ws: &Workspace) -> (DatabaseDetail, 
             workspace_id: ws.id.clone(),
             parent_page_id: None,
             title: Some("Projects".into()),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -3031,6 +3034,7 @@ fn in_range(
                 property_id: p.id.clone(),
                 from: from.map(String::from),
                 to: to.map(String::from),
+                all_records: false,
             }),
         },
     )?;
@@ -3199,6 +3203,8 @@ fn from_template(
             parent_page_id: None,
             template: id.into(),
             sample_data: sample,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap()
@@ -3468,6 +3474,8 @@ fn other_templates_and_options() {
             parent_page_id: Some(parent.clone()),
             template: "task_tracker".into(),
             sample_data: false,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap();
@@ -3511,6 +3519,8 @@ fn bad_template_requests_create_nothing() {
                 parent_page_id: parent.map(String::from),
                 template: template.into(),
                 sample_data: true,
+                into_page_id: None,
+                timezone: None,
             },
         )
     };
@@ -3593,6 +3603,7 @@ fn chart(conn: &Connection, db: &DatabaseDetail, view: &DbView) -> ChartData {
             view_id: Some(view.id.clone()),
             chart: None,
             filter: None,
+            goal: None,
         },
     )
     .unwrap()
@@ -3748,6 +3759,7 @@ fn charts_bucket_dates_and_follow_filters() {
             view_id: Some(v2.id.clone()),
             chart: None,
             filter: Some(filter(&s.status, "=", json!(opt(&s.status, "Won")))),
+            goal: None,
         },
     )
     .unwrap();
@@ -3761,6 +3773,7 @@ fn charts_bucket_dates_and_follow_filters() {
             view_id: None,
             chart: Some(spec("bar", Some(&s.team), "count", None)),
             filter: None,
+            goal: None,
         },
     )
     .unwrap();
@@ -5206,6 +5219,8 @@ fn pivot_respects_the_view_filter_and_validates() {
 }
 
 mod datafix_cases;
+mod inline_cases;
+mod template_cases;
 
 #[test]
 fn every_starter_builds_with_and_without_sample_data() {
@@ -5214,7 +5229,7 @@ fn every_starter_builds_with_and_without_sample_data() {
     assert!(all.len() >= 13, "the everyday starters are listed");
     let ids: std::collections::HashSet<_> = all.iter().map(|t| t.id).collect();
     assert_eq!(ids.len(), all.len(), "starter ids are unique");
-    for info in &all {
+    for info in all.iter().filter(|t| !t.page_only) {
         let sampled = from_template(&mut conn, &ws, info.id, true);
         let bare = from_template(&mut conn, &ws, info.id, false);
         assert_eq!(
@@ -5223,7 +5238,7 @@ fn every_starter_builds_with_and_without_sample_data() {
             "{}",
             info.id
         );
-        for (page, name) in sampled.database_page_ids.iter().zip(info.databases) {
+        for (page, name) in sampled.database_page_ids.iter().zip(&info.databases) {
             let d = detail_of(&conn, page);
             assert_eq!(d.page.title, *name, "{}", info.id);
             assert!(!d.views.is_empty());
@@ -5250,6 +5265,13 @@ fn every_starter_builds_with_and_without_sample_data() {
                     "{} links to every database",
                     info.id
                 );
+            }
+            // A starter with a dashboard shows that; the live views stand in where there is none.
+            if let Some(dashboard) = &result.dashboard_page_id {
+                assert!(blocks
+                    .iter()
+                    .any(|b| b.block_type == "dashboard" && b.data_json.contains(dashboard)));
+                continue;
             }
             let embeds: Vec<_> = blocks
                 .iter()
@@ -5567,4 +5589,130 @@ fn delete_board_and_delete_view_clean_fts_and_canvas_orphans() {
         )
         .unwrap();
     assert_eq!((v_thread_left, v_state_left), (0, 0));
+}
+
+/// Every point of every kind of axis lists exactly the records it counts, page by page.
+#[test]
+fn the_records_behind_a_chart_point_are_the_ones_it_counted() {
+    let mut s = sales();
+    let done = add(&mut s.conn, &s.db, "Signed", "checkbox", None);
+    // A second record set over two years, some with a time of day.
+    for (i, day) in ["2025-12-28", "2026-01-01T09:30", "2026-03-02"]
+        .iter()
+        .enumerate()
+    {
+        rec(
+            &mut s.conn,
+            &s.db,
+            &format!("G{i}"),
+            json!({ done.id.clone(): i % 2 == 0, s.when.id.clone(): { "start": day } }),
+        );
+    }
+    let props = service::load_properties(&s.conn, &s.db.database.id).unwrap();
+    let of_type = |t: &str| props.iter().find(|p| p.property_type == t);
+    let created = of_type("created_time")
+        .cloned()
+        .unwrap_or_else(|| add(&mut s.conn, &s.db, "Created", "created_time", None));
+    let updated = add(&mut s.conn, &s.db, "Updated", "updated_time", None);
+
+    let mut specs = vec![spec("kpi", None, "count", None)];
+    specs.push(spec("kpi", None, "sum", Some(&s.amount)));
+    for x in [&s.status, &s.team, &done] {
+        specs.push(spec("bar", Some(x), "count", None));
+        let mut split = spec("bar", Some(x), "sum", Some(&s.amount));
+        split.group_property_id = Some(if x.id == done.id {
+            s.status.id.clone()
+        } else {
+            done.id.clone()
+        });
+        specs.push(split);
+    }
+    for x in [&s.when, &created, &updated] {
+        for bucket in ["day", "week", "month", "year"] {
+            let mut sp = spec("line", Some(x), "count", None);
+            sp.bucket = Some(bucket.into());
+            specs.push(sp);
+        }
+    }
+    let narrow = filter(&s.amount, "is_not_empty", Value::Null);
+    let goal = filter(&s.status, "=", json!(opt(&s.status, "Won")));
+    for chart in specs {
+        for scope in [None, Some(narrow.clone())] {
+            let data = charts::data(
+                &s.conn,
+                &ChartQuery {
+                    database_id: s.db.database.id.clone(),
+                    view_id: None,
+                    chart: Some(chart.clone()),
+                    filter: scope.clone(),
+                    goal: Some(goal.clone()),
+                },
+            )
+            .unwrap();
+            let ask =
+                |point: Option<ChartKey>, goal: Option<FilterNode>, cursor: Option<String>| {
+                    charts::records(
+                        &s.conn,
+                        &ChartRecordsQuery {
+                            database_id: s.db.database.id.clone(),
+                            view_id: None,
+                            chart: chart.clone(),
+                            filter: scope.clone(),
+                            point,
+                            goal,
+                            cursor,
+                            limit: Some(2),
+                        },
+                    )
+                    .unwrap()
+                };
+            let mut met = 0;
+            for p in &data.points {
+                let key = || {
+                    Some(ChartKey {
+                        x: p.x.clone(),
+                        group: p.group.clone(),
+                    })
+                };
+                let first = ask(key(), None, None);
+                assert_eq!(first.total, Some(p.count), "{chart:?} {p:?}");
+                let mut ids: Vec<String> = first.rows.iter().map(|r| r.id.clone()).collect();
+                let mut next = first.next_cursor;
+                while let Some(c) = next {
+                    let page = ask(key(), None, Some(c));
+                    assert_eq!(page.total, None);
+                    ids.extend(page.rows.iter().map(|r| r.id.clone()));
+                    next = page.next_cursor;
+                }
+                let unique: std::collections::HashSet<&String> = ids.iter().collect();
+                assert_eq!((ids.len(), unique.len()), (p.count as usize, ids.len()));
+                met += ask(key(), Some(goal.clone()), None).total.unwrap();
+            }
+            assert_eq!(data.met, Some(met), "{chart:?}");
+            assert_eq!(ask(None, None, None).total, Some(data.records));
+            assert_eq!(ask(None, Some(goal.clone()), None).total, data.met);
+        }
+    }
+}
+
+#[test]
+fn a_goal_on_a_deleted_property_gives_no_done_count() {
+    let s = sales();
+    let gone = FilterNode::Leaf {
+        property_id: new_id(),
+        operator: "=".into(),
+        value: json!(true),
+    };
+    let d = charts::data(
+        &s.conn,
+        &ChartQuery {
+            database_id: s.db.database.id.clone(),
+            view_id: None,
+            chart: Some(spec("kpi", None, "count", None)),
+            filter: None,
+            goal: Some(gone),
+        },
+    )
+    .unwrap();
+    assert_eq!((d.records, d.met), (6, None));
 }

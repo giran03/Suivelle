@@ -1182,6 +1182,8 @@ fn database_csv_is_complete_readable_and_safe() {
             parent_page_id: None,
             template: "task_tracker".into(),
             sample_data: true,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap();
@@ -1314,6 +1316,8 @@ fn rich_workspace() -> (Connection, String, PathBuf) {
             parent_page_id: None,
             template: "project_manager".into(),
             sample_data: true,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap();
@@ -1400,6 +1404,8 @@ fn rich_workspace() -> (Connection, String, PathBuf) {
             workspace_id: ws.clone(),
             parent_page_id: None,
             title: Some("Overview".into()),
+            layout: None,
+            inline: None,
         },
     )
     .unwrap();
@@ -1410,8 +1416,10 @@ fn rich_workspace() -> (Connection, String, PathBuf) {
             page_id: dash.page.id.clone(),
             layout: crate::dashboards::Layout {
                 widgets: vec![serde_json::from_value(json!({ "id": "w1", "type": "linked_view", "x": 0, "y": 0, "w": 6, "h": 4, "databaseId": detail.database.id, "viewId": view_id })).unwrap()],
-                filters: vec![],
+                ..Default::default()
             },
+            expected_revision: None,
+            start_over: false,
         },
     )
     .unwrap();
@@ -1427,7 +1435,8 @@ fn a_workspace_archive_round_trips_into_another_workspace() {
         counts.databases >= 3
             && counts.records > 5
             && counts.attachments == 1
-            && counts.dashboards == 1,
+            // The starter's own dashboard and the one made beside it.
+            && counts.dashboards == 2,
         "{counts:?}"
     );
     assert!(!dest.with_extension("part").exists());
@@ -2218,6 +2227,8 @@ fn canvas_layouts_survive_an_archive_round_trip_with_new_record_ids() {
             parent_page_id: None,
             template: "task_tracker".into(),
             sample_data: true,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap();
@@ -2292,7 +2303,7 @@ fn canvas_layouts_survive_an_archive_round_trip_with_new_record_ids() {
     let new_view: String = target
         .query_row(
             "SELECT v.id FROM db_view v JOIN db_database d ON d.id = v.database_id JOIN page p ON p.id = d.page_id
-             WHERE v.type = 'canvas' AND p.workspace_id = ?1",
+             WHERE v.type = 'canvas' AND v.name = 'Board of ideas' AND p.workspace_id = ?1",
             [&imported.workspace.id],
             |r| r.get(0),
         )
@@ -2413,6 +2424,8 @@ fn view_csv_follows_the_views_filter_sort_and_visible_columns() {
             parent_page_id: None,
             template: "task_tracker".into(),
             sample_data: true,
+            into_page_id: None,
+            timezone: None,
         },
     )
     .unwrap();
@@ -2473,4 +2486,259 @@ fn view_csv_follows_the_views_filter_sort_and_visible_columns() {
     assert_eq!(titles, sorted);
     assert!(!back.rows.is_empty());
     assert!(export::view_csv(&conn, &page, "nope").is_err());
+}
+
+#[test]
+fn an_inline_database_stays_inline_through_an_archive_and_is_part_of_its_page_export() {
+    let (mut conn, ws, store) = workspace();
+    let host = services::page::create(
+        &mut conn,
+        PageCreate {
+            workspace_id: ws.clone(),
+            parent_page_id: None,
+            title: Some("Host".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    let made = crate::databases::service::create_database(
+        &mut conn,
+        crate::databases::DatabaseCreate {
+            workspace_id: ws.clone(),
+            parent_page_id: Some(host.id.clone()),
+            title: Some("Inside".into()),
+            inline: true,
+            starter: Some("tasks".into()),
+        },
+    )
+    .unwrap();
+    let mut block = Blk::new("database_view");
+    block.target = Some(made.page.id.clone());
+    services::block::apply_batch(
+        &mut conn,
+        crate::domain::BlockBatch {
+            page_id: host.id.clone(),
+            upserts: flatten(&[block]),
+            delete_ids: vec![],
+        },
+    )
+    .unwrap();
+    let hidden = repo::page::list_hidden_children(&conn, &host.id).unwrap();
+    assert_eq!(hidden.len(), 1, "exports still find it");
+
+    let path = store.join("inline.zip");
+    archive::export_workspace(&conn, &store, &ws, &path).unwrap();
+    let (mut dest, dest_ws, dest_store) = workspace();
+    let staged = import::stage_archive(&path).unwrap();
+    import::apply(&mut dest, &dest_store, &dest_ws, &staged, &HashMap::new()).unwrap();
+    let (id, parent): (String, String) = dest
+        .query_row(
+            "SELECT id, parent_page_id FROM page WHERE kind = 'database'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!(repo::page::is_hidden_child(&dest, &id).unwrap());
+    assert!(repo::page::list_children(&dest, &dest_ws, Some(&parent))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_calendar_hidden_in_a_page_travels_with_exports() {
+    let (mut conn, ws, store) = workspace();
+    let host = services::page::create(
+        &mut conn,
+        PageCreate {
+            workspace_id: ws.clone(),
+            parent_page_id: None,
+            title: Some("Trip".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    let cal =
+        crate::calendar::create_collection_under(&mut conn, &ws, "Plans", Some(&host.id)).unwrap();
+    services::block::apply_batch(
+        &mut conn,
+        crate::domain::BlockBatch {
+            page_id: host.id.clone(),
+            upserts: vec![crate::domain::BlockUpsert {
+                id: crate::domain::new_id(),
+                parent_block_id: None,
+                block_type: "calendar".into(),
+                position: 1.0,
+                data_json: serde_json::json!({"sources":[{"kind":"calendar","pageId":cal.id}]})
+                    .to_string(),
+                schema_version: crate::domain::BLOCK_SCHEMA_VERSION,
+            }],
+            delete_ids: vec![],
+        },
+    )
+    .unwrap();
+    let data:crate::calendar::Schedule=serde_json::from_value(serde_json::json!({"calendarId":cal.id,"start":"2026-10-13","end":"2026-10-14","allDay":true,"timezone":"UTC","recurrence":null,"reminders":[30]})).unwrap();
+    crate::calendar::save(
+        &mut conn,
+        crate::calendar::Save {
+            workspace_id: ws.clone(),
+            page_id: None,
+            revision: None,
+            title: "Flight".into(),
+            data,
+            split_date: None,
+        },
+    )
+    .unwrap();
+    assert!(repo::page::is_hidden_child(&conn, &cal.id).unwrap());
+
+    // Exporting the page brings the calendar and its event along.
+    let out = temp();
+    let written = export::export_page_folder(&conn, &store, &host.id, "markdown", &out).unwrap();
+    assert_eq!(written.files, 3, "the page, its calendar and the event");
+
+    let path = store.join("trip.zip");
+    archive::export_workspace(&conn, &store, &ws, &path).unwrap();
+    let (mut dest, dest_ws, dest_store) = workspace();
+    let staged = import::stage_archive(&path).unwrap();
+    import::apply(&mut dest, &dest_store, &dest_ws, &staged, &HashMap::new()).unwrap();
+    let snapshot = crate::calendar::snapshot(&dest, &dest_ws, "2026-10-13", "2026-10-13").unwrap();
+    assert_eq!(snapshot.events.len(), 1);
+    assert_eq!(snapshot.events[0].data.reminders, [30]);
+    assert_eq!(snapshot.collections.len(), 1);
+    assert!(repo::page::is_hidden_child(&dest, &snapshot.collections[0].id).unwrap());
+}
+
+#[test]
+fn a_dashboard_in_a_page_is_summarised_in_exports_and_remapped_by_archives() {
+    use crate::dashboards;
+    let (mut conn, ws, store) = workspace();
+    let detail = crate::databases::service::create_database(
+        &mut conn,
+        crate::databases::DatabaseCreate {
+            workspace_id: ws.clone(),
+            title: Some("Tasks".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let record = crate::databases::service::create_record(
+        &mut conn,
+        crate::databases::RecordCreate {
+            template_id: None,
+            database_id: detail.database.id.clone(),
+            title: Some("Atlas".into()),
+            values: Default::default(),
+        },
+    )
+    .unwrap();
+    let host = services::page::create(
+        &mut conn,
+        crate::domain::PageCreate {
+            workspace_id: ws.clone(),
+            parent_page_id: None,
+            title: Some("Home".into()),
+            icon: None,
+        },
+    )
+    .unwrap();
+    let (db, view) = (&detail.database.id, &detail.views[0].id);
+    let title = &detail.properties[0].id;
+    let layout: dashboards::Layout = serde_json::from_value(json!({
+        "widgets": [
+            { "id": "n", "type": "chart", "x": 0, "y": 0, "w": 3, "h": 2, "title": "Open items", "databaseId": db, "chart": { "chartType": "kpi" } },
+            { "id": "t", "type": "text", "x": 3, "y": 0, "w": 3, "h": 2, "text": "Read me first" },
+            { "id": "u", "type": "upcoming", "x": 0, "y": 2, "w": 6, "h": 4, "databaseId": db, "propertyIds": [title], "sources": [{ "databaseId": db }] },
+            { "id": "p", "type": "page", "x": 6, "y": 0, "w": 6, "h": 4, "pageId": host.id },
+            { "id": "v", "type": "linked_view", "x": 6, "y": 4, "w": 6, "h": 4, "databaseId": db, "viewId": view }
+        ],
+        "filters": [{ "id": "f", "propertyName": "Project", "type": "relation",
+            "value": [{ "id": record.id, "title": "Atlas", "databaseId": db }],
+            "bindings": { db.clone(): { "propertyId": title } } }]
+    }))
+    .unwrap();
+    let dash = dashboards::create(
+        &mut conn,
+        dashboards::DashboardCreate {
+            workspace_id: ws.clone(),
+            parent_page_id: Some(host.id.clone()),
+            title: Some("Overview".into()),
+            layout: Some(layout),
+            inline: Some(true),
+        },
+    )
+    .unwrap();
+    services::block::create(
+        &mut conn,
+        crate::domain::BlockCreate {
+            page_id: host.id.clone(),
+            parent_block_id: None,
+            block_type: "dashboard".into(),
+            data_json: Some(json!({ "pageId": dash.page.id }).to_string()),
+            after_block_id: None,
+        },
+    )
+    .unwrap();
+
+    for format in ["markdown", "html"] {
+        let out = temp();
+        export::export_page_folder(&conn, &store, &host.id, format, &out).unwrap();
+        let ext = if format == "html" { "html" } else { "md" };
+        let text =
+            std::fs::read_to_string(out.join(format!("Home {}.{ext}", host.id.replace('-', ""))))
+                .unwrap();
+        for wanted in [
+            "Dashboard: Overview",
+            "Open items",
+            "Now: 1",
+            "Read me first",
+            "Tasks",
+        ] {
+            assert!(text.contains(wanted), "{format} {wanted}: {text}");
+        }
+        // The dashboard kept inside the page gets its own summary file too.
+        assert!(out
+            .join(format!("Home {}", host.id.replace('-', "")))
+            .join(format!("Overview {}.{ext}", dash.page.id.replace('-', "")))
+            .is_file());
+    }
+
+    let dest = temp().join("w.zip");
+    archive::export_workspace(&conn, &store, &ws, &dest).unwrap();
+    let (mut conn2, ws2, store2) = workspace();
+    let staged = import::stage_archive(&dest).unwrap();
+    let res = import::apply(&mut conn2, &store2, &ws2, &staged, &HashMap::new()).unwrap();
+    assert!(res.warnings.is_empty(), "{:?}", res.warnings);
+    let new_dash: String = conn2
+        .query_row("SELECT page_id FROM dashboard", [], |r| r.get(0))
+        .unwrap();
+    let placed = dashboards::placement(&conn2, &new_dash).unwrap();
+    assert!(placed.inline && placed.hidden);
+    let stored = dashboards::stored_json(&conn2, &new_dash)
+        .unwrap()
+        .unwrap()
+        .0;
+    for old in [db, view, title, &record.id, &host.id] {
+        assert!(
+            !stored.contains(old.as_str()),
+            "{old} was not remapped: {stored}"
+        );
+    }
+    let got = dashboards::get(&conn2, &new_dash).unwrap().layout;
+    let new_db: String = conn2
+        .query_row("SELECT id FROM db_database", [], |r| r.get(0))
+        .unwrap();
+    let new_record: String = conn2
+        .query_row("SELECT id FROM db_record", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(got.filters[0].value[0]["id"], new_record.as_str());
+    assert_eq!(got.filters[0].value[0]["databaseId"], new_db.as_str());
+    assert!(got.filters[0].bindings.contains_key(&new_db));
+    let found: i64 = conn2
+        .query_row(
+            "SELECT COUNT(*) FROM search_fts WHERE search_fts MATCH 'first'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(found, 1);
 }

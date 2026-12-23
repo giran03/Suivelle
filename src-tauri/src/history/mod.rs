@@ -14,7 +14,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::domain::{new_id, now, validate_id, Block, BlockBatch, BlockUpsert};
+use crate::dashboards;
+use crate::domain::{new_id, now, validate_id, Block, BlockBatch, BlockUpsert, Page};
 use crate::errors::{AppError, AppResult};
 use crate::repositories as repo;
 use crate::search;
@@ -22,6 +23,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -100,11 +102,99 @@ fn collect(conn: &Connection, page_id: &str) -> AppResult<Snapshot> {
             schema_version: b.schema_version,
         })
         .collect();
+    if page.kind == "dashboard" {
+        blocks = dashboard_blocks(conn, page_id)?;
+    }
     blocks.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Snapshot {
         title: page.title,
         blocks,
     })
+}
+
+/// A dashboard's widgets and filters stand in for blocks, so its versions are stored, compared and
+/// shown like any page's. Their types carry a prefix that sets them apart from real blocks.
+const WIDGET: &str = "widget:";
+const FILTER: &str = "filter:";
+const SETTINGS: &str = "dashboard:settings";
+/// A stored layout that could not be read, kept whole.
+const RAW: &str = "dashboard:unreadable";
+
+fn dashboard_blocks(conn: &Connection, page_id: &str) -> AppResult<Vec<SnapBlock>> {
+    let Some((json, _)) = dashboards::stored_json(conn, page_id)? else {
+        return Ok(vec![]);
+    };
+    let block = |id: &str, block_type: String, position: f64, data_json: String| SnapBlock {
+        id: id.into(),
+        parent_block_id: None,
+        block_type,
+        position,
+        data_json,
+        schema_version: 1,
+    };
+    let stored: Value = serde_json::from_str(&json).unwrap_or_default();
+    let Some(layout) = dashboards::from_stored(&stored) else {
+        return Ok(vec![block("unreadable", RAW.into(), 0.0, json)]);
+    };
+    // The stored form, so a widget this version cannot read survives a restore too.
+    let mut stored = dashboards::to_stored(&layout)?;
+    let mut out = Vec::new();
+    for (list, prefix) in [("filters", FILTER), ("widgets", WIDGET)] {
+        let items = stored[list].take();
+        for (i, item) in items.as_array().into_iter().flatten().enumerate() {
+            let n = |k: &str| item[k].as_f64().unwrap_or_default();
+            let position = if prefix == WIDGET {
+                n("y") * 100.0 + n("x")
+            } else {
+                i as f64 - 1000.0
+            };
+            out.push(block(
+                item["id"].as_str().unwrap_or_default(),
+                format!("{prefix}{}", item["type"].as_str().unwrap_or("unknown")),
+                position,
+                item.to_string(),
+            ));
+        }
+    }
+    let settings = serde_json::json!({ "density": stored["density"], "width": stored["width"] });
+    if settings != serde_json::json!({ "density": null, "width": null }) {
+        out.push(block(
+            "settings",
+            SETTINGS.into(),
+            -2000.0,
+            settings.to_string(),
+        ));
+    }
+    Ok(out)
+}
+
+fn restore_dashboard(conn: &Connection, page: &Page, blocks: &[SnapBlock]) -> AppResult<()> {
+    if let Some(raw) = blocks.iter().find(|b| b.block_type == RAW) {
+        dashboards::write_stored(conn, page, &raw.data_json)?;
+        return Ok(());
+    }
+    let mut layout = serde_json::json!({ "widgets": [], "filters": [] });
+    for b in reading_order(blocks) {
+        let item: Value = serde_json::from_str(&b.data_json)
+            .map_err(|_| AppError::Internal("a saved version could not be read".into()))?;
+        let list = if b.block_type.starts_with(WIDGET) {
+            "widgets"
+        } else if b.block_type.starts_with(FILTER) {
+            "filters"
+        } else {
+            layout["density"] = item["density"].clone();
+            layout["width"] = item["width"].clone();
+            continue;
+        };
+        if let Some(l) = layout[list].as_array_mut() {
+            l.push(item);
+        }
+    }
+    let layout = dashboards::from_stored(&layout)
+        .ok_or_else(|| AppError::Internal("a saved version could not be read".into()))?;
+    let stored = dashboards::to_stored(&dashboards::normalize(layout)?)?;
+    dashboards::write_stored(conn, page, &stored.to_string())?;
+    Ok(())
 }
 
 fn compress(json: &[u8]) -> AppResult<Vec<u8>> {
@@ -258,13 +348,23 @@ fn load(conn: &Connection, id: &str) -> AppResult<(RevisionMeta, Snapshot)> {
 }
 
 fn preview(b: &SnapBlock, depth: usize, change: &'static str) -> PreviewBlock {
-    let mut text = search::text::plain_text(&b.block_type, b.schema_version, &b.data_json);
+    let own = [WIDGET, FILTER, "dashboard:"]
+        .iter()
+        .find_map(|p| b.block_type.strip_prefix(p));
+    let mut text = match own {
+        Some(_) => dashboards::summary(&b.data_json),
+        None => search::text::plain_text(&b.block_type, b.schema_version, &b.data_json),
+    };
     if text.chars().count() > PREVIEW_CHARS {
         text = text.chars().take(PREVIEW_CHARS).collect::<String>() + "…";
     }
     PreviewBlock {
         id: b.id.clone(),
-        block_type: b.block_type.clone(),
+        block_type: if b.block_type.starts_with(FILTER) {
+            "filter".into()
+        } else {
+            own.unwrap_or(&b.block_type).into()
+        },
         text,
         depth,
         change,
@@ -365,7 +465,18 @@ pub fn restore(conn: &mut Connection, revision_id: &str) -> AppResult<Option<Str
         Some(p) if p.deleted_at.is_none() => p,
         _ => return Err(AppError::NotFound("page".into())),
     };
+    if page.kind == "dashboard" && page.locked {
+        return Err(AppError::Validation(
+            "This page is locked. Unlock it before editing.".into(),
+        ));
+    }
     let safety = snapshot(&tx, &meta.page_id, "restore")?;
+    if page.kind == "dashboard" {
+        restore_dashboard(&tx, &page, &snap.blocks)?;
+        rename(&tx, &mut page, &snap.title)?;
+        tx.commit()?;
+        return Ok(safety.map(|s| s.id));
+    }
     let current_ids: Vec<String> = repo::block::list(&tx, &meta.page_id)?
         .into_iter()
         .map(|b: Block| b.id)
@@ -391,14 +502,19 @@ pub fn restore(conn: &mut Connection, revision_id: &str) -> AppResult<Option<Str
             .collect(),
     };
     crate::services::block::apply_batch_in(&tx, &batch)?;
-    if page.title != snap.title {
-        page.title = snap.title.clone();
-        page.updated_at = now();
-        repo::page::update(&tx, &page)?;
-        search::index::upsert_page(&tx, &page)?;
-    }
+    rename(&tx, &mut page, &snap.title)?;
     tx.commit()?;
     Ok(safety.map(|s| s.id))
+}
+
+fn rename(conn: &Connection, page: &mut Page, title: &str) -> AppResult<()> {
+    if page.title != title {
+        page.title = title.into();
+        page.updated_at = now();
+        repo::page::update(conn, page)?;
+        search::index::upsert_page(conn, page)?;
+    }
+    Ok(())
 }
 
 pub fn save_version(conn: &Connection, page_id: &str) -> AppResult<RevisionMeta> {

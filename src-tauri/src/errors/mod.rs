@@ -7,6 +7,9 @@ pub enum AppError {
     Validation(String),
     #[error("{0} not found")]
     NotFound(String),
+    /// Something else changed it first.
+    #[error("{0}")]
+    Conflict(String),
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
     #[error("io error: {0}")]
@@ -22,6 +25,7 @@ impl AppError {
         match self {
             AppError::Validation(_) => "validation",
             AppError::NotFound(_) => "not_found",
+            AppError::Conflict(_) => "conflict",
             AppError::Database(_) => "database",
             AppError::Io(_) => "io",
             AppError::Internal(_) => "internal",

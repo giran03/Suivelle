@@ -5,6 +5,25 @@ import { ContextMenu, type MenuItem } from "./ContextMenu";
 import { copyText, editingItems } from "./editingMenu";
 import { pageItems } from "../features/pages/pageMenu";
 import { useWorkspace } from "../stores/workspace";
+import { useNewDatabase } from "../features/database/create/store";
+import { READ_ONLY } from "../lib/access";
+import { ipc } from "../lib/ipc";
+import { calendarWidget, useAddToDashboard, viewWidget } from "../features/dashboard/addToDashboardStore";
+import type { Page } from "../types";
+
+const toDashboard = (make: () => ReturnType<typeof viewWidget>, label: string): MenuItem => ({ label: "Add to dashboard…", onSelect: () => useAddToDashboard.getState().open({ make, label }) });
+
+/** What a database or a calendar page can put on a dashboard. Reading the page tells which it is. */
+async function dashboardItem(page: Page): Promise<MenuItem | null> {
+  if (page.kind === "database") {
+    const detail = await ipc.databaseGet(page.id);
+    const view = detail.views[0];
+    return view ? toDashboard(() => viewWidget(view), page.title || "Untitled") : null;
+  }
+  if (page.kind !== "page") return null;
+  const calendar = (await ipc.blockList(page.id)).some((b) => b.type === "calendar" && b.dataJson.includes('"isCollection":true'));
+  return calendar ? toDashboard(() => calendarWidget(page.id), page.title || "Untitled calendar") : null;
+}
 
 /** Suppress browser menus; specialized surfaces claim their events first. */
 export function AppContextMenu() {
@@ -32,13 +51,18 @@ export function AppContextMenu() {
         else if (target.closest(".sidebar")) items = [
           { label: "New page", shortcut: "new-page", onSelect: () => void store.createPage(null) },
           { label: "New canvas", shortcut: "new-canvas", onSelect: () => void store.createCanvas(null) },
-          { label: "New database", shortcut: "new-database", onSelect: () => void store.createDatabase(null) },
+          { label: "New database", shortcut: "new-database", onSelect: () => useNewDatabase.getState().show(null) },
           { label: "New dashboard", shortcut: "new-dashboard", onSelect: () => void store.createDashboard(null) },
         ];
       }
       // Keep modal-dialog menus within its non-inert DOM subtree.
-      if (items.length) setMenu({ x: e.clientX, y: e.clientY, items, host: target.closest<HTMLDialogElement>("dialog[open]") ?? document.body });
+      const shown = { x: e.clientX, y: e.clientY, items, host: target.closest<HTMLDialogElement>("dialog[open]") ?? document.body };
+      if (items.length) setMenu(shown);
       else setMenu(null);
+      // Only a page's own menu: the entry joins it once the page has said what it is.
+      const own = target.closest<HTMLElement>("[data-context-page]")?.dataset.contextPage;
+      const subject = !READ_ONLY && !field && !target.closest("a[href]") && own === useWorkspace.getState().selectedPage?.id ? useWorkspace.getState().selectedPage : null;
+      if (subject && items.length) void dashboardItem(subject).then((extra) => extra && setMenu((now) => (now === shown ? { ...shown, items: [...shown.items, extra] } : now))).catch(() => {});
     };
     const capture = (e: MouseEvent) => open(e, true);
     const bubble = (e: MouseEvent) => open(e);

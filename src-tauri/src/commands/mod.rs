@@ -121,7 +121,12 @@ command!(
     Workspace
 );
 command!(page_create, services::page::create, PageCreate, Page);
-command!(page_create_canvas, services::page::create_canvas, PageCreate, Page);
+command!(
+    page_create_canvas,
+    services::page::create_canvas,
+    PageCreate,
+    Page
+);
 
 #[tauri::command]
 pub async fn page_set_kind(app: tauri::AppHandle, id: String, kind: String) -> AppResult<Page> {
@@ -306,34 +311,37 @@ pub async fn attachment_save_as(
         let db = app.state::<Db>();
         let store = app.state::<AttachmentStore>();
         use tauri_plugin_dialog::DialogExt;
-        let (blob_hash, default_name) = if let Some(ref att_id) = id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            validate_id(att_id, "attachment")?;
-            let conn = lock(&db)?;
-            let att = files::get(&conn, att_id)?
-                .ok_or_else(|| AppError::NotFound("attachment".into()))?;
-            (att.hash, att.original_name)
-        } else if let Some(h) = hash.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            if !files::is_hash(h) {
-                return Err(AppError::Validation("invalid attachment hash".into()));
-            }
-            let db_name: Option<String> = {
+        let (blob_hash, default_name) =
+            if let Some(ref att_id) = id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                validate_id(att_id, "attachment")?;
                 let conn = lock(&db)?;
-                conn.query_row(
-                    "SELECT original_name FROM attachment WHERE hash = ?1 LIMIT 1",
-                    [h],
-                    |r| r.get(0),
-                )
-                .ok()
+                let att = files::get(&conn, att_id)?
+                    .ok_or_else(|| AppError::NotFound("attachment".into()))?;
+                (att.hash, att.original_name)
+            } else if let Some(h) = hash.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if !files::is_hash(h) {
+                    return Err(AppError::Validation("invalid attachment hash".into()));
+                }
+                let db_name: Option<String> = {
+                    let conn = lock(&db)?;
+                    conn.query_row(
+                        "SELECT original_name FROM attachment WHERE hash = ?1 LIMIT 1",
+                        [h],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                };
+                let fallback = file_name
+                    .as_deref()
+                    .map(files::manage::clean_name)
+                    .filter(|s| !s.is_empty() && s != "pasted-file")
+                    .unwrap_or_else(|| "download".into());
+                (h.to_string(), db_name.unwrap_or(fallback))
+            } else {
+                return Err(AppError::Validation(
+                    "attachment id or hash is required".into(),
+                ));
             };
-            let fallback = file_name
-                .as_deref()
-                .map(files::manage::clean_name)
-                .filter(|s| !s.is_empty() && s != "pasted-file")
-                .unwrap_or_else(|| "download".into());
-            (h.to_string(), db_name.unwrap_or(fallback))
-        } else {
-            return Err(AppError::Validation("attachment id or hash is required".into()));
-        };
         let src = files::blob_path(&store.root, &blob_hash);
         if !src.is_file() {
             return Err(AppError::NotFound("attachment".into()));
@@ -390,6 +398,12 @@ command!(
     database_create,
     dbs::create_database,
     databases::DatabaseCreate,
+    databases::DatabaseDetail
+);
+command!(
+    database_set_inline,
+    dbs::set_inline,
+    databases::DatabaseSetInline,
     databases::DatabaseDetail
 );
 command!(
@@ -457,8 +471,22 @@ command!(
     dashboard_save,
     crate::dashboards::save,
     crate::dashboards::DashboardSave,
-    crate::dashboards::Layout
+    crate::dashboards::DashboardSaved
 );
+
+#[tauri::command]
+pub async fn dashboard_set_placement(
+    app: tauri::AppHandle,
+    page_id: String,
+    host_page_id: Option<String>,
+) -> AppResult<crate::dashboards::Placement> {
+    blocking("dashboard_set_placement", move || {
+        let db = app.state::<Db>();
+        let mut conn = lock(&db)?;
+        crate::dashboards::set_placement(&mut conn, &page_id, host_page_id.as_deref())
+    })
+    .await
+}
 
 #[tauri::command]
 pub async fn record_template_delete(app: tauri::AppHandle, id: String) -> AppResult<()> {
@@ -597,10 +625,7 @@ pub async fn canvas_board_load(
 }
 
 #[tauri::command]
-pub async fn canvas_board_item_count(
-    app: tauri::AppHandle,
-    id: String,
-) -> AppResult<u32> {
+pub async fn canvas_board_item_count(app: tauri::AppHandle, id: String) -> AppResult<u32> {
     blocking("canvas_board_item_count", move || {
         let db = app.state::<Db>();
         let conn = lock(&db)?;

@@ -205,7 +205,7 @@ overwriting newer work.
 `start_lines` always, and by group:
 
 - **pages**: `search`, `page_read` (Markdown with front matter and a content hash), `page_list`,
-  `page_create`, `page_update`, `changes_propose` (several operations, all or nothing, with
+  `page_create`, `page_update`, `dashboard_update` (widgets and filters), `changes_propose` (several operations, all or nothing, with
   `key:` references to pages created earlier in the same proposal), `proposal_status`.
   (`proposal_wait` is available to every agent.)
 - **graph**: `graph_neighbors` (1–3 hops over hierarchy, links and relations),

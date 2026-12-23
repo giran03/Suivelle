@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { DateTime } from "luxon";
 import { ipc, toAppError } from "../../lib/ipc";
 import { syncDialog } from "../../lib/dialog";
-import { Icon, type IconName } from "../../components/Icon";
+import { Icon } from "../../components/Icon";
 import { DateField } from "../../components/DateField";
 import { TimezoneField } from "../../components/TimezoneField";
 import { ColorPicker } from "../../components/ColorPicker";
@@ -20,6 +20,7 @@ import {
   autoColor,
   durationLabel,
   HEX_COLOR,
+  defaultTimedSlot,
   newSchedule,
   parseQuickAdd,
   patchOccurrence,
@@ -29,6 +30,7 @@ import {
   wallTime,
   type CalendarSchedule,
 } from "./model";
+import { EVENT_TEMPLATES, scheduleFrom } from "./eventTemplates";
 import "./calendar.css";
 
 const TIME_SLOTS = Array.from({ length: 48 }, (_, i) => {
@@ -50,28 +52,6 @@ function formatTimeLabel(hhmm: string): string {
 function timeOptionsFor(current: string): string[] {
   if (!current || TIME_SLOTS.includes(current)) return TIME_SLOTS;
   return [...TIME_SLOTS, current].sort();
-}
-
-function defaultTimedSlot(day: string, durationMins = 60, now = DateTime.local()): { start: string; end: string } {
-  const isToday = day === now.toISODate();
-  if (!isToday) {
-    const start = DateTime.fromISO(`${day}T09:00`);
-    const end = start.plus({ minutes: durationMins });
-    return {
-      start: start.toFormat("HH:mm"),
-      end: end.toISODate()! > day ? "23:59" : end.toFormat("HH:mm"),
-    };
-  }
-  const nextHour = now.hour + 1;
-  if (nextHour >= 24) {
-    return { start: "23:00", end: "23:59" };
-  }
-  const start = DateTime.fromISO(`${day}T${String(nextHour).padStart(2, "0")}:00`);
-  const end = start.plus({ minutes: durationMins });
-  return {
-    start: start.toFormat("HH:mm"),
-    end: end.toISODate()! > day ? "23:59" : end.toFormat("HH:mm"),
-  };
 }
 
 function Body({ request }: { request: CalendarRequest }) {
@@ -201,27 +181,10 @@ function Body({ request }: { request: CalendarRequest }) {
   const applyTemplate = (name: string) => {
     setActiveTemplate(name);
     if (!name) return;
-    const day = data.start.slice(0, 10);
-    if (name === "Deadline") {
-      setTitle(name);
-      set({
-        ...newSchedule(data.calendarId, day, undefined, true),
-        busy: false,
-        timezone: data.timezone,
-        links: data.links,
-      });
-    } else {
-      const mins = name === "Focus session" ? 90 : name === "Review" ? 30 : 60;
-      const slot = defaultTimedSlot(day, mins);
-      const start = `${day}T${slot.start}`;
-      const end = `${day}T${slot.end}`;
-      setTitle(name);
-      set({
-        ...newSchedule(data.calendarId, start, end, false),
-        timezone: data.timezone,
-        links: data.links,
-      });
-    }
+    const template = EVENT_TEMPLATES.find((t) => t.name === name);
+    if (!template) return;
+    setTitle(name);
+    set(scheduleFrom(template, data));
   };
   const needsFirstCalendar = !request.event && collections.length === 0;
   const showNewCalendar = creatingCalendar || needsFirstCalendar;
@@ -499,12 +462,6 @@ function Body({ request }: { request: CalendarRequest }) {
       setBusy(false);
     }
   };
-  const templateOptions: Array<{ name: string; icon: IconName }> = [
-    { name: "Meeting", icon: "comment" },
-    { name: "Focus session", icon: "target" },
-    { name: "Review", icon: "eye" },
-    { name: "Deadline", icon: "warning" },
-  ];
   return (
     <form
       className="calendar-form"
@@ -579,7 +536,7 @@ function Body({ request }: { request: CalendarRequest }) {
                 role="group"
                 aria-label="Event templates"
               >
-                {templateOptions.map((t) => (
+                {EVENT_TEMPLATES.map((t) => (
                   <button
                     key={t.name}
                     type="button"

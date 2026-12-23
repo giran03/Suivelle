@@ -11,6 +11,7 @@ import { useBackupsDialog } from "../backup/store";
 import { useHistoryPanel } from "../history/store";
 import { useTransferDialog } from "../transfer/store";
 import { useTemplateGallery } from "../templates/store";
+import { useNewDatabase } from "../database/create/store";
 import { useLayout } from "../../stores/layout";
 import { useAppearanceUi } from "../pages/pageAppearance";
 import { useShortcutSheet } from "../shortcuts/sheetStore";
@@ -32,6 +33,7 @@ import { useSplit } from "../split/store";
 import { PALETTE_PRESETS } from "../settings/presets";
 import { useThemes } from "../settings/themes";
 import { usePreferences } from "../../stores/preferences";
+import { useAddToDashboard, viewWidget } from "../dashboard/addToDashboardStore";
 
 
 export interface PaletteCommand {
@@ -47,6 +49,23 @@ export interface PaletteCommand {
 const st = () => useWorkspace.getState();
 const hasPage = () => !!st().selectedPage && st().view === "page";
 let backingUp = false;
+
+const onDatabase = () => hasPage() && st().selectedPage!.kind === "database";
+
+/** Offers the open database's view (the one on screen, or its first) to a dashboard. */
+async function addViewToDashboard(current: boolean) {
+  try {
+    const { readDatabase } = await import("../database/databaseSync");
+    const detail = await readDatabase(st().selectedPage!.id);
+    let shown: string | null = null;
+    try { if (current) shown = localStorage.getItem(`suivelle.view.${detail.database.id}`); } catch { /* The first view stands in. */ }
+    const view = detail.views.find((v) => v.id === shown) ?? detail.views[0];
+    if (!view) return;
+    useAddToDashboard.getState().open({ make: () => viewWidget(view), label: `${detail.page.title || "Untitled"} · ${view.name}` });
+  } catch (e) {
+    st().setError(toAppError(e).message);
+  }
+}
 
 export const INTERNAL_PAGE_LINK = "suivelle://page/";
 
@@ -73,9 +92,11 @@ export const COMMANDS: PaletteCommand[] = [
   { id: "vault-health", title: "Vault health", keywords: "janitor broken links orphans duplicates tags cleanup tidy maintenance", run: () => void import("../agents/store").then((m) => m.useAgents.getState().show("health")) },
   { id: "graph", title: "Node Map", keywords: "3d 2d global workspaces graph map links connections network backlinks", run: () => useNodeMap.getState().show() },
   { id: "new-canvas", title: "New canvas", keywords: "create add whiteboard board draw notes", run: () => st().createCanvas(null) },
-  { id: "new-database", title: "New database", keywords: "create add table records tasks", run: () => st().createDatabase(null) },
+  { id: "new-database", title: "New database", keywords: "create add table records tasks", run: () => useNewDatabase.getState().show(null) },
   { id: "new-dashboard", title: "New dashboard", keywords: "create add charts widgets overview kpi report", run: () => st().createDashboard(null) },
-  { id: "new-from-template", title: "New from template…", keywords: "project manager tasks tracker sprint milestone software bugs", run: () => useTemplateGallery.getState().show() },
+  { id: "add-view-to-dashboard", title: "Add this view to a dashboard…", keywords: "widget chart live pin report", when: onDatabase, run: () => addViewToDashboard(true) },
+  { id: "add-database-to-dashboard", title: "Add this database to a dashboard…", keywords: "widget table live pin report", when: onDatabase, run: () => addViewToDashboard(false) },
+  { id: "new-from-template", title: "New from template…", keywords: "project manager tasks tracker sprint milestone software bugs starter example sample preview planner budget trip student client hiring event workout home daily weekly review meeting brief decision", run: () => useTemplateGallery.getState().show() },
   {
     id: "new-subpage",
     title: "New page inside this page",
@@ -129,7 +150,7 @@ export const COMMANDS: PaletteCommand[] = [
     },
   },
   { id: "capture", title: "Quick capture…", keywords: "inbox jot note todo add fast thought", shortcut: `${modKey}+Shift+N`, run: () => useQuickCapture.getState().show() },
-  { id: "duplicate", title: "Duplicate this page", keywords: "copy clone", when: () => hasPage() && st().selectedPage!.kind === "page", run: () => duplicatePage(st().selectedPage!) },
+  { id: "duplicate", title: "Duplicate this page", keywords: "copy clone", when: () => hasPage() && ["page", "dashboard"].includes(st().selectedPage!.kind), run: () => duplicatePage(st().selectedPage!) },
   { id: "import-templates", title: "Import templates…", keywords: "template share file markdown html archive gallery", run: async () => {
     // Templates are the pages inside Templates: open it, then import "Inside" it.
     const container = await templatesContainer(true);

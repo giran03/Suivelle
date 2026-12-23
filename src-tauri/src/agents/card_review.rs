@@ -1216,8 +1216,7 @@ pub(super) fn read_attachment_base64_io(
     // Downscale large images when over 4 MB or when caller requests max_dimension.
     let is_image = plan.mime.starts_with("image/") && plan.mime != "image/svg+xml";
     let needs_resize = is_image
-        && (bytes.len() as u64 > MAX_READ_ASSET_BYTES
-            || max_dimension.is_some_and(|d| d > 0));
+        && (bytes.len() as u64 > MAX_READ_ASSET_BYTES || max_dimension.is_some_and(|d| d > 0));
     if needs_resize {
         let cap = max_dimension.unwrap_or(1600).clamp(128, 4096);
         if let Ok(img) = image::load_from_memory(&bytes) {
@@ -1227,10 +1226,7 @@ pub(super) fn read_attachment_base64_io(
                 img
             };
             let mut buf = std::io::Cursor::new(Vec::new());
-            if resized
-                .write_to(&mut buf, image::ImageFormat::Jpeg)
-                .is_ok()
-            {
+            if resized.write_to(&mut buf, image::ImageFormat::Jpeg).is_ok() {
                 bytes = buf.into_inner();
                 out_mime = "image/jpeg".to_string();
             }
@@ -1296,9 +1292,23 @@ pub fn read_attachment_base64_ctx(
 }
 
 pub enum ReadAssetResult {
-    Text { mime: String, name: String, size: u64, text: String },
-    Base64 { mime: String, name: String, size: u64, base64: String },
-    TooLarge { mime: String, name: String, size: u64 },
+    Text {
+        mime: String,
+        name: String,
+        size: u64,
+        text: String,
+    },
+    Base64 {
+        mime: String,
+        name: String,
+        size: u64,
+        base64: String,
+    },
+    TooLarge {
+        mime: String,
+        name: String,
+        size: u64,
+    },
 }
 
 const MAX_READ_TEXT_BYTES: u64 = 256 * 1024;

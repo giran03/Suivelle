@@ -38,7 +38,7 @@ export function GalleryView({ db, view, queryVersion, onCreate }: { db: Db; view
   const size = view.config.cardSize ?? "medium";
   const props = db.columns.map((c) => c.property).filter((p) => p.type !== "title");
 
-  const items = (row: RecordRow): MenuItem[] => recordItems(row, data.reload);
+  const items = (row: RecordRow): MenuItem[] => recordItems(row, () => void data.refresh());
 
   if (data.done && data.rows.length === 0 && !data.error) {
     return (

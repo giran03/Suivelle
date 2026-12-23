@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ipc, toAppError } from "../../lib/ipc";
-import type { RecordPreview, RecordRange, RecordRow } from "../../types";
+import type { RecordPage, RecordPreview, RecordRange, RecordRow } from "../../types";
 import { useExtraFilter, useStable } from "./extraFilter";
 
 /** The most records a calendar or timeline window loads. */
@@ -32,6 +32,10 @@ export function usePagedRecords({ databaseId, viewId, queryVersion, range, pageS
   const [error, setError] = useState<string | null>(null);
   const [previewMap, setPreviewMap] = useState<Record<string, RecordPreview>>({});
   const gen = useRef(0);
+  const shown = useRef(0);
+  shown.current = rows.length;
+  const settled = useRef(false);
+  settled.current = done;
   const rangeKey = range ? `${range.propertyId}|${range.from ?? ""}|${range.to ?? ""}` : "";
 
   const fetchPreviews = useCallback(async (batch: RecordRow[], mine: number) => {
@@ -78,6 +82,45 @@ export function usePagedRecords({ databaseId, viewId, queryVersion, range, pageS
     [databaseId, viewId, pageSize, loadAll, previews, rangeKey, fetchPreviews, extraFilter],
   );
 
+  /**
+   * Fetches what is on screen again and swaps it in once it has all arrived, so a change made elsewhere
+   * never blanks the view. Previews of records that are still there stay until their new ones come.
+   */
+  const refresh = useCallback(async () => {
+    const mine = ++gen.current;
+    const target = loadAll ? WINDOW_LIMIT : Math.max(pageSize, shown.current);
+    try {
+      const got: RecordRow[] = [];
+      let cursor: string | null = null;
+      do {
+        const res: RecordPage = await ipc.queryRecords({ databaseId, viewId, cursor, limit: pageSize, skipTotal: true, range, extraFilter });
+        if (mine !== gen.current) return;
+        got.push(...res.rows);
+        cursor = res.nextCursor;
+      } while (cursor && got.length < target);
+      const over = loadAll && (!!cursor || got.length > WINDOW_LIMIT);
+      const list = loadAll ? got.slice(0, WINDOW_LIMIT) : got;
+      setRows(list);
+      setNext(loadAll ? null : cursor);
+      setTruncated(over);
+      setError(null);
+      setLoading(false);
+      setDone(true);
+      if (previews) {
+        const ids = new Set(list.map((r) => r.id));
+        setPreviewMap((m) => Object.fromEntries(Object.entries(m).filter(([id]) => ids.has(id))));
+        void fetchPreviews(list, mine);
+      }
+    } catch (e) {
+      if (mine !== gen.current) return;
+      setError(toAppError(e).message);
+      setLoading(false);
+      setDone(true);
+    }
+    // rangeKey stands in for range's identity
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [databaseId, viewId, pageSize, loadAll, previews, rangeKey, fetchPreviews, extraFilter]);
+
   const reload = useCallback(() => {
     const mine = ++gen.current;
     setRows([]);
@@ -90,10 +133,14 @@ export function usePagedRecords({ databaseId, viewId, queryVersion, range, pageS
     void fetchPage(null, mine, 0);
   }, [enabled, fetchPage]);
 
+  // A different database, view, window or filter starts over; the same one with newer data refreshes in place.
+  const loaded = useRef<typeof reload | null>(null);
   useEffect(() => {
-    reload();
+    if (loaded.current === reload && enabled && settled.current) void refresh();
+    else reload();
+    loaded.current = reload;
     return () => { gen.current++; };
-  }, [reload, queryVersion]);
+  }, [reload, refresh, enabled, queryVersion]);
 
   const loadMore = useCallback(() => {
     if (next && !loading) void fetchPage(next, gen.current, rows.length);
@@ -103,5 +150,5 @@ export function usePagedRecords({ databaseId, viewId, queryVersion, range, pageS
   const removeRow = useCallback((id: string) => setRows((r) => r.filter((x) => x.id !== id)), []);
   const addRow = useCallback((row: RecordRow) => setRows((r) => [row, ...r]), []);
 
-  return { rows, hasMore: !!next, loading, done, truncated, error, previews: previewMap, loadMore, reload, replaceRow, removeRow, addRow };
+  return { rows, hasMore: !!next, loading, done, truncated, error, previews: previewMap, loadMore, reload, refresh, replaceRow, removeRow, addRow };
 }

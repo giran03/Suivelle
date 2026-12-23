@@ -1,0 +1,16 @@
+/* Creating a database: the starter list shared by the dialog and the block in a page. */
+.dbc-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.dbc-starters .view-type { min-height: 48px; }
+.dbc-starters .view-type:disabled { opacity: 0.6; cursor: default; }
+.dbc-starters .view-type[aria-busy="true"] { background: var(--surface-active); opacity: 1; }
+.dbc-starters small { text-wrap: pretty; }
+
+.dbc-dialog { width: min(520px, calc(100vw - 32px)); max-height: min(640px, 84dvh); user-select: none; }
+.dbc-dialog-body { display: flex; flex-direction: column; padding: 16px; overflow-y: auto; }
+.dbc-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.dbc-head h2 { margin: 0; font-size: 1.0625rem; font-weight: 600; }
+.dbc-dialog .field input { height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); outline: 0; user-select: text; }
+.dbc-dialog .field input:focus { border-color: var(--focus-ring); }
+.dbc-label { margin: 14px 0 6px; color: var(--muted); font-size: 0.875rem; }
+.dbc-dialog .dbc-starters { margin-inline: -8px; width: auto; }
+.dbc-hint { margin: 12px 0 0; color: var(--text-muted); font-size: 0.8125rem; }

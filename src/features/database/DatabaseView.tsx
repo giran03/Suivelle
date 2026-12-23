@@ -51,7 +51,14 @@ const ROW_HEIGHT_LABEL: Record<RowHeight, string> = { compact: "Compact", medium
  * The body of a database page: view tabs, a toolbar, and the active view of its records. A dashboard
  * embeds one saved view on its own (`embedded`), without the tabs and toolbar.
  */
-type Embedded = { viewId: string; /** Keep the filter, sort and new-record toolbar (an inline block in a page). */ tools?: boolean };
+type Embedded = {
+  /** The view to show; the first one when the host has not chosen. */
+  viewId: string | null;
+  /** Keep the view tabs and the filter, sort and new-record toolbar (an inline block in a page). */
+  tools?: boolean;
+  /** Tells the host which view was picked, so it can remember it (null for "the first one"). */
+  onView?: (viewId: string | null) => void;
+};
 
 /**
  * Searching inside a view is an extra filter on top of the view's own filter and sort, so it is
@@ -76,7 +83,8 @@ export function DatabaseView({ pageId, embedded }: { pageId: string; embedded?: 
 }
 
 function DatabaseViewBody({ pageId, embedded, search, onSearch }: { pageId: string; embedded?: Embedded; search: string; onSearch: (s: string) => void }) {
-  const db = useDatabase(pageId, embedded?.viewId);
+  const db = useDatabase(pageId, embedded?.viewId, !!embedded);
+  const onView = embedded?.onView;
   const { detail, view } = db;
   const type = view?.type ?? "table";
   const usesTable = type === "table" || type === "list";
@@ -217,15 +225,16 @@ function DatabaseViewBody({ pageId, embedded, search, onSearch }: { pageId: stri
       ] });
     }}>
       {context && <ContextMenu x={context.x} y={context.y} items={context.items} onClose={() => setContext(null)} />}
-      {!embedded && (
+      {tools && (
       <ViewTabs
         views={db.views}
+        properties={detail.properties}
         activeId={view.id}
-        onSelect={db.setActiveView}
-        onCreate={(t) => void db.createView(t)}
+        onSelect={(id) => { db.setActiveView(id); onView?.(id); }}
+        onCreate={(t) => void db.createView(t).then((made) => made && onView?.(made.id))}
         onRename={(id, name) => void db.renameView(id, name)}
-        onDuplicate={(id) => void db.duplicateView(id)}
-        onDelete={(id) => void db.deleteView(id)}
+        onDuplicate={(id) => void db.duplicateView(id).then((made) => made && onView?.(made.id))}
+        onDelete={(id) => void db.deleteView(id).then(() => id === view.id && onView?.(null))}
         onExport={(id) => void ipc.exportView(pageId, id).catch((e) => setError(toAppError(e).message))}
       />
       )}

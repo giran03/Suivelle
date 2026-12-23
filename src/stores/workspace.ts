@@ -1,3 +1,5 @@
+import { useCreateDashboard } from "../features/dashboard/createStore";
+import { usedIn } from "../features/dashboard/usedIn";
 import { rememberedWorkspace, rememberWorkspace, rememberedPage, rememberPage, orderedWorkspaces, rememberWorkspaceOrder } from "../features/workspaces/model";
 import { create } from "zustand";
 import { usePreferences } from "./preferences";
@@ -5,7 +7,8 @@ import { flushAllEditors } from "../features/editor/flushRegistry";
 import { newId } from "../lib/ids";
 import * as hist from "../lib/history";
 import { ipc, toAppError } from "../lib/ipc";
-import type { Page, PageTitle, Settings, ThemeSetting, Workspace } from "../types";
+import { notifyDataChanged } from "../lib/liveData";
+import type { DatabaseStarter, Page, PageTitle, Settings, ThemeSetting, Workspace } from "../types";
 
 function parseSettings(json: string): Settings {
   try {
@@ -89,7 +92,8 @@ interface State {
   ensureTitles: (ids: string[]) => Promise<void>;
   refreshTitles: () => Promise<void>;
   notify: (message: string, undo?: Toast["undo"], action?: string) => void;
-  createDatabase: (parentId: string | null) => Promise<void>;
+  /** Resolves to true once the database exists and is open. */
+  createDatabase: (parentId: string | null, options?: { title?: string; starter?: DatabaseStarter }) => Promise<boolean>;
   /** Bumped when something other than the open view changed records (a button, an automation). */
   dataEpoch: number;
   bumpData: () => void;
@@ -223,7 +227,7 @@ export const useWorkspace = create<State>((set, get) => {
   const leave = async () => {
     await flushAllEditors(true);
     const page = get().selectedPage;
-    if (page && page.kind !== "database" && page.kind !== "dashboard") {
+    if (page && page.kind !== "database") {
       await ipc.historyCheckpoint(page.id).catch(() => undefined);
     }
   };
@@ -403,7 +407,7 @@ export const useWorkspace = create<State>((set, get) => {
         }
         // Leaving a page saves a version of it if it changed since the last one.
         const prev = get().selectedPage;
-        if (prev && prev.id !== id && prev.kind !== "database" && prev.kind !== "dashboard") {
+        if (prev && prev.id !== id && prev.kind !== "database") {
           void flushAllEditors()
             .then(() => ipc.historyCheckpoint(prev.id))
             .catch(() => undefined);
@@ -564,7 +568,8 @@ export const useWorkspace = create<State>((set, get) => {
         }
         set((st) => ({ history: hist.remove(st.history, new Set([page.id])) }));
         void get().refreshTitles();
-        pushToast(`Moved “${page.title || "Untitled"}” to trash`, () => get().restorePage(page.id, { open: true }));
+        const used = page.kind === "database" ? await usedIn([page.id]) : "";
+        pushToast(`Moved “${page.title || "Untitled"}” to trash${used ? `. ${used}` : ""}`, () => get().restorePage(page.id, { open: true }));
       }),
 
     restorePage: (id, opts) =>
@@ -708,29 +713,28 @@ export const useWorkspace = create<State>((set, get) => {
 
     notify: (message, undo, action) => pushToast(message, undo, action),
     dataEpoch: 0,
-    bumpData: () => set((s) => ({ dataEpoch: s.dataEpoch + 1 })),
+    // Open database views listen to the live data signal; the epoch is for calendars and maps.
+    bumpData: () => {
+      set((s) => ({ dataEpoch: s.dataEpoch + 1 }));
+      notifyDataChanged();
+    },
 
-    createDatabase: (parentId) =>
-      guard(async () => {
+    createDatabase: async (parentId, { title, starter } = {}) => {
+      let made = false;
+      await guard(async () => {
         const ws = get().workspace;
         if (!ws) return;
-        const created = await ipc.databaseCreate(ws.id, parentId);
+        const created = await ipc.databaseCreate(ws.id, parentId, title, { starter });
+        made = true;
         if (get().workspace?.id !== ws.id) return;
         if (parentId) set((s) => ({ expanded: { ...s.expanded, [parentId]: true } }));
         await reloadTree();
         await get().selectPage(created.page.id);
-      }),
+      });
+      return made;
+    },
 
-    createDashboard: (parentId) =>
-      guard(async () => {
-        const ws = get().workspace;
-        if (!ws) return;
-        const created = await ipc.dashboardCreate(ws.id, parentId);
-        if (get().workspace?.id !== ws.id) return;
-        if (parentId) set((s) => ({ expanded: { ...s.expanded, [parentId]: true } }));
-        await reloadTree();
-        await get().selectPage(created.page.id);
-      }),
+    createDashboard: async (parentId) => useCreateDashboard.getState().open({ parentPageId: parentId }),
 
     createCanvas: async (parentId, title) => {
       const ws = get().workspace;

@@ -1,5 +1,5 @@
 export interface AppError {
-  code: "validation" | "not_found" | "database" | "io" | "internal" | "invalid_argument";
+  code: "validation" | "not_found" | "conflict" | "database" | "io" | "internal" | "invalid_argument";
   message: string;
 }
 
@@ -61,6 +61,7 @@ export type BlockType =
   | "column"
   | "database_view"
   | "calendar"
+  | "dashboard"
   | "calendar_event"
   | "table_of_contents"
   | "synced_block"
@@ -306,6 +307,8 @@ export interface RecordRange {
   propertyId: string;
   from?: string | null;
   to?: string | null;
+  /** Read the whole database, soonest first, instead of a saved view with its own filter. */
+  allRecords?: boolean;
 }
 
 export interface RecordPreview {
@@ -378,18 +381,51 @@ export interface TemplateInfo {
   name: string;
   blurb: string;
   databases: string[];
+  /** Which shelf of the gallery it is on. */
+  category: "work" | "life" | "pages";
+  icon: string;
+  tone: string;
+  dashboard: boolean;
+  /** The calendar it makes, if any. */
+  calendar: string | null;
+  /** A page to write in, which can also fill a page that is still empty. */
+  pageOnly: boolean;
 }
 
 export interface TemplateResult {
   pageId: string;
   databasePageIds: string[];
+  calendarPageId: string | null;
+  dashboardPageId: string | null;
+}
+
+/** A starter built with its examples in a throwaway workspace. */
+export interface TemplatePreview {
+  today: string;
+  blocks: Block[];
+  databases: {
+    detail: DatabaseDetail;
+    rows: RecordRow[];
+    /** Record ids each view lists, by group ("" without groups). Charts, pivots, forms and canvases are left out. */
+    views: Record<string, [string, string[]][]>;
+  }[];
+  dashboard: { page: Page; layout: DashboardLayout; charts: Record<string, ChartData> } | null;
+  calendar: { page: Page; events: unknown[]; occurrences: { id: string; pageId: string; start: string; end: string; allDay: boolean }[] } | null;
+  /** What is written inside the example records, by page id. */
+  recordBlocks: Record<string, Block[]>;
 }
 
 export interface DatabaseRef {
   id: string;
   pageId: string;
   title: string;
+  icon?: string | null;
+  /** The page it lives in, which tells apart databases that share a name. */
+  parentTitle?: string | null;
 }
+
+/** What a new database opens on, with the properties that layout needs. */
+export type DatabaseStarter = "table" | "tasks" | "board" | "list" | "gallery" | "calendar" | "timeline";
 
 export type Tone = "gray" | "violet" | "red" | "orange" | "green" | "blue";
 
@@ -541,6 +577,21 @@ export interface ChartData {
   points: ChartPoint[];
   truncated: boolean;
   records: number;
+  /** How many of the records also meet `goal`, when the request had one. */
+  met?: number | null;
+}
+
+/** Asks for the records behind one point of a chart, or behind all of it. */
+export interface ChartRecordsQuery {
+  databaseId: string;
+  chart: ChartSpec;
+  filter?: FilterNode | null;
+  /** The point clicked: its keys as `ChartPoint` gives them. Absent for the whole chart. */
+  point?: { x: string | null; group: string | null } | null;
+  /** The record must also meet this (a progress widget's done part). */
+  goal?: FilterNode | null;
+  cursor?: string | null;
+  limit?: number;
 }
 
 /** A pivot view: rows by columns, each cell a calculation over the matching records. */
@@ -737,7 +788,15 @@ export interface ExportShape {
   files: number;
 }
 
-export type WidgetType = "text" | "chart" | "linked_view";
+export type WidgetType = "text" | "chart" | "linked_view" | "progress" | "upcoming" | "quick_add" | "calendar" | "section" | "page" | "links" | "unsupported";
+
+export type WidgetTone = "gray" | "blue" | "green" | "orange" | "red" | "violet";
+
+export interface Threshold {
+  op: ">=" | "<=";
+  value: number;
+  tone: WidgetTone;
+}
 
 export interface Widget {
   id: string;
@@ -752,25 +811,78 @@ export interface Widget {
   viewId?: string | null;
   chart?: ChartSpec | null;
   filter?: FilterNode | null;
+  /** Progress: the condition a record meets when it counts as done. Without one it follows the status or checkbox. */
+  goal?: FilterNode | null;
+  /** Upcoming: the date to go by, and how many days ahead to look. Progress: the date it should be done by. */
+  datePropertyId?: string | null;
+  days?: number | null;
+  /** Calendar: the one calendar to list; all of them without it. */
+  calendarId?: string | null;
+  /** Upcoming: list calendar events among the records. */
+  events?: boolean | null;
+  /** Upcoming: more databases listed together with the first. */
+  sources?: { databaseId: string; datePropertyId?: string | null }[];
+  /** Upcoming: properties shown on each row. Quick add: extra fields to fill in. At most 6. */
+  propertyIds?: string[];
+  /** Page: the page shown. */
+  pageId?: string | null;
+  /** Links: where the list comes from. */
+  linksMode?: "chosen" | "favorites" | "recent" | null;
+  pageIds?: string[];
+  /** Number: a goal, a comparison with the days before, a trend line, and colours by value. */
+  target?: number | null;
+  compare?: { datePropertyId: string; days: number } | null;
+  trend?: boolean;
+  thresholds?: Threshold[];
+  /** Linked view: show the toolbar and the New button. */
+  tools?: boolean;
+  /** Leave the dashboard's filters out of this widget. */
+  ignoreFilters?: boolean;
+  icon?: string | null;
+  tone?: WidgetTone | null;
+  hideTitle?: boolean;
+  /** No card behind it. */
+  plain?: boolean;
+  /** The stored form of a widget this version cannot read. Send it back untouched. */
+  raw?: unknown;
 }
 
-export type SharedFilterType = "option" | "text" | "checkbox" | "date_days";
+export type SharedFilterType = "option" | "text" | "checkbox" | "date_days" | "relation" | "unsupported";
+
+export type DatePreset = "today" | "this_week" | "this_month" | "this_quarter" | "this_year";
+
+/** Which property a shared filter uses in one database, so a rename does not break it. */
+export interface FilterBinding {
+  propertyId?: string | null;
+  optionIds?: string[];
+  /** The filter is switched off for this database. */
+  off?: boolean;
+}
 
 export interface SharedFilter {
   id: string;
   propertyName: string;
   type: SharedFilterType;
+  /** option: a name or names; text; checkbox: boolean; relation: {id, title}[]; date_days: a day count, {preset} or {from, to}. */
   value: unknown;
+  /** By database id. */
+  bindings?: Record<string, FilterBinding>;
+  raw?: unknown;
 }
 
 export interface DashboardLayout {
   widgets: Widget[];
   filters: SharedFilter[];
+  density?: "compact" | null;
+  width?: "narrow" | "wide" | null;
 }
 
 export interface DashboardDetail {
   page: Page;
   layout: DashboardLayout;
+  revision: number;
+  /** The stored layout is damaged; nothing can be saved until it is restored or started over. */
+  unreadable: boolean;
 }
 
 export type DateBucket = "day" | "week" | "month" | "year";
@@ -864,6 +976,8 @@ export interface DatabaseInfo {
   pageId: string;
   workspaceId: string;
   nextUniqueId: number;
+  /** Made as part of a page's content; the sidebar leaves it out while a page shows it. */
+  inline?: boolean;
 }
 
 export interface DatabaseDetail {
@@ -871,6 +985,8 @@ export interface DatabaseDetail {
   page: Page;
   properties: Property[];
   views: DbView[];
+  /** True while the sidebar leaves this database out. */
+  hidden?: boolean;
 }
 
 export interface RecordRow {

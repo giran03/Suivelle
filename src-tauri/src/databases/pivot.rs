@@ -201,6 +201,7 @@ fn run(
         cfg,
         chart,
         group_bucket,
+        None,
         chrono::Local::now().date_naive(),
     )?;
     let mut stmt = conn.prepare(&sql)?;

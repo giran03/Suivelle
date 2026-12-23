@@ -9,9 +9,12 @@ export const ExtraFilterContext = createContext<FilterNode | null>(null);
 
 export const useExtraFilter = () => useContext(ExtraFilterContext);
 
+/** The parts of an "all of these" group, so combining filters stays flat: the backend limits how deep they nest. */
+const parts = (f: FilterNode): FilterNode[] => ("children" in f && f.op === "and" ? f.children : [f]);
+
 /** Both filters must hold. */
 export function andFilters(a: FilterNode | null | undefined, b: FilterNode | null | undefined): FilterNode | null {
-  if (a && b) return { op: "and", children: [a, b] };
+  if (a && b) return { op: "and", children: [...parts(a), ...parts(b)] };
   return a ?? b ?? null;
 }
 

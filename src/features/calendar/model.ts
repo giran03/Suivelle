@@ -115,9 +115,14 @@ export function calendarConfig(input: Record<string, unknown>): CalendarConfig {
       DateTime.now().setZone(input.timezone).isValid
         ? input.timezone
         : localZone(),
-    weekStart: input.weekStart === 0 || input.weekStart === 1
-      ? input.weekStart
-      : (usePreferences.getState().weekStart === "sunday" ? 0 : 1),
+    weekStart:
+      input.weekStart === 0 || input.weekStart === 1 || input.weekStart === 6
+        ? input.weekStart
+        : usePreferences.getState().weekStart === "monday"
+          ? 1
+          : usePreferences.getState().weekStart === "saturday"
+            ? 6
+            : 0,
     weekends: input.weekends !== false,
     isCollection: input.isCollection === true,
     calendarId: typeof input.calendarId === "string" ? input.calendarId : null,
@@ -471,4 +476,37 @@ export function parseQuickAdd(input: string, today: DateTime): QuickAdd {
   if (end <= start) end = start.plus({ minutes: 60 });
   const stamp = (d: DateTime) => d.toFormat("yyyy-MM-dd'T'HH:mm");
   return { title, start: stamp(start), end: stamp(end), allDay: false };
+}
+
+/** A calendar's current name, so renames show; the label copied into the block covers one that is gone. */
+export const sourceLabel = (
+  source: CalendarSource,
+  collections: { id: string; title: string }[],
+  fallback = "Source",
+) =>
+  (source.kind === "calendar" && collections.find((p) => p.id === source.pageId)?.title) ||
+  source.label ||
+  fallback;
+
+/** A free-looking time on a day: the next full hour today, or 9:00 on any other. */
+export function defaultTimedSlot(day: string, durationMins = 60, now = DateTime.local()): { start: string; end: string } {
+  const isToday = day === now.toISODate();
+  if (!isToday) {
+    const start = DateTime.fromISO(`${day}T09:00`);
+    const end = start.plus({ minutes: durationMins });
+    return {
+      start: start.toFormat("HH:mm"),
+      end: end.toISODate()! > day ? "23:59" : end.toFormat("HH:mm"),
+    };
+  }
+  const nextHour = now.hour + 1;
+  if (nextHour >= 24) {
+    return { start: "23:00", end: "23:59" };
+  }
+  const start = DateTime.fromISO(`${day}T${String(nextHour).padStart(2, "0")}:00`);
+  const end = start.plus({ minutes: durationMins });
+  return {
+    start: start.toFormat("HH:mm"),
+    end: end.toISODate()! > day ? "23:59" : end.toFormat("HH:mm"),
+  };
 }

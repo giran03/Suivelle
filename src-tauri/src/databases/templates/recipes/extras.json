@@ -1,0 +1,187 @@
+[
+  {"id": "project_manager", "category": "work", "tone": "blue",
+    "steps": ["Add a project, then its milestones.", "Add tasks and link each to a project. Link a sprint too if you work in sprints.", "Move tasks across the board. Progress adds up on the milestone, sprint and project.", "Set Blocked by on a task that has to wait for another."],
+    "dashboard": [
+      {"kind": "progress", "w": 6, "h": 2, "title": "Tasks done", "db": "Tasks"},
+      {"kind": "number", "w": 3, "h": 2, "title": "Active projects", "db": "Projects", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "Active"]]},
+      {"kind": "number", "w": 3, "h": 2, "title": "In progress", "db": "Tasks", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "In progress"]]},
+      {"kind": "upcoming", "w": 6, "h": 5, "title": "Next tasks", "db": "Tasks", "date": "Dates", "days": 14, "fields": ["Priority"]},
+      {"kind": "chart", "w": 6, "h": 5, "title": "Tasks by status", "db": "Tasks", "chart": {"kind": "bar", "x": "Status", "group": "Priority"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Current sprint", "db": "Tasks", "view": "Current sprint"}
+    ]},
+  {"id": "software_project", "category": "work", "tone": "violet",
+    "steps": ["Add a project and its milestones.", "Log features, bugs and chores with the Intake form.", "Plan a sprint by linking tasks to it. Unplanned work waits in Backlog.", "Clear Open bugs from the top: the most urgent come first."],
+    "dashboard": [
+      {"kind": "progress", "w": 6, "h": 2, "title": "Tasks done", "db": "Tasks"},
+      {"kind": "number", "w": 3, "h": 2, "title": "Bugs logged", "db": "Tasks", "chart": {"kind": "kpi"}, "filter": [["Type", "=", "Bug"]]},
+      {"kind": "number", "w": 3, "h": 2, "title": "In progress", "db": "Tasks", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "In progress"]]},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Current sprint", "db": "Tasks", "view": "Current sprint"},
+      {"kind": "chart", "w": 5, "h": 5, "title": "Work by type", "db": "Tasks", "chart": {"kind": "donut", "x": "Type"}},
+      {"kind": "linked_view", "w": 7, "h": 5, "title": "Open bugs", "db": "Tasks", "view": "Bugs"}
+    ]},
+  {"id": "task_tracker", "category": "work", "tone": "green",
+    "steps": ["Add tasks from the dashboard or with the Quick add form.", "Give each a priority and dates.", "Split a big task by adding tasks with it as their Parent.", "Use Blocked by when one task has to wait for another."],
+    "dashboard": [
+      {"kind": "quick_add", "w": 6, "h": 2, "title": "Add a task", "db": "Tasks", "fields": ["Priority", "Dates"]},
+      {"kind": "progress", "w": 6, "h": 2, "title": "Tasks done", "db": "Tasks"},
+      {"kind": "upcoming", "w": 6, "h": 5, "title": "Coming up", "db": "Tasks", "date": "Dates", "days": 14, "fields": ["Priority"]},
+      {"kind": "chart", "w": 6, "h": 5, "title": "Tasks by priority", "db": "Tasks", "chart": {"kind": "bar", "x": "Priority"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Board", "db": "Tasks", "view": "Board"}
+    ]},
+  {"id": "reading_list", "category": "life", "tone": "orange",
+    "steps": ["Add books as you hear about them.", "Move a book to Reading when you start it.", "When you finish, add the day and a rating.", "Keep quotes and thoughts in the book's own page."],
+    "rows": {"Books": [
+      ["Piranesi", {"Status": "Reading", "Author": "Susanna Clarke", "Genre": ["Fiction"], "Pages": 272}],
+      ["The Dispossessed", {"Status": "Want to read", "Author": "Ursula K. Le Guin", "Genre": ["Fiction"], "Pages": 387}],
+      ["The Code Book", {"Status": "Finished", "Author": "Simon Singh", "Genre": ["Science", "History"], "Pages": 402, "Rating": 4, "Finished on": -95}, [
+        ["heading_2", "What stayed with me"], ["bullet_list", "Codes are broken by patterns, not by force"], ["heading_2", "Read next because of this"], ["todo", "Something on the history of computing"]]]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Books finished", "db": "Books", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "Finished"]], "target": 12},
+      {"kind": "number", "w": 4, "h": 2, "title": "Pages read", "db": "Books", "chart": {"kind": "kpi", "y": "Pages"}, "filter": [["Status", "=", "Finished"]]},
+      {"kind": "quick_add", "w": 4, "h": 2, "title": "Add a book", "db": "Books"},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Shelf", "db": "Books", "view": "Shelf"},
+      {"kind": "chart", "w": 12, "h": 5, "title": "Finished by month", "db": "Books", "chart": {"kind": "bar", "x": "Finished on", "bucket": "month"}, "filter": [["Status", "=", "Finished"]]}
+    ]},
+  {"id": "crm", "category": "work", "tone": "blue",
+    "steps": ["Add a contact with the intake form.", "Set Follow up every time you talk, so nobody is forgotten.", "Drag deals across the pipeline.", "Write call notes in the contact's own page."],
+    "rows": {"Contacts": [
+      ["Mary Jackson", {"Stage": "Contacted", "Company": "Windward Labs", "Email": "mary@example.com", "Deal value": 8200, "Last contacted": -6, "Follow up": -1}],
+      ["Hedy Lamarr", {"Stage": "Proposal", "Company": "Signal House", "Email": "hedy@example.com", "Deal value": 15500, "Last contacted": -2, "Follow up": 6}, [
+        ["heading_2", "Last call"], ["paragraph", "Likes the plan, wants a smaller first step."], ["todo", "Send a two-month version"], ["todo", "Ask who else signs"]]],
+      ["Edsger Dijkstra", {"Stage": "Lost", "Company": "Shortest Path", "Deal value": 4000, "Last contacted": -30}],
+      ["Radia Perlman", {"Stage": "Won", "Company": "Tree Networks", "Deal value": 11200, "Last contacted": -20}]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 3, "h": 2, "title": "Won", "db": "Contacts", "chart": {"kind": "kpi", "y": "Deal value"}, "filter": [["Stage", "=", "Won"]]},
+      {"kind": "number", "w": 3, "h": 2, "title": "In proposals", "db": "Contacts", "chart": {"kind": "kpi", "y": "Deal value"}, "filter": [["Stage", "=", "Proposal"]]},
+      {"kind": "quick_add", "w": 6, "h": 2, "title": "Add a contact", "db": "Contacts", "fields": ["Company"]},
+      {"kind": "upcoming", "w": 5, "h": 5, "title": "Follow-ups", "db": "Contacts", "date": "Follow up", "days": 14, "fields": ["Company"]},
+      {"kind": "chart", "w": 7, "h": 5, "title": "Value by stage", "db": "Contacts", "chart": {"kind": "bar", "x": "Stage", "y": "Deal value"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Pipeline", "db": "Contacts", "view": "Pipeline"}
+    ]},
+  {"id": "content_calendar", "category": "work", "tone": "violet",
+    "steps": ["Save every idea with the pitch form.", "Give an idea a date when you decide to make it.", "Drag it on the calendar if plans change.", "Write the draft in the record's own page."],
+    "rows": {"Content": [
+      ["Customer interview", {"Status": "Drafting", "Channel": "Blog", "Author": "Priya", "Publish date": 10}, [
+        ["heading_2", "Angle"], ["paragraph", "How a two-person team keeps its notes in order."], ["heading_2", "Outline"], ["numbered_list", "Before"], ["numbered_list", "What they changed"], ["numbered_list", "What they would do again"]]],
+      ["Short tour video", {"Status": "Review", "Channel": "Video", "Author": "Sam", "Publish date": 5}],
+      ["Questions we get a lot", {"Status": "Published", "Channel": "Blog", "Author": "Jo", "Publish date": -9}],
+      ["Year in review", {"Status": "Idea", "Channel": "Newsletter", "Author": "Jo"}]
+    ]},
+    "dashboard": [
+      {"kind": "progress", "w": 5, "h": 2, "title": "Published", "db": "Content"},
+      {"kind": "quick_add", "w": 7, "h": 2, "title": "Save an idea", "db": "Content", "fields": ["Channel"]},
+      {"kind": "upcoming", "w": 6, "h": 5, "title": "Going out next", "db": "Content", "date": "Publish date", "days": 30, "fields": ["Channel"]},
+      {"kind": "chart", "w": 6, "h": 5, "title": "By channel", "db": "Content", "chart": {"kind": "bar", "x": "Channel", "group": "Status"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Pipeline", "db": "Content", "view": "Pipeline"}
+    ]},
+  {"id": "expense_tracker", "category": "life", "tone": "green",
+    "steps": ["Add an expense when you pay, with an amount and a category.", "Check the chart by category at the end of the week.", "Rename the categories to match how you think about money.", "For limits per category, try the Budget Planner instead."],
+    "rows": {"Expenses": [
+      ["Rent", {"Amount": 950, "Category": "Housing", "Date": -42, "Paid with": "Bank transfer"}],
+      ["Groceries", {"Amount": 92.1, "Category": "Food", "Date": -33, "Paid with": "Card"}],
+      ["Swimming pass", {"Amount": 30, "Category": "Health", "Date": -29, "Paid with": "Card"}],
+      ["Lunch with Jo", {"Amount": 27.5, "Category": "Food", "Date": -8, "Paid with": "Cash"}]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Spent in total", "db": "Expenses", "chart": {"kind": "kpi", "y": "Amount"}},
+      {"kind": "quick_add", "w": 8, "h": 2, "title": "Add an expense", "db": "Expenses", "fields": ["Amount", "Category", "Date"]},
+      {"kind": "chart", "w": 5, "h": 5, "title": "By category", "db": "Expenses", "chart": {"kind": "donut", "x": "Category", "y": "Amount"}},
+      {"kind": "chart", "w": 7, "h": 5, "title": "By month", "db": "Expenses", "chart": {"kind": "bar", "x": "Date", "y": "Amount", "bucket": "month"}},
+      {"kind": "linked_view", "w": 12, "h": 6, "title": "All expenses", "db": "Expenses", "view": "All expenses"}
+    ]},
+  {"id": "job_search", "category": "life", "tone": "orange",
+    "steps": ["Save jobs you like in Wishlist, with the link.", "Set the applied date and a day to follow up.", "Drag each one along as you hear back.", "Keep questions and research in the application's own page."],
+    "rows": {"Applications": [
+      ["Technical writer", {"Stage": "Offer", "Company": "Larkspur", "Salary": 59000, "Applied on": -30, "Contact": "Mina, team lead"}],
+      ["Junior developer", {"Stage": "Applied", "Company": "Orbit Works", "Salary": 54000, "Applied on": -2, "Follow up": 8}],
+      ["Community manager", {"Stage": "Interview", "Company": "Bright Room", "Salary": 51000, "Applied on": -13, "Follow up": 1}, [
+        ["heading_2", "Ask them"], ["bullet_list", "What does a good first month look like?"], ["bullet_list", "Who would I work with every day?"], ["heading_2", "Prepare"], ["todo", "Two stories about hard conversations"], ["todo", "Read their last three posts"]]]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 3, "h": 2, "title": "Applications", "db": "Applications", "chart": {"kind": "kpi"}},
+      {"kind": "number", "w": 3, "h": 2, "title": "Interviews", "db": "Applications", "chart": {"kind": "kpi"}, "filter": [["Stage", "=", "Interview"]]},
+      {"kind": "quick_add", "w": 6, "h": 2, "title": "Save a job", "db": "Applications", "fields": ["Company"]},
+      {"kind": "upcoming", "w": 6, "h": 5, "title": "Follow up", "db": "Applications", "date": "Follow up", "days": 14, "fields": ["Company"]},
+      {"kind": "chart", "w": 6, "h": 5, "title": "By stage", "db": "Applications", "chart": {"kind": "bar", "x": "Stage"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Pipeline", "db": "Applications", "view": "Pipeline"}
+    ]},
+  {"id": "inventory", "category": "work", "tone": "gray",
+    "steps": ["Add each item with a quantity, a price and a reorder level.", "Change the quantity when stock comes in or goes out.", "Order the items marked Low stock.", "Sort by Stock value to see where the money sits."],
+    "rows": {"Inventory": [
+      ["Wall screws, box", {"SKU": "HW-008", "Category": "Hardware", "Quantity": 34, "Reorder level": 40, "Unit price": 4.2}],
+      ["Packing tape", {"SKU": "PK-002", "Category": "Packaging", "Quantity": 72, "Reorder level": 30, "Unit price": 1.6}],
+      ["Printer paper", {"SKU": "SP-110", "Category": "Supplies", "Quantity": 15, "Reorder level": 10, "Unit price": 5.5}],
+      ["Shelf light", {"SKU": "HW-031", "Category": "Hardware", "Quantity": 9, "Reorder level": 6, "Unit price": 18}]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Low on stock", "db": "Inventory", "chart": {"kind": "kpi"}, "filter": [["Low stock", "=", true]]},
+      {"kind": "number", "w": 4, "h": 2, "title": "Stock value", "db": "Inventory", "chart": {"kind": "kpi", "y": "Stock value"}},
+      {"kind": "quick_add", "w": 4, "h": 2, "title": "Add an item", "db": "Inventory"},
+      {"kind": "chart", "w": 6, "h": 5, "title": "Value by category", "db": "Inventory", "chart": {"kind": "bar", "x": "Category", "y": "Stock value"}},
+      {"kind": "chart", "w": 6, "h": 5, "title": "Items by category", "db": "Inventory", "chart": {"kind": "donut", "x": "Category", "y": "Quantity"}},
+      {"kind": "linked_view", "w": 12, "h": 6, "title": "All items", "db": "Inventory", "view": "All items"}
+    ]},
+  {"id": "recipes", "category": "life", "tone": "red",
+    "steps": ["Add a recipe and write ingredients and steps in its page.", "Tick Favourite for the ones worth repeating.", "Sort by Minutes on a busy evening.", "Lay out next week's meals on the canvas."],
+    "rows": {"Recipes": [
+      ["Lentil soup", {"Meal": "Dinner", "Cuisine": "Home", "Minutes": 35, "Servings": 4, "Rating": 4, "Favourite": true}, [
+        ["heading_2", "Ingredients"], ["todo", "250 g red lentils"], ["todo", "1 onion, 2 carrots"], ["todo", "1 litre of stock"], ["heading_2", "Steps"], ["numbered_list", "Soften the onion and carrots for 8 minutes."], ["numbered_list", "Add lentils and stock, simmer for 20 minutes."], ["numbered_list", "Blend half and stir it back in."]]],
+      ["Chocolate mousse", {"Meal": "Dessert", "Cuisine": "Home", "Minutes": 20, "Servings": 4, "Rating": 5}],
+      ["Rice paper rolls", {"Meal": "Lunch", "Cuisine": "Asian", "Minutes": 30, "Servings": 2, "Rating": 3}]
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Recipes", "db": "Recipes", "chart": {"kind": "kpi"}},
+      {"kind": "quick_add", "w": 8, "h": 2, "title": "Add a recipe", "db": "Recipes", "fields": ["Meal", "Minutes"]},
+      {"kind": "linked_view", "w": 12, "h": 6, "title": "Gallery", "db": "Recipes", "view": "Gallery"},
+      {"kind": "chart", "w": 5, "h": 5, "title": "By meal", "db": "Recipes", "chart": {"kind": "donut", "x": "Meal"}},
+      {"kind": "chart", "w": 7, "h": 5, "title": "Average minutes by cuisine", "db": "Recipes", "chart": {"kind": "bar", "x": "Cuisine", "y": "Minutes", "agg": "average"}}
+    ]},
+  {"id": "meeting_notes", "category": "work", "tone": "blue",
+    "steps": ["Add a meeting before it starts and write in its page while you talk.", "Set Follow-up to Needed if something is left to do.", "Put meetings that repeat in the calendar.", "Check Needs follow-up on Fridays."],
+    "rows": {"Meetings": [
+      ["Retrospective", {"Date": -6, "Type": "Team", "Attendees": "Sam, Jo, Priya", "Follow-up": "Needed"}, [
+        ["heading_2", "Notes"], ["bullet_list", "Releases on Mondays felt rushed"], ["bullet_list", "The new checklist helped"], ["heading_2", "Decisions"], ["bullet_list", "Release on Tuesdays from now on"], ["heading_2", "Actions"], ["todo_done", "Jo: move the calendar entry"], ["todo", "Sam: update the release page"]]],
+      ["Priya, one-on-one", {"Date": -3, "Type": "One-on-one", "Attendees": "Priya", "Follow-up": "Done"}],
+      ["Supplier call", {"Date": -9, "Type": "Client", "Attendees": "Sam", "Follow-up": "Needed"}]
+    ]},
+    "calendar": {"title": "Meeting calendar", "events": [
+      {"title": "Weekly sync", "weekday": 0, "time": "10:00-10:45", "repeat": "weekly"},
+      {"title": "Priya, one-on-one", "weekday": 2, "time": "14:00-14:30", "repeat": "weekly"},
+      {"title": "Client check-in", "day": 1, "time": "11:00-11:30"}
+    ]},
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Need follow-up", "db": "Meetings", "chart": {"kind": "kpi"}, "filter": [["Follow-up", "=", "Needed"]]},
+      {"kind": "quick_add", "w": 8, "h": 2, "title": "Add a meeting", "db": "Meetings", "fields": ["Date", "Type"]},
+      {"kind": "calendar", "w": 5, "h": 5, "title": "This week", "days": 7},
+      {"kind": "linked_view", "w": 7, "h": 5, "title": "Needs follow-up", "db": "Meetings", "view": "Needs follow-up"},
+      {"kind": "linked_view", "w": 12, "h": 6, "title": "All meetings", "db": "Meetings", "view": "All meetings"}
+    ]},
+  {"id": "habit_tracker", "category": "life", "tone": "green",
+    "steps": ["Change the habits to your own. Two or three is plenty.", "Check in each day with Quick add and tick Done.", "Minutes are optional.", "Missed a day? Start again the next one."],
+    "rows": {"Habit log": [
+      ["Evening sit", {"Date": -4, "Habit": "Meditate", "Done": true, "Minutes": 10}],
+      ["Thirty pages", {"Date": -5, "Habit": "Read", "Done": true, "Minutes": 40}],
+      ["Gym", {"Date": -8, "Habit": "Exercise", "Done": true, "Minutes": 50}],
+      ["Two litres", {"Date": -9, "Habit": "Water", "Done": false}],
+      ["Evening sit", {"Date": -11, "Habit": "Meditate", "Done": true, "Minutes": 12}],
+      ["Morning run", {"Date": -15, "Habit": "Exercise", "Done": true, "Minutes": 25}]
+    ]},
+    "dashboard": [
+      {"kind": "progress", "w": 5, "h": 2, "title": "Kept", "db": "Habit log"},
+      {"kind": "quick_add", "w": 7, "h": 2, "title": "Check in", "db": "Habit log", "fields": ["Date", "Habit", "Done"]},
+      {"kind": "chart", "w": 7, "h": 5, "title": "Minutes by week", "db": "Habit log", "chart": {"kind": "bar", "x": "Date", "y": "Minutes", "bucket": "week", "group": "Habit"}},
+      {"kind": "chart", "w": 5, "h": 5, "title": "By habit", "db": "Habit log", "chart": {"kind": "donut", "x": "Habit"}},
+      {"kind": "linked_view", "w": 12, "h": 7, "title": "Log", "db": "Habit log", "view": "Log"}
+    ]},
+  {"id": "goals_okrs", "category": "work", "tone": "orange",
+    "steps": ["Write two or three objectives for the quarter.", "Give each two to four key results you can measure.", "Update Progress on the key results every week. The objective averages them.", "Mark an objective At risk early, while there is time to help."],
+    "dashboard": [
+      {"kind": "number", "w": 4, "h": 2, "title": "Average progress", "db": "Key results", "chart": {"kind": "kpi", "y": "Progress", "agg": "average"}, "target": 100},
+      {"kind": "number", "w": 4, "h": 2, "title": "At risk", "db": "Objectives", "chart": {"kind": "kpi"}, "filter": [["Status", "=", "At risk"]]},
+      {"kind": "number", "w": 4, "h": 2, "title": "Objectives", "db": "Objectives", "chart": {"kind": "kpi"}},
+      {"kind": "linked_view", "w": 12, "h": 6, "title": "Objectives", "db": "Objectives", "view": "By status"},
+      {"kind": "linked_view", "w": 12, "h": 5, "title": "Key results", "db": "Key results", "view": "All key results"}
+    ]}
+]

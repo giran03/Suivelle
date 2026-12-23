@@ -400,7 +400,9 @@ pub fn handle_with_ctx<H: Host>(
             let name = params["name"].as_str().unwrap_or_default();
             let focus = params["arguments"]["focus"].as_str();
             let desc = if name == "canvas" {
-                Some("Canvas board guide (layout, styling, gallery mode, files, drawing, scenarios)")
+                Some(
+                    "Canvas board guide (layout, styling, gallery mode, files, drawing, scenarios)",
+                )
             } else {
                 super::commands::find(name).map(|c| c.description)
             };
@@ -486,11 +488,14 @@ fn call_tool_split_io<H: Host>(
     input_str: &str,
     started: Instant,
 ) -> Result<(tools::Output, Vec<String>), AppError> {
-    let action = args.get("action").and_then(Value::as_str).unwrap_or_default();
-    let is_read_asset = matches!(name, "card_collab" | "page_collab" | "canvas_collab")
-        && action == "read_asset";
-    let is_page_attach =
-        (name == "card_collab" && action == "attach") || (name == "page_collab" && action == "attach_asset");
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let is_read_asset =
+        matches!(name, "card_collab" | "page_collab" | "canvas_collab") && action == "read_asset";
+    let is_page_attach = (name == "card_collab" && action == "attach")
+        || (name == "page_collab" && action == "attach_asset");
     let is_canvas_io =
         name == "canvas_collab" && matches!(action, "attach_asset" | "create_board" | "add_items");
 
@@ -504,12 +509,17 @@ fn call_tool_split_io<H: Host>(
                     name,
                     input_str,
                     started,
-                    Err(AppError::Internal("Attachment store is not available.".into())),
+                    Err(AppError::Internal(
+                        "Attachment store is not available.".into(),
+                    )),
                 )
             });
         };
         let hash = args.get("hash").and_then(Value::as_str).unwrap_or_default();
-        let max_dim = args.get("max_dimension").and_then(Value::as_u64).map(|v| v as u32);
+        let max_dim = args
+            .get("max_dimension")
+            .and_then(Value::as_u64)
+            .map(|v| v as u32);
         let plan = host.with_db(|c| {
             tools::check_tool_access(c, agent, name, args, ro, ctx)?;
             super::card_review::plan_read_attachment(c, agent, ctx, hash)
@@ -532,10 +542,13 @@ fn call_tool_split_io<H: Host>(
                         tools::Output::text(txt)
                     })
                 } else {
-                    super::card_review::read_attachment_base64_io(root_dir, &plan, max_dim)
-                        .map(|(mime, b64, size)| {
-                            tools::Output::text(format!("mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}"))
-                        })
+                    super::card_review::read_attachment_base64_io(root_dir, &plan, max_dim).map(
+                        |(mime, b64, size)| {
+                            tools::Output::text(format!(
+                                "mime: {mime}\nsize: {size} bytes\nbase64:\n{b64}"
+                            ))
+                        },
+                    )
                 }
             }
             Err(e) => Err(e),
@@ -553,11 +566,16 @@ fn call_tool_split_io<H: Host>(
                     name,
                     input_str,
                     started,
-                    Err(AppError::Internal("Attachment store is not available.".into())),
+                    Err(AppError::Internal(
+                        "Attachment store is not available.".into(),
+                    )),
                 )
             });
         };
-        let page_id = args.get("page_id").and_then(Value::as_str).unwrap_or_default();
+        let page_id = args
+            .get("page_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let file_name = args.get("file_name").and_then(Value::as_str);
         let b64 = args.get("base64").and_then(Value::as_str);
         let lp = args.get("local_path").and_then(Value::as_str);
@@ -577,7 +595,14 @@ fn call_tool_split_io<H: Host>(
             let page = crate::repositories::page::get(c, page_id)?
                 .filter(|p| p.deleted_at.is_none())
                 .ok_or_else(|| AppError::NotFound("page".into()))?;
-            super::session_grants::authorize_page(c, agent, ctx, &page.id, &page.workspace_id, true)?;
+            super::session_grants::authorize_page(
+                c,
+                agent,
+                ctx,
+                &page.id,
+                &page.workspace_id,
+                true,
+            )?;
             if page.locked {
                 return Err(AppError::Validation(
                     "This page is locked. Unlock it before editing.".into(),
@@ -585,14 +610,18 @@ fn call_tool_split_io<H: Host>(
             }
             super::card_review::plan_agent_attachment(c, file_name, b64, lp, url)
         });
-        let prepared = plan.and_then(|p| super::card_review::execute_agent_attachment_io(root_dir, p));
+        let prepared =
+            plan.and_then(|p| super::card_review::execute_agent_attachment_io(root_dir, p));
         return host.with_db(|c| {
             let out = prepared.and_then(|asset| {
                 let (att, _) = super::card_review::commit_page_attach_asset(
                     c, root_dir, agent, ctx, page_id, asset, caption,
                 )?;
                 let text = if name == "page_collab" {
-                    format!("Attached {} (hash `{}`) to page `{}`.", att.original_name, att.hash, page_id)
+                    format!(
+                        "Attached {} (hash `{}`) to page `{}`.",
+                        att.original_name, att.hash, page_id
+                    )
                 } else {
                     format!("Attached {} (hash {}).", att.original_name, att.hash)
                 };
@@ -625,7 +654,9 @@ fn call_tool_split_io<H: Host>(
                                 name,
                                 input_str,
                                 started,
-                                Err(AppError::Internal("Attachment store is not available.".into())),
+                                Err(AppError::Internal(
+                                    "Attachment store is not available.".into(),
+                                )),
                             )
                         });
                     };
@@ -848,7 +879,15 @@ fn wait_canvas<H: Host>(
         .min(super::resume::MAX_WAIT_SECS);
     let since = crate::domain::now();
     if let Some(decided) = host.with_db(|c| {
-        super::canvas_review::wait_begin_ctx(c, agent, ctx, &scope_kind, &scope_id, &item_id, secs > 0)
+        super::canvas_review::wait_begin_ctx(
+            c,
+            agent,
+            ctx,
+            &scope_kind,
+            &scope_id,
+            &item_id,
+            secs > 0,
+        )
     })? {
         return Ok(decided);
     }
@@ -921,8 +960,14 @@ pub fn spawn_background(app: tauri::AppHandle) {
                 super::janitor::sync_protocols_for_version(c, env!("CARGO_PKG_VERSION"))
             }) {
                 Ok(n) if n > 0 => {
-                    tracing::info!(updated = n, version = env!("CARGO_PKG_VERSION"), "updated built-in agent protocol pages");
-                    upkeep_app.notify(json!({ "agentName": "Vault upkeep", "tool": "upkeep", "pageIds": [] }));
+                    tracing::info!(
+                        updated = n,
+                        version = env!("CARGO_PKG_VERSION"),
+                        "updated built-in agent protocol pages"
+                    );
+                    upkeep_app.notify(
+                        json!({ "agentName": "Vault upkeep", "tool": "upkeep", "pageIds": [] }),
+                    );
                 }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(error = %e, "one-time agent protocol sync failed"),

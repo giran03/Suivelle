@@ -1,0 +1,54 @@
+{
+  "id": "workout_log", "name": "Workout Log", "category": "life", "icon": "bolt", "tone": "red",
+  "blurb": "Log runs, gym sessions and classes, see minutes and distance build up by week, and keep the plan on a calendar.",
+  "intro": "One record for each session. The charts show whether you are keeping it up, and the calendar holds the plan.",
+  "steps": [
+    "Set your weekly plan in the calendar.",
+    "After a session, add it with Quick add. Minutes and effort are enough.",
+    "Write sets, weights or how it felt in the session's own page.",
+    "Look at the weekly chart once in a while, not every day."
+  ],
+  "databases": [{
+    "title": "Workouts", "note": "every session, with minutes, distance and how hard it was",
+    "props": [
+      ["Date", "date", null],
+      ["Type", "select", [["Run", "blue"], ["Strength", "red"], ["Yoga", "violet"], ["Bike", "green"]]],
+      ["Minutes", "number", null], ["Distance (km)", "number", null],
+      ["Effort", "select", [["Easy", "green"], ["Steady", "orange"], ["Hard", "red"]]],
+      ["Minutes per km", "formula", "if(prop(\"Distance (km)\") > 0, round(prop(\"Minutes\") / prop(\"Distance (km)\"), 1), 0)"]
+    ],
+    "rows": [
+      ["Easy run", {"Date": -20, "Type": "Run", "Minutes": 28, "Distance (km)": 4.2, "Effort": "Easy"}],
+      ["Full body", {"Date": -18, "Type": "Strength", "Minutes": 45, "Effort": "Steady"}],
+      ["Morning yoga", {"Date": -16, "Type": "Yoga", "Minutes": 30, "Effort": "Easy"}],
+      ["Intervals", {"Date": -13, "Type": "Run", "Minutes": 34, "Distance (km)": 5.5, "Effort": "Hard"}],
+      ["Full body", {"Date": -11, "Type": "Strength", "Minutes": 50, "Effort": "Hard"}],
+      ["Ride to the lake", {"Date": -8, "Type": "Bike", "Minutes": 75, "Distance (km)": 24, "Effort": "Steady"}],
+      ["Easy run", {"Date": -6, "Type": "Run", "Minutes": 30, "Distance (km)": 4.8, "Effort": "Easy"}],
+      ["Upper body", {"Date": -4, "Type": "Strength", "Minutes": 42, "Effort": "Steady"}, [
+        ["numbered_list", "Press, 3 sets of 8 at 30 kg"], ["numbered_list", "Row, 3 sets of 10 at 35 kg"], ["numbered_list", "Plank, 3 times 45 seconds"], ["paragraph", "Shoulder felt fine this time."]]],
+      ["Long run", {"Date": -1, "Type": "Run", "Minutes": 52, "Distance (km)": 8.1, "Effort": "Steady"}]
+    ],
+    "views": [
+      {"type": "table", "name": "Log", "show": ["Date", "Type", "Minutes", "Distance (km)", "Minutes per km", "Effort"], "sort": ["Date", "desc"], "totals": {"Minutes": "sum", "Distance (km)": "sum"}},
+      {"type": "calendar", "name": "Calendar", "date": "Date", "show": ["Type", "Minutes"]},
+      {"type": "table", "name": "Runs", "show": ["Date", "Distance (km)", "Minutes", "Minutes per km"], "filter": [["Type", "=", "Run"]], "sort": ["Date", "desc"]},
+      {"type": "chart", "name": "Minutes by week", "chart": {"kind": "bar", "x": "Date", "y": "Minutes", "bucket": "week"}},
+      {"type": "form", "name": "Log a session", "show": ["Date", "Type", "Minutes", "Distance (km)", "Effort"], "form": ["What did you do?", "Save session"]}
+    ]
+  }],
+  "calendar": {"title": "Training plan", "events": [
+    {"title": "Strength", "weekday": 1, "time": "18:00-18:45", "repeat": "weekly"},
+    {"title": "Easy run", "weekday": 3, "time": "07:00-07:30", "repeat": "weekly"},
+    {"title": "Long run", "weekday": 6, "time": "09:00-10:00", "repeat": "weekly"}
+  ]},
+  "dashboard": [
+    {"kind": "number", "w": 3, "h": 2, "title": "Sessions", "db": "Workouts", "chart": {"kind": "kpi"}},
+    {"kind": "number", "w": 3, "h": 2, "title": "Kilometres", "db": "Workouts", "chart": {"kind": "kpi", "y": "Distance (km)"}},
+    {"kind": "quick_add", "w": 6, "h": 2, "title": "Log a session", "db": "Workouts", "fields": ["Date", "Type", "Minutes"]},
+    {"kind": "chart", "w": 7, "h": 5, "title": "Minutes by week", "db": "Workouts", "chart": {"kind": "bar", "x": "Date", "y": "Minutes", "bucket": "week", "group": "Type"}},
+    {"kind": "calendar", "w": 5, "h": 5, "title": "Training plan", "days": 7},
+    {"kind": "chart", "w": 4, "h": 5, "title": "Mix", "db": "Workouts", "chart": {"kind": "donut", "x": "Type"}},
+    {"kind": "linked_view", "w": 8, "h": 5, "title": "Runs", "db": "Workouts", "view": "Runs"}
+  ]
+}

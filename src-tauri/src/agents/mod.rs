@@ -15,6 +15,7 @@ pub mod clients;
 pub mod commands;
 pub mod content;
 pub mod context;
+pub mod dashboard;
 pub mod hub;
 pub mod janitor;
 pub mod jev;

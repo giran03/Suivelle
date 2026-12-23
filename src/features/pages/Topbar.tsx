@@ -145,11 +145,11 @@ export function Topbar() {
         onSelect: () => void toggleFavorite(page),
       },
     ];
-    if (hasDocExtras) {
-      if (hasEditor) {
+    if (hasDocExtras || page.kind === "dashboard") {
+      if (hasDocExtras && hasEditor) {
         items.push({ label: "Outline and word count", onSelect: () => useOutline.getState().toggle(), separated: true });
       }
-      items.push({ label: "Version history", onSelect: () => useHistoryPanel.getState().toggle(), separated: !hasEditor });
+      items.push({ label: "Version history", onSelect: () => useHistoryPanel.getState().toggle(), separated: !(hasDocExtras && hasEditor) });
     }
     if (!READ_ONLY && !page.locked && (page.kind === "page" || page.kind === "canvas")) {
       items.push({

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ipc } from "../../lib/ipc";
+import { useNewDatabase } from "../database/create/store";
 import { useWorkspace } from "../../stores/workspace";
 import type { Page, Workspace } from "../../types";
 import { PagesToolbar } from "./PagesToolbar";
@@ -89,14 +90,13 @@ it("reveals a record's database, since database records are not sidebar rows", a
 
 it("keeps New page one click away and exposes every existing creation action", async () => {
   const create = vi.spyOn(useWorkspace.getState(), "createPage").mockResolvedValue(undefined);
-  const database = vi.spyOn(useWorkspace.getState(), "createDatabase").mockResolvedValue(undefined);
   await mount();
   await act(async () => button("New page").click()); expect(create).toHaveBeenCalledWith(null);
   const trigger = button("More ways to create"); trigger.focus();
   await act(async () => trigger.click());
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.getAttribute("aria-label"))).toEqual(["New page", "New canvas", "New database", "New dashboard", "New from template…"]);
-  await select("New database"); expect(database).toHaveBeenCalledWith(null);
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.getAttribute("aria-label"))).toEqual(["New page", "New canvas", "New database…", "New dashboard", "New from template…"]);
+  await select("New database…"); expect(useNewDatabase.getState()).toMatchObject({ open: true, parentId: null });
   expect(document.activeElement).toBe(trigger);
 });
 

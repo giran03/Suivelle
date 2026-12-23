@@ -358,6 +358,58 @@ pub async fn record_template_list(
 }
 
 #[tauri::command]
+pub async fn database_whereabouts(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> AppResult<Vec<crate::dashboards::Whereabouts>> {
+    blocking("database_whereabouts", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::dashboards::whereabouts(&conn, &ids)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn dashboard_placement(
+    app: tauri::AppHandle,
+    page_id: String,
+) -> AppResult<crate::dashboards::Placement> {
+    blocking("dashboard_placement", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::dashboards::placement(&conn, &page_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn dashboard_usage(
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> AppResult<Vec<crate::dashboards::Usage>> {
+    blocking("dashboard_usage", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::dashboards::usage(&conn, &ids)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn chart_records(
+    app: tauri::AppHandle,
+    query: crate::databases::ChartRecordsQuery,
+) -> AppResult<crate::databases::RecordPage> {
+    blocking("chart_records", move || {
+        let db = app.state::<Db>();
+        let conn = lock(&db)?;
+        crate::databases::charts::records(&conn, &query)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn dashboard_get(
     app: tauri::AppHandle,
     page_id: String,
@@ -399,6 +451,17 @@ pub async fn automation_runs(
 #[tauri::command]
 pub fn template_list() -> Vec<crate::databases::templates::TemplateInfo> {
     crate::databases::templates::all()
+}
+
+/// Builds the starter in memory; the user's own data is not opened.
+#[tauri::command]
+pub async fn template_preview(
+    template: String,
+) -> AppResult<crate::databases::templates::preview::Preview> {
+    blocking("template_preview", move || {
+        crate::databases::templates::preview::build(&template)
+    })
+    .await
 }
 
 #[tauri::command]

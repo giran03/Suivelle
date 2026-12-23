@@ -35,20 +35,27 @@ body.file-drag .editor { border-radius: var(--r-md); outline: 2px dashed color-m
 .dbv-head { display: flex; align-items: center; gap: 6px; min-height: 38px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border-subtle); color: var(--text-muted); }
 .dbv-title { max-width: 50%; padding: 2px 6px; border-radius: var(--r-sm); overflow: hidden; color: var(--fg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .dbv-title:hover { background: var(--surface-hover); }
-.dbv-views { height: 26px; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: var(--r-sm); background: var(--field); color: var(--text-secondary); font-size: 0.8125rem; }
 .dbv-spacer { flex: 1; }
 .dbv-body { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .dbv-body .db-wrap { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; max-width: none; padding: 0 8px; }
 .dbv-body .grid-scroll { min-height: 120px; }
 .dbv-resize { position: relative; height: 10px; border-top: 1px solid var(--border-subtle); cursor: ns-resize; touch-action: none; }
 .dbv-resize::after { content: ""; position: absolute; top: 3px; left: 50%; width: 32px; height: 3px; margin-left: -16px; border-radius: 2px; background: var(--border-strong); transition: background var(--t-fast) ease-out; }
-.dbv-resize:hover::after { background: var(--accent-ui); }
+.dbv-resize:is(:hover, :focus-visible)::after { background: var(--accent-ui); }
 .dbv-picker { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; }
 .dbv-picker-head { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--text-muted); }
-.dbv-picker-head input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); outline: 0; }
+.dbv-picker-head input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--field); color: var(--fg); outline: 0; }
 .dbv-picker-head input:focus { border-color: var(--focus-ring); }
 .dbv-picker-list { align-self: stretch; max-height: 220px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .dbv-pick { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border-radius: var(--r-md); color: var(--text-secondary); text-align: left; }
+.dbv-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbv-pick small { flex: none; max-width: 45%; overflow: hidden; color: var(--text-muted); font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
+.dbv-make, .dbv-link { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.dbv-make .dbv-picker-head { margin: 0; }
+.dbv-picker section + section { padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+.dbv-link h4 { margin: 0; color: var(--text-secondary); font-size: 0.8125rem; font-weight: 600; }
+.dbv-picker ul:is(.dbc-starters, .dbv-picker-list) { width: auto; margin: 0 -8px; padding: 0; }
+.dbv-picker ul:is(.dbc-starters, .dbv-picker-list) > li { margin: 0; }
 .dbv-pick:hover, .dbv-pick:focus-visible { background: var(--surface-hover); color: var(--fg); }
 .dbv-none { padding: 8px; margin: 0; color: var(--text-muted); font-size: 0.875rem; }
 .dbv-missing { display: flex; align-items: center; gap: 10px; padding: 12px; color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }

@@ -94,17 +94,26 @@ fn overview_of(id: &str) -> Option<Overview> {
     })
 }
 
-struct Writer<'a> {
+/// Appends blocks to one page.
+pub(super) struct Writer<'a> {
     b: &'a Builder<'a>,
+    page: String,
     next: f64,
 }
 
-impl Writer<'_> {
-    fn add(&mut self, kind: &str, data: Value) -> AppResult<()> {
+impl<'a> Writer<'a> {
+    pub(super) fn new(b: &'a Builder<'a>, page: &str) -> Self {
+        Writer {
+            b,
+            page: page.into(),
+            next: 1.0,
+        }
+    }
+    pub(super) fn add(&mut self, kind: &str, data: Value) -> AppResult<()> {
         let stamp = now();
         let block = Block {
             id: new_id(),
-            page_id: self.b.root.clone(),
+            page_id: self.page.clone(),
             parent_block_id: None,
             block_type: kind.into(),
             position: self.next,
@@ -135,16 +144,40 @@ impl Writer<'_> {
     }
 }
 
-/// Writes the overview into the starter's page. `database_pages` are the databases' page ids, in
-/// the order the starter lists them.
-pub fn write(b: &Builder, id: &str, database_pages: &[String]) -> AppResult<()> {
-    let Some(o) = overview_of(id) else {
-        return Ok(());
+/// Writes the overview into the starter's page: what it is, how to use it, a link to each part, and
+/// its dashboard, or live views when it has none.
+pub(super) fn write(b: &Builder, id: &str, made: &TemplateResult) -> AppResult<()> {
+    let written = overview_of(id);
+    let recipe = recipe::find(id).or_else(|| recipe::extra(id));
+    let intro = written
+        .as_ref()
+        .map(|o| o.intro)
+        .or(recipe.map(|r| r.intro.as_str()))
+        .unwrap_or_default();
+    let notes = match (&written, recipe) {
+        (Some(o), _) => o.notes.to_vec(),
+        (None, Some(r)) => recipe::notes(r),
+        (None, None) => return Ok(()),
     };
-    let mut w = Writer { b, next: 1.0 };
-    w.text("paragraph", o.intro)?;
-    w.text("heading_2", "Databases")?;
-    for (page, note) in database_pages.iter().zip(o.notes) {
+    let mut w = Writer::new(b, &b.root);
+    w.text("paragraph", intro)?;
+    let steps = recipe.map(|r| r.steps.as_slice()).unwrap_or_default();
+    if !steps.is_empty() {
+        w.text("heading_2", "How to use it")?;
+        for step in steps {
+            w.text("numbered_list", step)?;
+        }
+    }
+    w.text("heading_2", "What is inside")?;
+    let mut parts: Vec<(&String, &str)> = Vec::new();
+    if let Some(page) = &made.dashboard_page_id {
+        parts.push((page, "the numbers, charts and lists below, on one page"));
+    }
+    parts.extend(made.database_page_ids.iter().zip(notes));
+    if let Some(page) = &made.calendar_page_id {
+        parts.push((page, "events with a time; drag to add or move them"));
+    }
+    for (page, note) in parts {
         w.add(
             "bullet_list",
             json!({ "content": [
@@ -153,8 +186,12 @@ pub fn write(b: &Builder, id: &str, database_pages: &[String]) -> AppResult<()> 
             ] }),
         )?;
     }
-    for (index, view_name, heading) in o.embeds {
-        let Some(page) = database_pages.get(*index) else {
+    if let Some(page) = &made.dashboard_page_id {
+        w.text("heading_2", "At a glance")?;
+        return w.add("dashboard", json!({ "pageId": page }));
+    }
+    for (index, view_name, heading) in written.map(|o| o.embeds).unwrap_or_default() {
+        let Some(page) = made.database_page_ids.get(*index) else {
             continue;
         };
         let detail = super::super::service::database_detail_by_page(b.tx, page)?;

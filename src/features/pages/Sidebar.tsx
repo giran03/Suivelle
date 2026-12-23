@@ -1,6 +1,7 @@
 import { useNodeMap } from "../node-map/store";
 import { useAgents } from "../agents/store";
 import { dropPagesOnBoard } from "../canvas/store";
+import { dropPagesOnDashboard } from "../dashboard/dropOnDashboard";
 import { useSendToCanvas } from "../canvas/sendToCanvasStore";
 import { key } from "../shortcuts/bindings";
 import { usePeek } from "../peek/store";
@@ -367,7 +368,7 @@ export function Sidebar() {
       const picked = usePageSelection.getState().ids;
       const ids = picked.includes(dragged) ? picked : [dragged];
       const { x, y } = end;
-      const taken = dropPagesOnEditor(ids, x, y) || dropPagesOnBoard(ids, x, y);
+      const taken = dropPagesOnDashboard(ids, x, y) || dropPagesOnEditor(ids, x, y) || dropPagesOnBoard(ids, x, y);
       document.body.classList.remove("page-drag");
       if (taken) {
         setDropTarget(null);
@@ -442,7 +443,7 @@ export function Sidebar() {
       { label: "Cut", separated: true, disabled: page.kind === "record", onSelect: () => cutPages([page]) },
       { label: "Copy", shortcut: "page-copy", disabled: page.kind !== "page", onSelect: () => copyPages([page]) },
       { label: "Paste inside", shortcut: "page-paste", disabled: !canPasteInto(held, page), onSelect: () => void pastePages(page) },
-      { label: "Duplicate", shortcut: "duplicate", separated: true, disabled: page.kind !== "page", onSelect: () => void duplicatePage(page) },
+      { label: "Duplicate", shortcut: "duplicate", separated: true, disabled: page.kind !== "page" && page.kind !== "dashboard", onSelect: () => void duplicatePage(page) },
       { label: "Save as template", shortcut: "save-template", disabled: page.kind !== "page", onSelect: () => void saveAsTemplate(page) },
       { label: "Copy link", shortcut: "copy-link", onSelect: () => void copyPageLink(page.id) },
       { label: "Add page inside", shortcut: "new-subpage", disabled: page.kind === "database" || page.kind === "dashboard", onSelect: () => void createPage(page.id) },

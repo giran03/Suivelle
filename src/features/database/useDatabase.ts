@@ -4,6 +4,7 @@ import { registerFlusher } from "../editor/flushRegistry";
 import { ipc, toAppError } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
 import { useLiveData } from "../../lib/liveData";
+import { mergeDetail, readDatabase } from "./databaseSync";
 import type { DatabaseDetail, DbView, Property, PropertyType, ViewColumn, ViewConfig, ViewType } from "../../types";
 import { moveBeside } from "./columnOps";
 
@@ -22,11 +23,17 @@ function readActive(databaseId: string): string | null {
   }
 }
 
+const groupingOf = (v: DbView) => JSON.stringify([v.config.group ?? null, v.config.subgroup ?? null]);
+
+/** Adds a view once: the live refresh may have brought it already. */
+const withView = (d: DatabaseDetail | null, view: DbView) => (!d || d.views.some((v) => v.id === view.id) ? d : { ...d, views: [...d.views, view] });
+
 /**
  * Loads a database and owns its schema and saved views. View edits apply immediately and are saved
  * (filters debounced); the server's normalized config replaces the local one when it comes back.
+ * An embedded copy shows the view its host asks for and leaves the full page's remembered tab alone.
  */
-export function useDatabase(pageId: string, forcedViewId?: string) {
+export function useDatabase(pageId: string, forcedViewId?: string | null, embedded = false) {
   const [detail, setDetail] = useState<DatabaseDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -35,16 +42,11 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
   const pendingSave = useRef<(() => Promise<void>) | null>(null);
   const saveChain = useRef<Promise<boolean>>(Promise.resolve(true));
   const saveVersion = useRef(0);
+  const saving = useRef(0);
   const saveTimer = useRef<number | undefined>(undefined);
   const setGlobalError = useWorkspace((s) => s.setError);
-  const dataEpoch = useWorkspace((s) => s.dataEpoch);
-  const seenEpoch = useRef(dataEpoch);
-  // A button or an automation changed records somewhere: every view reloads its rows.
-  useEffect(() => {
-    if (seenEpoch.current === dataEpoch) return;
-    seenEpoch.current = dataEpoch;
-    setQueryVersion((v) => v + 1);
-  }, [dataEpoch]);
+  const forced = useRef(forcedViewId);
+  forced.current = forcedViewId;
 
   const fail = useCallback((e: unknown) => setGlobalError(toAppError(e).message), [setGlobalError]);
 
@@ -53,9 +55,11 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
     const job = pendingSave.current;
     if (!job) return saveChain.current;
     pendingSave.current = null;
+    saving.current++;
     saveChain.current = saveChain.current.then(async () => {
       try { await job(); return true; }
       catch (e) { if (!pendingSave.current) pendingSave.current = job; fail(e); return false; }
+      finally { saving.current--; }
     });
     return saveChain.current;
   }, [fail]);
@@ -74,38 +78,46 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
         if (cancelled) return;
         setDetail(d);
         const remembered = readActive(d.database.id);
-        setActiveId(forcedViewId && d.views.some((v) => v.id === forcedViewId) ? forcedViewId : d.views.some((v) => v.id === remembered) ? remembered : d.views[0].id);
+        const wanted = embedded ? forced.current : remembered;
+        setActiveId(wanted && d.views.some((v) => v.id === wanted) ? wanted : (d.views[0]?.id ?? null));
       })
       .catch((e) => !cancelled && setError(toAppError(e).message));
     return () => {
       cancelled = true;
     };
-  }, [pageId, forcedViewId]);
+  }, [pageId, embedded]);
 
-  // Another pane changed this database's properties or views: pick up the new schema without touching the
-  // views this one is editing.
+  // The host (a page block or a dashboard) chose another view of the same database: nothing to load again.
+  useEffect(() => {
+    if (forcedViewId) setActiveId(forcedViewId);
+  }, [forcedViewId]);
+
+  // Something changed this database's properties, views or name elsewhere: take the server's version, unless
+  // this pane has a view edit that is not saved yet (saving it brings the next refresh).
   const live = useLiveData();
   const seenLive = useRef(live);
+  const shownDetail = useRef(detail);
+  shownDetail.current = detail;
+  const ready = detail !== null;
   useEffect(() => {
-    if (seenLive.current === live || !detail) return;
-    seenLive.current = live;
+    if (seenLive.current === live || !ready) return;
     let cancelled = false;
-    ipc.databaseGet(pageId).then((d) => {
-      if (cancelled || pendingSave.current) return;
-      setDetail((cur) => {
-        if (!cur) return cur;
-        const sameProps = JSON.stringify(cur.properties) === JSON.stringify(d.properties);
-        const ids = new Set(cur.views.map((v) => v.id));
-        const fresh = new Set(d.views.map((v) => v.id));
-        const sameViews = cur.views.length === d.views.length && d.views.every((v) => ids.has(v.id));
-        if (sameProps && sameViews) return cur;
-        const kept = cur.views.filter((v) => fresh.has(v.id));
-        const added = d.views.filter((v) => !ids.has(v.id));
-        return { ...cur, properties: d.properties, views: sameViews ? cur.views : [...kept, ...added] };
-      });
+    const startedAt = saveVersion.current;
+    const wasSaving = saving.current > 0;
+    readDatabase(pageId).then((d) => {
+      if (cancelled) return;
+      seenLive.current = live;
+      if (pendingSave.current || saving.current || wasSaving || startedAt !== saveVersion.current) return;
+      const before = shownDetail.current;
+      if (!before) return;
+      const next = mergeDetail(before, d);
+      if (next === before) return;
+      setDetail(next);
+      // Rows held under the old groups do not fit new ones, so a grouping changed elsewhere starts over.
+      if (next.views.some((v) => { const old = before.views.find((x) => x.id === v.id); return !!old && groupingOf(old) !== groupingOf(v); })) setQueryVersion((v) => v + 1);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [live, pageId, detail]);
+  }, [live, pageId, ready]);
 
   const views = detail?.views;
   const view: DbView | undefined = useMemo(() => views?.find((v) => v.id === activeId) ?? views?.[0], [views, activeId]);
@@ -130,7 +142,7 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
   const setActiveView = useCallback(
     (id: string) => {
       setActiveId(id);
-      if (detail && !forcedViewId) {
+      if (detail && !embedded) {
         try {
           localStorage.setItem(activeKey(detail.database.id), id);
         } catch {
@@ -138,7 +150,7 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
         }
       }
     },
-    [detail, forcedViewId],
+    [detail, embedded],
   );
 
   const saveView = useCallback(
@@ -190,12 +202,13 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
   );
 
   const createView = useCallback(
-    async (type: ViewType, name?: string) => {
+    async (type: ViewType, name?: string): Promise<DbView | undefined> => {
       if (!detail) return;
       try {
         const created = await ipc.viewCreate(detail.database.id, type, name);
-        setDetail((d) => (d ? { ...d, views: [...d.views, created] } : d));
+        setDetail((d) => withView(d, created));
         setActiveView(created.id);
+        return created;
       } catch (e) {
         fail(e);
       }
@@ -217,11 +230,12 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
   );
 
   const duplicateView = useCallback(
-    async (id: string) => {
+    async (id: string): Promise<DbView | undefined> => {
       try {
         const copy = await ipc.viewDuplicate(id);
-        setDetail((d) => (d ? { ...d, views: [...d.views, copy] } : d));
+        setDetail((d) => withView(d, copy));
         setActiveView(copy.id);
+        return copy;
       } catch (e) {
         fail(e);
       }
@@ -235,7 +249,7 @@ export function useDatabase(pageId: string, forcedViewId?: string) {
       try {
         await ipc.viewDelete(id);
         const remaining = detail.views.filter((v) => v.id !== id);
-        setDetail({ ...detail, views: remaining });
+        setDetail((d) => (d ? { ...d, views: d.views.filter((v) => v.id !== id) } : d));
         if (activeId === id) setActiveView(remaining[0].id);
       } catch (e) {
         fail(e);

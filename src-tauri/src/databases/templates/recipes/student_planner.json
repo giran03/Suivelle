@@ -1,0 +1,73 @@
+{
+  "id": "student_planner", "name": "Student Planner", "category": "life", "icon": "highlighter", "tone": "blue",
+  "blurb": "Courses, assignments and exams in one place, with a weekly class timetable, grades that average themselves and a list of what is due.",
+  "intro": "Link every assignment to its course. Grades average up by course, and the dashboard shows what is due before it is late.",
+  "steps": [
+    "Add your courses for the term.",
+    "Put classes in the timetable once; they repeat every week.",
+    "Add assignments and exams as you hear about them, linked to a course.",
+    "When a grade comes back, type it in. The course average updates."
+  ],
+  "databases": [
+    {
+      "title": "Courses", "note": "this term's courses, with the average grade so far",
+      "props": [
+        ["Teacher", "text", null], ["Room", "text", null], ["Credits", "number", null],
+        ["Average grade", "rollup", ["Assignments", "Grade", "average"]],
+        ["Finished", "rollup", ["Assignments", "Status", "percent_done"]]
+      ],
+      "rows": [
+        ["Calculus II", {"Teacher": "Dr. Osei", "Room": "B204", "Credits": 6}, [
+          ["heading_2", "Topics"], ["bullet_list", "Integration by parts"], ["bullet_list", "Series and convergence"], ["callout:note", "Formula sheet allowed in the final exam."]]],
+        ["World History", {"Teacher": "Ms. Laurent", "Room": "A110", "Credits": 4}],
+        ["Introduction to Biology", {"Teacher": "Dr. Kim", "Room": "Lab 3", "Credits": 5}]
+      ],
+      "views": [
+        {"type": "table", "name": "All courses", "show": ["Teacher", "Room", "Credits", "Average grade", "Finished"], "totals": {"Credits": "sum"}},
+        {"type": "gallery", "name": "Cards", "show": ["Teacher", "Average grade"]}
+      ]
+    },
+    {
+      "title": "Assignments", "note": "homework, essays and exams, with a due date and a grade",
+      "props": [
+        ["Status", "status", [["Not started", "gray", "todo"], ["Working on it", "blue", "doing"], ["Handed in", "green", "done"]]],
+        ["Course", "relation", ["Courses", "Assignments"]],
+        ["Type", "select", [["Homework", "gray"], ["Essay", "violet"], ["Lab report", "green"], ["Exam", "red"]]],
+        ["Due", "date", null], ["Grade", "number", null]
+      ],
+      "rows": [
+        ["Problem set 5", {"Status": "Working on it", "Course": ["Calculus II"], "Type": "Homework", "Due": 2}],
+        ["Trade routes essay", {"Status": "Not started", "Course": ["World History"], "Type": "Essay", "Due": 6}, [
+          ["heading_2", "Question"], ["paragraph", "How did trade routes change the cities along them?"],
+          ["heading_2", "Plan"], ["todo", "Find three sources"], ["todo", "Outline"], ["todo", "First draft"], ["todo", "Check references"]]],
+        ["Enzyme lab report", {"Status": "Working on it", "Course": ["Introduction to Biology"], "Type": "Lab report", "Due": 4}],
+        ["Midterm", {"Status": "Not started", "Course": ["Calculus II"], "Type": "Exam", "Due": 13}],
+        ["Problem set 4", {"Status": "Handed in", "Course": ["Calculus II"], "Type": "Homework", "Due": -5, "Grade": 88}],
+        ["Source analysis", {"Status": "Handed in", "Course": ["World History"], "Type": "Essay", "Due": -9, "Grade": 92}],
+        ["Cell drawing", {"Status": "Handed in", "Course": ["Introduction to Biology"], "Type": "Homework", "Due": -12, "Grade": 79}]
+      ],
+      "views": [
+        {"type": "table", "name": "All assignments", "show": ["Course", "Type", "Status", "Due", "Grade"], "sort": ["Due", "asc"], "totals": {"Grade": "average"}},
+        {"type": "board", "name": "Board", "group": "Status", "show": ["Course", "Due", "Type"]},
+        {"type": "calendar", "name": "Due dates", "date": "Due", "show": ["Type", "Status"]},
+        {"type": "list", "name": "Exams", "show": ["Course", "Due"], "filter": [["Type", "=", "Exam"]], "sort": ["Due", "asc"]}
+      ]
+    }
+  ],
+  "calendar": {"title": "Timetable", "events": [
+    {"title": "Calculus II", "weekday": 0, "time": "09:00-10:30", "repeat": "weekly", "location": "B204"},
+    {"title": "World History", "weekday": 1, "time": "11:00-12:30", "repeat": "weekly", "location": "A110"},
+    {"title": "Calculus II", "weekday": 2, "time": "09:00-10:30", "repeat": "weekly", "location": "B204"},
+    {"title": "Biology lab", "weekday": 3, "time": "13:00-15:00", "repeat": "weekly", "location": "Lab 3"},
+    {"title": "Study group", "weekday": 4, "time": "16:00-17:30", "repeat": "weekly", "location": "Library"}
+  ]},
+  "dashboard": [
+    {"kind": "progress", "w": 5, "h": 2, "title": "Handed in", "db": "Assignments"},
+    {"kind": "number", "w": 3, "h": 2, "title": "Average grade", "db": "Assignments", "chart": {"kind": "kpi", "y": "Grade", "agg": "average"}},
+    {"kind": "quick_add", "w": 4, "h": 2, "title": "Add an assignment", "db": "Assignments", "fields": ["Due"]},
+    {"kind": "upcoming", "w": 7, "h": 6, "title": "Due soon", "db": "Assignments", "date": "Due", "days": 14, "fields": ["Course", "Type"]},
+    {"kind": "calendar", "w": 5, "h": 6, "title": "Classes", "days": 7},
+    {"kind": "chart", "w": 5, "h": 5, "title": "Work by type", "db": "Assignments", "chart": {"kind": "bar", "x": "Type"}},
+    {"kind": "linked_view", "w": 7, "h": 5, "title": "Courses", "db": "Courses", "view": "All courses"}
+  ]
+}

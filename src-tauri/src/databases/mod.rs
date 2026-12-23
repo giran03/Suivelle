@@ -67,6 +67,10 @@ pub const VIEW_TYPES: &[&str] = &[
     "table", "board", "list", "gallery", "calendar", "timeline", "chart", "pivot", "form", "feed",
     "canvas",
 ];
+/// What a new database can start as. Each opens on a working layout instead of an empty state.
+pub const STARTERS: &[&str] = &[
+    "table", "tasks", "board", "list", "gallery", "calendar", "timeline",
+];
 pub const CHART_TYPES: &[&str] = &["bar", "line", "area", "pie", "donut", "kpi"];
 pub const AGGREGATIONS: &[&str] = &["count", "sum", "average", "min", "max"];
 pub const MAX_CHART_ROWS: usize = 2_000;
@@ -90,6 +94,8 @@ pub struct Database {
     pub next_unique_id: i64,
     pub created_at: String,
     pub updated_at: String,
+    /// Made as part of a page's content; the sidebar leaves it out while a page shows it.
+    pub inline: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -380,6 +386,8 @@ pub struct DatabaseDetail {
     pub page: Page,
     pub properties: Vec<Property>,
     pub views: Vec<DbView>,
+    /// True while the sidebar leaves this database out (see [`Database::inline`]).
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -415,12 +423,26 @@ pub struct RecordDetail {
 
 // ---- inputs ----
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabaseCreate {
     pub workspace_id: String,
     pub parent_page_id: Option<String>,
     pub title: Option<String>,
+    /// Part of the parent page's content: kept out of the sidebar while a page shows it.
+    #[serde(default)]
+    pub inline: bool,
+    /// One of [`STARTERS`]: the layout to open with and the properties that layout needs.
+    #[serde(default)]
+    pub starter: Option<String>,
+}
+
+/// Makes a database part of a page (`host_page_id`), or puts it back in the sidebar (`None`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseSetInline {
+    pub page_id: String,
+    pub host_page_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -505,6 +527,37 @@ pub struct ChartQuery {
     pub chart: Option<ChartSpec>,
     #[serde(default)]
     pub filter: Option<FilterNode>,
+    /// Also count, among the records drawn, those meeting this (progress).
+    #[serde(default)]
+    pub goal: Option<FilterNode>,
+}
+
+/// The keys of one point of a chart, as [`ChartPoint`] gives them.
+#[derive(Debug, Deserialize)]
+pub struct ChartKey {
+    pub x: Option<String>,
+    pub group: Option<String>,
+}
+
+/// Asks for the records behind one point of a chart, or behind all of it when there is no point.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartRecordsQuery {
+    pub database_id: String,
+    /// As in [`ChartQuery`]: the view's filter applies.
+    #[serde(default)]
+    pub view_id: Option<String>,
+    pub chart: ChartSpec,
+    #[serde(default)]
+    pub filter: Option<FilterNode>,
+    #[serde(default)]
+    pub point: Option<ChartKey>,
+    #[serde(default)]
+    pub goal: Option<FilterNode>,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -526,6 +579,8 @@ pub struct ChartData {
     pub truncated: bool,
     /// Records the chart was drawn from.
     pub records: i64,
+    /// How many of them also meet the query's `goal`, when it had one.
+    pub met: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -571,6 +626,9 @@ pub struct DatabaseRef {
     pub id: String,
     pub page_id: String,
     pub title: String,
+    pub icon: Option<String>,
+    /// The page it lives in, which tells apart databases that share a name.
+    pub parent_title: Option<String>,
 }
 
 /// A record offered by the relation picker.
@@ -601,6 +659,10 @@ pub struct RecordRange {
     pub from: Option<String>,
     #[serde(default)]
     pub to: Option<String>,
+    /// Read the whole database, soonest date first, instead of a saved view with its own filter
+    /// and order (the dashboard's Upcoming list).
+    #[serde(default)]
+    pub all_records: bool,
 }
 
 /// What a gallery or board card shows for a record: its first image, text excerpt, attachment count,

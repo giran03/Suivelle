@@ -143,6 +143,28 @@ fn walk_refs(v: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The page a block as a whole points at (its top-level `pageId`), such as an embedded database.
+pub fn root_page_ref(data_json: &str) -> Option<String> {
+    let data: Value = serde_json::from_str(data_json).ok()?;
+    let id = data.get("pageId")?.as_str()?;
+    looks_like_id(id).then(|| id.to_ascii_lowercase())
+}
+
+/// The calendars and databases a calendar block draws from.
+pub fn calendar_source_refs(data_json: &str) -> Vec<String> {
+    let Ok(data) = serde_json::from_str::<Value>(data_json) else {
+        return Vec::new();
+    };
+    data.get("sources")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.get("pageId")?.as_str())
+        .filter(|id| looks_like_id(id))
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
 /// Page ids a block mentions (`pageMention` nodes) or links to (`suivelle://page/<id>`), deduplicated.
 pub fn extract_refs(data_json: &str) -> Vec<String> {
     let Ok(data) = serde_json::from_str::<Value>(data_json) else {

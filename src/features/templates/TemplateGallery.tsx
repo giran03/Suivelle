@@ -1,49 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Icon, type IconName } from "../../components/Icon";
+import { Icon, isIconName, type IconName } from "../../components/Icon";
 import { ipc, toAppError } from "../../lib/ipc";
 import { useWorkspace } from "../../stores/workspace";
 import type { Page, TemplateInfo } from "../../types";
 import { PageGlyph } from "../pages/PageGlyph";
-import { applyPageTemplate, createFromPageTemplate, listPageTemplates } from "./pageTemplates";
+import { applyPageStarter, applyPageTemplate, createFromPageTemplate, listPageTemplates } from "./pageTemplates";
 import { syncDialog } from "../../lib/dialog";
 import { useTemplateGallery } from "./store";
+import { TemplatePreviewBody } from "./TemplatePreview";
 import "./templates.css";
 
 export { useTemplateGallery } from "./store";
 
-type FilterTab = "all" | "mine" | "starters";
+type FilterTab = "all" | "mine" | TemplateInfo["category"];
 
-const ICONS: Record<string, IconName> = {
-  project_manager: "timeline",
-  task_tracker: "todo",
-  software_project: "code",
-  reading_list: "bullet",
-  crm: "mail",
-  content_calendar: "calendar",
-  expense_tracker: "chart",
-  job_search: "todo",
-  inventory: "layers",
-  recipes: "image",
-  meeting_notes: "clock",
-  habit_tracker: "todo",
-  goals_okrs: "timeline",
-};
+const SHELVES: { id: TemplateInfo["category"]; label: string; hint: string }[] = [
+  { id: "work", label: "Work", hint: "Databases, a dashboard and often a calendar, already linked together." },
+  { id: "life", label: "Home and study", hint: "The same kind of setup, for everything outside work." },
+  { id: "pages", label: "Pages", hint: "One page to write in, with the headings in place." },
+];
 
-const TONES: Record<string, string> = {
-  project_manager: "var(--tone-blue)",
-  task_tracker: "var(--tone-green)",
-  software_project: "var(--tone-violet)",
-  reading_list: "var(--tone-orange)",
-  crm: "var(--tone-blue)",
-  content_calendar: "var(--tone-violet)",
-  expense_tracker: "var(--tone-green)",
-  job_search: "var(--tone-orange)",
-  inventory: "var(--tone-gray)",
-  recipes: "var(--tone-red)",
-  meeting_notes: "var(--tone-blue)",
-  habit_tracker: "var(--tone-green)",
-  goals_okrs: "var(--tone-orange)",
-};
+const iconOf = (t: TemplateInfo): IconName => (isIconName(t.icon) ? t.icon : "page");
+const toneOf = (t: TemplateInfo) => ({ "--tpl-tone": `var(--tone-${t.tone})` }) as React.CSSProperties;
+/** What a starter makes, in the order the preview shows it. */
+const partsOf = (t: TemplateInfo) => [...(t.dashboard ? ["Dashboard"] : []), ...t.databases, ...(t.calendar ? [t.calendar] : [])];
 
 function GalleryBody() {
   const targetPageId = useTemplateGallery((s) => s.targetPageId);
@@ -56,6 +36,9 @@ function GalleryBody() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<FilterTab>("all");
+  const [chosen, setChosen] = useState<TemplateInfo | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scrolledTo = useRef(0);
   const createFromTemplate = useWorkspace((s) => s.createFromTemplate);
   const hide = useTemplateGallery((s) => s.hide);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -100,7 +83,7 @@ function GalleryBody() {
       (t) =>
         t.name.toLowerCase().includes(normalizedQuery) ||
         t.blurb.toLowerCase().includes(normalizedQuery) ||
-        t.databases.some((db) => db.toLowerCase().includes(normalizedQuery)),
+        partsOf(t).some((part) => part.toLowerCase().includes(normalizedQuery)),
     );
   }, [templates, normalizedQuery]);
 
@@ -126,14 +109,36 @@ function GalleryBody() {
     }
   };
 
-  const pick = async (id: string) => {
+  /** A page starter fills the page the gallery was opened for; everything else makes pages of its own. */
+  const fills = (t: TemplateInfo) => t.pageOnly && !!targetPageId && !!workspaceId;
+
+  const look = (t: TemplateInfo) => {
+    scrolledTo.current = bodyRef.current?.scrollTop ?? 0;
+    setError(null);
+    setChosen(t);
+  };
+  const goBack = () => {
+    const id = chosen?.id;
+    setChosen(null);
+    setError(null);
+    // The list returns where it was, on the card that was open.
+    requestAnimationFrame(() => {
+      if (bodyRef.current) bodyRef.current.scrollTop = scrolledTo.current;
+      document.getElementById(`tpl-card-${id}`)?.focus({ preventScroll: true });
+    });
+  };
+
+  const pick = async (t: TemplateInfo) => {
+    const id = t.id;
     setBusy(id);
     setError(null);
     useTemplateGallery.getState().setBusy(true);
     const message =
       workspaceId && useWorkspace.getState().workspace?.id !== workspaceId
         ? "The workspace changed. Open the template picker again."
-        : await createFromTemplate(id, sample);
+        : fills(t)
+          ? await applyPageStarter(id, targetPageId!, workspaceId!, targetEditor)
+          : await createFromTemplate(id, sample);
     useTemplateGallery.getState().setBusy(false);
     if (message) {
       setError(message);
@@ -144,14 +149,62 @@ function GalleryBody() {
   };
 
   const mineCount = mine?.length ?? 0;
-  const starterCount = templates?.length ?? 0;
-  const totalCount = mineCount + starterCount;
   const showMineSection = tab === "all" || tab === "mine";
-  const showStarterSection = tab === "all" || tab === "starters";
+  const shelves = SHELVES.filter((c) => tab === "all" || tab === c.id).map((c) => ({ ...c, items: filteredStarters?.filter((t) => t.category === c.id) ?? null }));
+  // An empty page was opened to write in, so the pages that can fill it come first.
+  if (targetPageId) shelves.sort((a, b) => Number(b.id === "pages") - Number(a.id === "pages"));
   const visibleMineCount = showMineSection ? (filteredMine?.length ?? 0) : 0;
-  const visibleStarterCount = showStarterSection ? (filteredStarters?.length ?? 0) : 0;
+  const visibleStarterCount = shelves.reduce((n, c) => n + (c.items?.length ?? 0), 0);
+  const tabs: { id: FilterTab; label: string; count: number | null }[] = [
+    { id: "all", label: "All", count: templates && mine ? templates.length + mineCount : null },
+    { id: "mine", label: "Your templates", count: mine ? mineCount : null },
+    ...SHELVES.map((c) => ({ id: c.id, label: c.label, count: templates ? templates.filter((t) => t.category === c.id).length : null })),
+  ];
   const loaded = templates !== null && mine !== null;
   const noMatches = loaded && normalizedQuery.length > 0 && visibleMineCount === 0 && visibleStarterCount === 0;
+
+  if (chosen) {
+    return (
+      <div className="tpl-gallery" style={toneOf(chosen)}>
+        <header className="tpl-gallery-head">
+          <div className="tpv-head">
+            <button type="button" className="icon-btn" aria-label="Back to all templates" title="Back to all templates" disabled={!!busy} onClick={goBack}>
+              <Icon name="back" />
+            </button>
+            <span className="tpl-icon-badge" aria-hidden="true">
+              <Icon name={iconOf(chosen)} size={18} />
+            </span>
+            <div className="tpl-gallery-title-group">
+              <h2>{chosen.name}</h2>
+              <p className="tpl-gallery-subtitle">{chosen.blurb}</p>
+            </div>
+            <button type="button" className="icon-btn" aria-label="Close" disabled={!!busy} onClick={hide}>
+              <Icon name="close" />
+            </button>
+          </div>
+        </header>
+        <TemplatePreviewBody key={chosen.id} info={chosen} />
+        <footer className="tpl-gallery-foot">
+          {error ? (
+            <p className="field-error tpl-gallery-error" role="alert">
+              {error}
+            </p>
+          ) : chosen.pageOnly ? (
+            <span className="tpl-foot-hint">{fills(chosen) ? "Fills this page and keeps its title." : "Makes one new page."}</span>
+          ) : (
+            <label className="check-row">
+              <input type="checkbox" checked={sample} disabled={!!busy} onChange={(e) => setSample(e.target.checked)} />
+              <span>Include the example records{chosen.calendar ? " and events" : ""}</span>
+            </label>
+          )}
+          {/* biome-ignore lint/a11y/noAutofocus: opening a template puts Enter on using it */}
+          <button type="button" className="btn primary" autoFocus disabled={!!busy} onClick={() => void pick(chosen)}>
+            {busy ? "Creating…" : fills(chosen) ? "Use on this page" : "Use template"}
+          </button>
+        </footer>
+      </div>
+    );
+  }
 
   return (
     <div className="tpl-gallery">
@@ -161,8 +214,8 @@ function GalleryBody() {
             <h2>{targetPageId ? "Pick a template" : "New from template"}</h2>
             <p className="tpl-gallery-subtitle">
               {targetPageId
-                ? "Apply one of your saved templates to this page, or start a new workspace setup from a starter."
-                : "Start from a saved page template or spin up a ready-made setup with linked databases and views."}
+                ? "Fill this page from a template, or make a new setup beside it."
+                : "Pick one to see it filled with examples. Nothing is made until you choose to use it."}
             </p>
           </div>
           <button type="button" className="icon-btn" aria-label="Close" disabled={!!busy} onClick={hide}>
@@ -171,37 +224,13 @@ function GalleryBody() {
         </div>
 
         <div className="tpl-gallery-controls">
-          <div className="tpl-tabs" role="tablist" aria-label="Template categories">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "all"}
-              className={`tpl-tab${tab === "all" ? " on" : ""}`}
-              onClick={() => setTab("all")}
-            >
-              <span>All</span>
-              {loaded && <span className="tpl-tab-count">{totalCount}</span>}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "mine"}
-              className={`tpl-tab${tab === "mine" ? " on" : ""}`}
-              onClick={() => setTab("mine")}
-            >
-              <span>Your templates</span>
-              {mine && <span className="tpl-tab-count">{mineCount}</span>}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "starters"}
-              className={`tpl-tab${tab === "starters" ? " on" : ""}`}
-              onClick={() => setTab("starters")}
-            >
-              <span>Starters</span>
-              {templates && <span className="tpl-tab-count">{starterCount}</span>}
-            </button>
+          <div className="tpl-tabs" role="group" aria-label="Template categories">
+            {tabs.map((t) => (
+              <button key={t.id} type="button" className={`tpl-tab${tab === t.id ? " on" : ""}`} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
+                <span>{t.label}</span>
+                {t.count !== null && <span className="tpl-tab-count">{t.count}</span>}
+              </button>
+            ))}
           </div>
 
           <div className="tpl-search-wrap">
@@ -234,7 +263,7 @@ function GalleryBody() {
         </div>
       </header>
 
-      <div className="tpl-gallery-body">
+      <div className="tpl-gallery-body" ref={bodyRef}>
         {error && (
           <p className="field-error tpl-gallery-error" role="alert">
             {error}
@@ -306,65 +335,36 @@ function GalleryBody() {
               </section>
             )}
 
-            {showStarterSection && (!normalizedQuery || (filteredStarters?.length ?? 0) > 0) && (
-              <section className="tpl-group" aria-label={targetPageId ? "Create from a starter" : "Starters"}>
-                <div className="tpl-group-head">
-                  <h3 className="tpl-group-title">{targetPageId ? "Create from a starter" : "Starters"}</h3>
-                  <p className="tpl-group-hint">
-                    {targetPageId
-                      ? "Creates new pages and databases; your empty page stays where it is."
-                      : "Each starter creates new pages and databases you can rename, extend, or delete."}
-                  </p>
-                </div>
-
-                <ul className="tpl-grid" aria-busy={!templates}>
-                  {!templates &&
-                    [0, 1, 2, 3, 4, 5].map((i) => <li key={i} className="tpl-skeleton" aria-hidden="true" />)}
-                  {filteredStarters?.map((t) => (
-                    <li key={t.id} className="tpl-grid-item">
-                      <button
-                        type="button"
-                        className={`tpl-gcard${busy === t.id ? " is-busy" : ""}`}
-                        style={{ "--tpl-tone": TONES[t.id] ?? "var(--accent-ui)" } as React.CSSProperties}
-                        disabled={busy !== null}
-                        onClick={() => void pick(t.id)}
-                      >
-                        <div className="tpl-gcard-top">
-                          <span className="tpl-icon-badge" aria-hidden="true">
-                            <Icon name={ICONS[t.id] ?? "page"} size={18} />
+            {shelves
+              .filter((c) => !c.items || c.items.length > 0)
+              .map((c) => (
+                <section key={c.id} className="tpl-group" aria-label={c.label}>
+                  <div className="tpl-group-head">
+                    <h3 className="tpl-group-title">{c.label}</h3>
+                    <p className="tpl-group-hint">{c.id === "pages" && targetPageId ? "Fills this page. Its title stays." : c.hint}</p>
+                  </div>
+                  <ul className="tpl-grid" aria-busy={!c.items}>
+                    {!c.items && [0, 1, 2].map((i) => <li key={i} className="tpl-skeleton" aria-hidden="true" />)}
+                    {c.items?.map((t) => (
+                      <li key={t.id} className="tpl-grid-item">
+                        <button type="button" id={`tpl-card-${t.id}`} className="tpl-gcard" style={toneOf(t)} disabled={busy !== null} onClick={() => look(t)}>
+                          <span className="tpl-gcard-top">
+                            <span className="tpl-icon-badge" aria-hidden="true">
+                              <Icon name={iconOf(t)} size={18} />
+                            </span>
+                            <span className="tpl-gcard-title">{t.name}</span>
                           </span>
-                          {busy === t.id && <span className="tpl-busy-pill">Creating…</span>}
-                        </div>
-                        <div className="tpl-gcard-copy">
-                          <span className="tpl-gcard-title">{t.name}</span>
                           <span className="tpl-gcard-desc">{t.blurb}</span>
-                        </div>
-                        {t.databases.length > 0 && (
-                          <div className="tpl-pills" aria-label="Included databases">
-                            {t.databases.map((db) => (
-                              <span key={db} className="tpl-pill">
-                                {db}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+                          {!t.pageOnly && <span className="tpl-gcard-meta">{partsOf(t).join(" · ")}</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
           </>
         )}
       </div>
-
-      <footer className="tpl-gallery-foot">
-        <label className="check-row">
-          <input type="checkbox" checked={sample} onChange={(e) => setSample(e.target.checked)} />
-          <span>Add a few example records</span>
-        </label>
-        <span className="tpl-foot-hint">Esc to close</span>
-      </footer>
     </div>
   );
 }

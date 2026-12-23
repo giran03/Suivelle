@@ -1,0 +1,24 @@
+.dash-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dash-chip { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 3px 9px; }
+.dash-chip.on:hover { background: var(--surface-hover); }
+/* The dashed edge and the word "Temporary" say it without relying on colour. */
+.dash-chip.temporary { border: 1px dashed var(--muted); }
+.dash-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-chip-reach { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.dash-temporary { font-size: 0.8125rem; color: var(--text-secondary); }
+
+.popover.dash-filter-editor { width: min(320px, calc(100vw - 16px)); }
+.dash-filter-editor select { width: 100%; min-width: 0; }
+.dash-filter-editor form > :is(input:not([type="checkbox"]), .sf, .date-field) { width: 100%; }
+.dash-filter-editor form > :is(.date-field, .date-range-field) { margin-top: 8px; }
+.dash-checks { max-height: 200px; margin-top: 4px; overflow-y: auto; }
+.dash-check { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; }
+.dash-check:hover { background: var(--surface-hover); }
+.dash-where { min-width: 0; margin: 10px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--border); }
+.dash-where legend { padding: 0; font-size: 0.875rem; font-weight: 600; }
+.dash-map { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 6px; font-size: 0.875rem; }
+.dash-map > span { overflow-wrap: anywhere; }
+.dash-skipped { margin: 0; padding: 0 8px; list-style: none; font-size: 0.875rem; overflow-wrap: anywhere; }
+.dash-skipped li { margin-top: 4px; }
+.dash-skipped b { font-weight: 500; }
+.dash-skipped span { display: block; color: var(--text-secondary); }

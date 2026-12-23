@@ -26,7 +26,7 @@ export function FeedView({ db, view, queryVersion, onCreate }: { db: Db; view: D
   const props = db.columns.map((c) => c.property).filter((p) => p.type !== "title");
   const days = useMemo(() => groupByDay(data.rows, stamp), [data.rows, byUpdate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const items = (row: RecordRow): MenuItem[] => recordItems(row, data.reload);
+  const items = (row: RecordRow): MenuItem[] => recordItems(row, () => void data.refresh());
 
   if (data.done && data.rows.length === 0 && !data.error) {
     return (

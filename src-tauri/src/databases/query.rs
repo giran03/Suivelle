@@ -583,39 +583,16 @@ pub fn is_numeric(p: &Property) -> bool {
     class_of(p) == Class::Number
 }
 
-/// `SELECT` for a chart. Columns: x key, series key, aggregated value, record count. A KPI has
-/// no axis, so it is a single row.
-pub fn build_chart(
-    database_id: &str,
-    props: &[Property],
-    cfg: &ViewConfig,
-    spec: &super::ChartSpec,
-    today: NaiveDate,
-) -> AppResult<(String, Vec<Sql>)> {
-    build_chart_grouped(database_id, props, cfg, spec, None, today)
-}
-
-/// [`build_chart`] whose series property may be a date, bucketed by `group_bucket` (pivot columns).
-pub fn build_chart_grouped(
-    database_id: &str,
-    props: &[Property],
-    cfg: &ViewConfig,
+/// The x and series key expressions of a chart, shared by the count and the list behind it.
+fn chart_axes(
+    ctx: &mut Ctx,
     spec: &super::ChartSpec,
     group_bucket: Option<String>,
-    today: NaiveDate,
-) -> AppResult<(String, Vec<Sql>)> {
-    let mut ctx = Ctx {
-        props: props.iter().map(|p| (p.id.as_str(), p)).collect(),
-        params: vec![Sql::Text(database_id.to_string())],
-        nodes: 0,
-        today,
-    };
-    let where_sql = match &cfg.filter {
-        Some(f) => node(&mut ctx, f, 0)?.unwrap_or_else(|| "1".into()),
-        None => "1".into(),
-    };
-    let kpi = spec.chart_type == "kpi";
-    let axis = |ctx: &mut Ctx, id: &Option<String>, bucket: Option<String>| -> AppResult<String> {
+) -> AppResult<(String, String)> {
+    if spec.chart_type == "kpi" {
+        return Ok(("NULL".into(), "NULL".into()));
+    }
+    let mut axis = |id: &Option<String>, bucket: Option<String>| -> AppResult<String> {
         let Some(id) = id else {
             return Ok("NULL".into());
         };
@@ -631,16 +608,74 @@ pub fn build_chart_grouped(
             },
         )
     };
-    let x = if kpi {
-        "NULL".to_string()
-    } else {
-        axis(&mut ctx, &spec.x_property_id, spec.bucket.clone())?
+    Ok((
+        axis(&spec.x_property_id, spec.bucket.clone())?,
+        axis(&spec.group_property_id, group_bucket)?,
+    ))
+}
+
+/// WHERE clause (after `r.database_id = ?1`) for the records a chart counts, or those of one of its
+/// points, given by the x and series keys the chart returned.
+pub fn build_chart_records(
+    database_id: &str,
+    props: &[Property],
+    cfg: &ViewConfig,
+    spec: &super::ChartSpec,
+    point: Option<(Option<&str>, Option<&str>)>,
+    goal: Option<&FilterNode>,
+    today: NaiveDate,
+) -> AppResult<(String, Vec<Sql>)> {
+    let (mut ctx, mut where_sql) = scoped_ctx(database_id, props, cfg, today)?;
+    if let Some(f) = goal {
+        if let Some(sql) = node(&mut ctx, f, 0)? {
+            where_sql = format!("{where_sql} AND {sql}");
+        }
+    }
+    if let Some((x, group)) = point {
+        let (xk, gk) = chart_axes(&mut ctx, spec, None)?;
+        for (expr, key) in [(xk, x), (gk, group)] {
+            let n = ctx.push(key.map_or(Sql::Null, |k| Sql::Text(k.to_string())));
+            // IS, so that "no value" matches the records that have none.
+            where_sql = format!("{where_sql} AND ({expr}) IS ?{n}");
+        }
+    }
+    Ok((where_sql, ctx.params))
+}
+
+/// `SELECT` for a chart. Columns: x key, series key, aggregated value, record count, records also
+/// meeting `goal` (NULL without one). A KPI has no axis, so it is a single row.
+pub fn build_chart(
+    database_id: &str,
+    props: &[Property],
+    cfg: &ViewConfig,
+    spec: &super::ChartSpec,
+    today: NaiveDate,
+) -> AppResult<(String, Vec<Sql>)> {
+    build_chart_grouped(database_id, props, cfg, spec, None, None, today)
+}
+
+/// [`build_chart`] whose series property may be a date, bucketed by `group_bucket` (pivot columns).
+pub fn build_chart_grouped(
+    database_id: &str,
+    props: &[Property],
+    cfg: &ViewConfig,
+    spec: &super::ChartSpec,
+    group_bucket: Option<String>,
+    goal: Option<&FilterNode>,
+    today: NaiveDate,
+) -> AppResult<(String, Vec<Sql>)> {
+    let mut ctx = Ctx {
+        props: props.iter().map(|p| (p.id.as_str(), p)).collect(),
+        params: vec![Sql::Text(database_id.to_string())],
+        nodes: 0,
+        today,
     };
-    let g = if kpi {
-        "NULL".to_string()
-    } else {
-        axis(&mut ctx, &spec.group_property_id, group_bucket)?
+    let where_sql = match &cfg.filter {
+        Some(f) => node(&mut ctx, f, 0)?.unwrap_or_else(|| "1".into()),
+        None => "1".into(),
     };
+    let kpi = spec.chart_type == "kpi";
+    let (x, g) = chart_axes(&mut ctx, spec, group_bucket)?;
     let value = if spec.aggregation == "count" {
         "COUNT(*)".to_string()
     } else {
@@ -671,8 +706,15 @@ pub fn build_chart_grouped(
             super::MAX_CHART_ROWS + 1
         )
     };
+    let met = match goal {
+        Some(f) => format!(
+            "COALESCE(SUM(CASE WHEN {} THEN 1 ELSE 0 END), 0)",
+            node(&mut ctx, f, 0)?.unwrap_or_else(|| "1".into())
+        ),
+        None => "NULL".into(),
+    };
     let sql = format!(
-        "SELECT {x} AS xk, {g} AS gk, {value}, COUNT(*) FROM db_record r JOIN page p ON p.id = r.page_id \
+        "SELECT {x} AS xk, {g} AS gk, {value}, COUNT(*), {met} FROM db_record r JOIN page p ON p.id = r.page_id \
          WHERE r.database_id = ?1 AND p.deleted_at IS NULL AND {where_sql}{tail}"
     );
     Ok((sql, ctx.params))

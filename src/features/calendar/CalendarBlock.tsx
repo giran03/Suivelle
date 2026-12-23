@@ -21,10 +21,20 @@ import { Icon, iconCharacter } from "../../components/Icon";
 import { TimezoneField } from "../../components/TimezoneField";
 import { syncDialog } from "../../lib/dialog";
 import { useWorkspace } from "../../stores/workspace";
+import { usePreferences } from "../../stores/preferences";
 import { openDailyNote } from "../journal/journal";
 import { addDays } from "../database/calendar";
-import type { DatabaseDetail, DatabaseRef, Page, RecordRow } from "../../types";
+import type { Page, RecordRow } from "../../types";
+import { ContextMenu, type MenuItem } from "../../components/ContextMenu";
+import { calendarWidget, useAddToDashboard } from "../dashboard/addToDashboardStore";
+import { PromptDialog } from "../../components/PromptDialog";
+import { useLiveData } from "../../lib/liveData";
+import { calendarMenu } from "./calendarMenu";
+import { CalendarPicker } from "./CalendarPicker";
+import { queryDateRows } from "./databaseDates";
+import { DateSourceFields } from "./DateSourceFields";
 import { calendarChanged, useCalendarComposer } from "./store";
+import { CalendarSkeleton } from "./CalendarSkeleton";
 import {
   CALENDAR_VIEWS,
   calendarConfig,
@@ -34,6 +44,7 @@ import {
   patchOccurrence,
   readableText,
   sourceKey,
+  sourceLabel,
   wallTime,
   type CalendarConfig,
   type CalendarEvent,
@@ -83,44 +94,42 @@ function linkEvent(root: HTMLElement, target: EventTarget | null, on: boolean) {
     .forEach((el) => el.toggleAttribute("data-linked", on));
 }
 
+type SourceErrors = Record<string, string>;
+
+function SourceError({ name, message, retry }: { name?: string; message: string; retry: () => void }) {
+  return (
+    <p className="field-error calendar-source-error" role="alert">
+      {name && <strong>{name}: </strong>}
+      {message}{" "}
+      <button type="button" className="link" onClick={retry}>
+        Try again
+      </button>
+    </p>
+  );
+}
+
 function Sources({
   config,
   collections,
   update,
   onError,
+  add,
+  hostPageId,
+  errors,
+  retry,
 }: {
+  errors: SourceErrors;
+  retry: () => void;
   config: CalendarConfig;
   collections: Page[];
   update: (c: Partial<CalendarConfig>) => void;
   onError: (s: string) => void;
+  add: (source: CalendarSource) => void;
+  hostPageId: () => string | null;
 }) {
   const workspaceId = useWorkspace((s) => s.workspace?.id);
-  const [dbs, setDbs] = useState<DatabaseRef[]>([]);
-  const [detail, setDetail] = useState<DatabaseDetail | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const detailRequest = useRef(0);
-  useEffect(() => {
-    if (!workspaceId) return;
-    let alive = true;
-    ipc
-      .databaseList(workspaceId)
-      .then((r) => alive && setDbs(r))
-      .catch((e) => alive && onError(toAppError(e).message));
-    return () => {
-      alive = false;
-    };
-  }, [workspaceId, onError]);
-  const add = (s: CalendarSource) => {
-    if (config.sources.length >= 32) { onError("This calendar supports up to 32 sources. Remove one before adding another."); return; }
-    if (!config.sources.some((x) => sourceKey(x) === sourceKey(s)))
-      update({
-        sources: [
-          ...config.sources,
-          { ...s, color: COLORS[config.sources.length % COLORS.length] },
-        ],
-      });
-  };
   return (
     <section className="calendar-sources" aria-label="Calendar sources">
       <h3>Master Calendar sources</h3>
@@ -132,12 +141,10 @@ function Sources({
         {config.sources.map((s, i) => (
           <li key={sourceKey(s)}>
             <span>
-              {s.label ||
-                collections.find((p) => p.id === s.pageId)?.title ||
-                "Connected source"}
+              {sourceLabel(s, collections, "Connected source")}
             </span>
             <select
-              aria-label={`Color for ${s.label || "source"}`}
+              aria-label={`Color for ${sourceLabel(s, collections, "source")}`}
               disabled={READ_ONLY}
               value={s.color ?? COLORS[i % COLORS.length]}
               onChange={(e) =>
@@ -158,13 +165,14 @@ function Sources({
               type="button"
               className="icon-btn"
               disabled={READ_ONLY}
-              aria-label={`Remove ${s.label || "source"} from this view`}
+              aria-label={`Remove ${sourceLabel(s, collections, "source")} from this view`}
               onClick={() =>
                 update({ sources: config.sources.filter((_, at) => at !== i) })
               }
             >
               <Icon name="close" size={14} />
             </button>
+            {errors[sourceKey(s)] && <SourceError message={errors[sourceKey(s)]} retry={retry} />}
           </li>
         ))}
       </ul>
@@ -203,8 +211,7 @@ function Sources({
                 if (!workspaceId) return;
                 setBusy(true);
                 try {
-                  const parentId = useWorkspace.getState().selectedPageId;
-                  const p = await ipc.calendarCreate(workspaceId, name.trim(), parentId);
+                  const p = await ipc.calendarCreate(workspaceId, name.trim(), hostPageId());
                   add({ kind: "calendar", pageId: p.id, label: p.title });
                   setName("");
                   calendarChanged();
@@ -219,49 +226,14 @@ function Sources({
               Create
             </button>
           </div>
-          <label>
-            Connect database dates
-            <select
-              value={detail?.page.id ?? ""}
-              onChange={async (e) => {
-                const request = ++detailRequest.current;
-                setDetail(null);
-                if (e.target.value)
-                  try {
-                    const next = await ipc.databaseGet(e.target.value);
-                    if (request === detailRequest.current) setDetail(next);
-                  } catch (error) {
-                    if (request === detailRequest.current) onError(toAppError(error).message);
-                  }
-              }}
-            >
-              <option value="">Choose a database…</option>
-              {dbs.map((d) => (
-                <option key={d.pageId} value={d.pageId}>
-                  {d.title || "Untitled"}
-                </option>
-              ))}
-            </select>
-          </label>
-          {detail && (
-            <fieldset className="calendar-date-sources">
-              <legend>Date properties to overlay</legend>
-              {detail.properties.filter((p) => p.type === "date").map((p) => {
-                const source: CalendarSource = {
-                      kind: "database",
-                      pageId: detail.page.id,
-                      propertyId: p.id,
-                      timezone: config.timezone,
-                      label: `${detail.page.title} · ${p.name}`,
-                      writable: true,
-                };
-                const connected = config.sources.some((s) => sourceKey(s) === sourceKey(source));
-                return <label key={p.id} className="check-row"><input type="checkbox" checked={connected}
-                  onChange={() => connected ? update({ sources: config.sources.filter((s) => sourceKey(s) !== sourceKey(source)) }) : add(source)} />{p.name}</label>;
-              })}
-              {!detail.properties.some((p) => p.type === "date") && <p className="set-hint">Add a date property to this table to overlay its tasks.</p>}
-            </fieldset>
-          )}
+          <DateSourceFields
+            label="Connect database dates"
+            timezone={config.timezone}
+            sources={config.sources}
+            add={add}
+            remove={(source) => update({ sources: config.sources.filter((s) => sourceKey(s) !== sourceKey(source)) })}
+            onError={onError}
+          />
         </>
       )}
       <div className="calendar-two-fields">
@@ -270,10 +242,17 @@ function Sources({
           <select
             value={config.weekStart}
             disabled={READ_ONLY}
-            onChange={(e) => update({ weekStart: Number(e.target.value) })}
+            onChange={(e) => {
+              const day = Number(e.target.value);
+              usePreferences
+                .getState()
+                .setWeekStart(day === 1 ? "monday" : day === 6 ? "saturday" : "sunday");
+              update({ weekStart: day });
+            }}
           >
-            <option value={1}>Monday</option>
             <option value={0}>Sunday</option>
+            <option value={1}>Monday</option>
+            <option value={6}>Saturday</option>
           </select>
         </label>
         <label>
@@ -350,13 +329,24 @@ export function CalendarBlock({
   update,
   expanded = false,
   initialDate,
+  editable = true,
+  hostPageId = () => useWorkspace.getState().selectedPageId,
 }: {
   raw: Record<string, unknown>;
   update: (c: Partial<CalendarConfig>) => void;
   expanded?: boolean;
   initialDate?: string;
+  editable?: boolean;
+  /** The page holding this block, which in a side pane is not the selected one. */
+  hostPageId?: () => string | null;
 }) {
-  const config = useMemo(() => calendarConfig(raw), [raw]);
+  const weekStartPref = usePreferences((s) => s.weekStart);
+  const globalFirstDay =
+    weekStartPref === "monday" ? 1 : weekStartPref === "saturday" ? 6 : 0;
+  const config = useMemo(
+    () => ({ ...calendarConfig(raw), weekStart: globalFirstDay }),
+    [raw, globalFirstDay],
+  );
   const workspaceId = useWorkspace((s) => s.workspace?.id);
   const dataEpoch = useWorkspace((s) => s.dataEpoch);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -365,8 +355,19 @@ export function CalendarBlock({
     to: DateTime.local().endOf("month").plus({ days: 7 }).toISODate()!,
   }));
   const [items, setItems] = useState<DisplayItem[]>([]);
-  const [undated, setUndated] = useState<DisplayItem[]>([]);
+  const [unscheduled, setUnscheduled] = useState<{ key: string; items: DisplayItem[]; partial: boolean; errors: SourceErrors } | null>(null);
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [renaming, setRenaming] = useState<Page | null>(null);
+  const live = useLiveData();
+  const shownSignature = useRef("");
+  // Menu actions and their undo run later, against whatever the block holds by then.
+  const latest = useRef({ sources: config.sources, update });
+  latest.current = { sources: config.sources, update };
+  const databaseSources = config.sources.filter((s) => s.kind === "database");
+  const hasSources = config.sources.length > 0;
   const [error, setError] = useState("");
+  const [sourceErrors, setSourceErrors] = useState<SourceErrors>({});
   const [transferMessage, setTransferMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [version, setVersion] = useState(0);
@@ -385,13 +386,35 @@ export function CalendarBlock({
   const { today, day, setDay } = useCalendarDay(config.timezone);
   const calendarNow = useMemo(() => () => new Date(), [today, config.timezone]);
   const dayCellsRef = useRef<Map<HTMLElement, string>>(new Map());
-  const dayRef = useRef(day);
-  dayRef.current = day;
+  const dateCellsRef = useRef<Map<string, Set<HTMLElement>>>(new Map());
+  const selectedDayRef = useRef(day);
+  const applySelectedDom = useCallback((nextDay: string) => {
+    const prev = selectedDayRef.current;
+    if (prev !== nextDay) {
+      dateCellsRef.current.get(prev)?.forEach((el) => el.removeAttribute("data-selected"));
+      selectedDayRef.current = nextDay;
+    }
+    dateCellsRef.current.get(nextDay)?.forEach((el) => el.setAttribute("data-selected", ""));
+  }, []);
+  const selectDay = useCallback(
+    (nextDay: string) => {
+      applySelectedDom(nextDay);
+      setDay(nextDay);
+    },
+    [applySelectedDom, setDay],
+  );
   const mountDayCell = useCallback(({ el }: { el: HTMLElement }) => {
     const date = el.getAttribute("data-date");
     if (!date) return;
     dayCellsRef.current.set(el, date);
-    el.toggleAttribute("data-selected", date === dayRef.current);
+    let bucket = dateCellsRef.current.get(date);
+    if (!bucket) {
+      bucket = new Set();
+      dateCellsRef.current.set(date, bucket);
+    }
+    bucket.add(el);
+    if (date === selectedDayRef.current) el.setAttribute("data-selected", "");
+    else el.removeAttribute("data-selected");
     const host = el.firstElementChild ?? el;
     if (host.querySelector(".calendar-day-add")) return;
     const btn = document.createElement("button");
@@ -415,11 +438,18 @@ export function CalendarBlock({
     host.append(btn);
   }, []);
   const unmountDayCell = useCallback(({ el }: { el: HTMLElement }) => {
+    const date = dayCellsRef.current.get(el);
     dayCellsRef.current.delete(el);
+    if (date) {
+      const bucket = dateCellsRef.current.get(date);
+      bucket?.delete(el);
+      if (bucket && bucket.size === 0) dateCellsRef.current.delete(date);
+    }
     el.querySelector(".calendar-day-add")?.remove();
   }, []);
   const [narrow, setNarrow] = useState(false);
-  const displayView = narrow && !timedView ? "listWeek" : config.view;
+  const displayView = config.view;
+  const hasRoot = Boolean(snapshot || !loading);
   const [limit, setLimit] = useState(1000);
   const [truncated, setTruncated] = useState(false);
   const [full, setFull] = useState(false);
@@ -440,8 +470,6 @@ export function CalendarBlock({
   const fullRef = useRef<HTMLDialogElement>(null);
   const agendaRef = useRef<HTMLDialogElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const hasConfiguredSources = useRef(config.sources.length > 0);
-  if (config.sources.length > 0) hasConfiguredSources.current = true;
   const reload = useCallback(() => setVersion((n) => n + 1), []);
   useEffect(() => {
     window.addEventListener("calendar-changed", reload);
@@ -449,26 +477,33 @@ export function CalendarBlock({
   }, [reload]);
   useEffect(() => {
     if (!root.current) return;
-    const observer = new ResizeObserver(([e]) =>
-      setNarrow(e.contentRect.width < 640),
-    );
+    const observer = new ResizeObserver(([e]) => {
+      const width = e.contentRect.width;
+      if (width > 0) setNarrow(width < 640);
+    });
     observer.observe(root.current);
     return () => observer.disconnect();
-  }, []);
+  }, [hasRoot, hasSources]);
   useEffect(() => {
     if (fullRef.current) syncDialog(fullRef.current, full);
   }, [full]);
   useEffect(() => {
     if (agendaRef.current) syncDialog(agendaRef.current, agendaOpen);
   }, [agendaOpen]);
+  const previousView = useRef(displayView);
   useEffect(() => {
-    ref.current?.getApi().changeView(displayView);
-  }, [displayView]);
+    const api = ref.current?.getApi();
+    if (!api) return;
+    if (previousView.current === displayView) return;
+    previousView.current = displayView;
+    const next = currentCalendarDay(config.timezone);
+    setDay(next);
+    api.changeView(displayView, next);
+  }, [displayView, config.timezone, setDay]);
   useEffect(() => {
     if (!workspaceId) return;
     let alive = true;
     setLoading(true);
-    setError("");
     const load = async () => {
       const snap = await ipc.calendarSnapshot(
         workspaceId,
@@ -478,33 +513,10 @@ export function CalendarBlock({
           .filter((s) => s.kind === "calendar")
           .map((s) => s.pageId),
       );
-      if (
-        alive &&
-        !READ_ONLY &&
-        config.sources.length === 0 &&
-        !hasConfiguredSources.current &&
-        snap.collections.length > 0
-      ) {
-        hasConfiguredSources.current = true;
-        const first = snap.collections[0];
-        update({
-          sources: [
-            {
-              kind: "calendar",
-              pageId: first.id,
-              label: first.title,
-              color: COLORS[0],
-            },
-          ],
-        });
-        return;
-      }
       if (!alive) return;
-      setSnapshot(snap);
       const next: DisplayItem[] = [];
-      const noDate: DisplayItem[] = [];
       let partial = snap.truncated;
-      const failures: string[] = [];
+      const failures: SourceErrors = {};
       for (const s of config.sources.filter((s) => s.kind === "calendar")) {
         const events = new Map(
           snap.events
@@ -540,119 +552,67 @@ export function CalendarBlock({
             });
         }
         if (!snap.collections.some((p) => p.id === s.pageId))
-          failures.push(`${s.label || "Calendar"} is missing or in the trash.`);
+          failures[sourceKey(s)] = "This calendar is missing or in the trash.";
       }
+      const dated = config.sources.filter((s) => s.kind === "database");
       const results = await Promise.allSettled(
-        config.sources
-          .filter((s) => s.kind === "database")
-          .map(async (s) => {
-            const detail = await ipc.databaseGet(s.pageId);
-            if (detail.page.workspaceId !== workspaceId)
-              throw new Error("Source belongs to another workspace.");
-            if (
-              !detail.properties.some(
-                (p) => p.id === s.propertyId && p.type === "date",
-              )
-            )
-              throw new Error("The date property no longer exists.");
-            const loadRows = async (unset: boolean) => {
-              const rows: RecordRow[] = [];
-              let cursor: string | null = null;
-              do {
-                const page = await ipc.queryRecords({
-                  databaseId: detail.database.id,
-                  viewId: s.viewId ?? null,
-                  range: unset
-                    ? { propertyId: s.propertyId! }
-                    : {
-                        propertyId: s.propertyId!,
-                        from: range.from,
-                        to: range.to,
-                      },
-                  cursor,
-                  limit: 200,
-                  skipTotal: true,
-                });
-                rows.push(...page.rows);
-                cursor = page.nextCursor;
-                if (rows.length >= limit && cursor) {
-                  partial = true;
-                  break;
-                }
-              } while (cursor);
-              return rows.slice(0, limit);
-            };
-            const [rows, unscheduled] = await Promise.all([
-              loadRows(false),
-              loadRows(true),
-            ]);
-            for (const row of rows) {
-              const value = row.values[s.propertyId!] as {
-                start?: string;
-                end?: string;
-              } | null;
-              if (!value?.start) continue;
-              const allDay = value.start.length === 10;
-              const zone = s.timezone ?? config.timezone;
-              const start = allDay
-                ? value.start
-                : DateTime.fromISO(value.start, { zone }).toISO();
-              const end = value.end
-                ? allDay
-                  ? addDays(value.end.slice(0, 10), 1)
-                  : DateTime.fromISO(value.end, { zone }).toISO()
-                : allDay
-                  ? addDays(value.start, 1)
-                  : DateTime.fromISO(value.start, { zone })
-                      .plus({ hours: 1 })
-                      .toISO();
-              if (start && end)
-                next.push({
-                  source: s,
-                  row,
-                  value,
-                  input: {
-                    id: `db:${row.id}:${s.propertyId}`,
-                    title: row.title,
-                    start,
-                    end,
-                    allDay,
-                    color: s.color,
-                    textColor: s.color ? readableText(s.color) : "#fff",
-                    editable: !READ_ONLY && s.writable !== false,
-                  },
-                });
-            }
-            for (const row of unscheduled)
-              noDate.push({
-                source: s,
-                row,
-                value: row.values[s.propertyId!],
-                input: { id: `db:${row.id}:${s.propertyId}`, title: row.title },
-              });
-          }),
+        dated.map((s) => queryDateRows(s, workspaceId, { from: range.from, to: range.to }, limit)),
       );
-      results.forEach((r, i) => {
-        if (r.status === "rejected")
-          failures.push(
-            `${config.sources.filter((s) => s.kind === "database")[i]?.label || "Database"}: ${toAppError(r.reason).message}`,
-          );
+      results.forEach((result, at) => {
+        const s = dated[at];
+        if (result.status === "rejected") {
+          failures[sourceKey(s)] = toAppError(result.reason).message;
+          return;
+        }
+        partial ||= result.value.partial;
+        for (const row of result.value.rows) {
+          const value = row.values[s.propertyId!] as {
+            start?: string;
+            end?: string;
+          } | null;
+          if (!value?.start) continue;
+          const allDay = value.start.length === 10;
+          const zone = s.timezone ?? config.timezone;
+          const start = allDay
+            ? value.start
+            : DateTime.fromISO(value.start, { zone }).toISO();
+          const end = value.end
+            ? allDay
+              ? addDays(value.end.slice(0, 10), 1)
+              : DateTime.fromISO(value.end, { zone }).toISO()
+            : allDay
+              ? addDays(value.start, 1)
+              : DateTime.fromISO(value.start, { zone })
+                  .plus({ hours: 1 })
+                  .toISO();
+          if (start && end)
+            next.push({
+              source: s,
+              row,
+              value,
+              input: {
+                id: `db:${row.id}:${s.propertyId}`,
+                title: row.title,
+                start,
+                end,
+                allDay,
+                color: s.color,
+                textColor: s.color ? readableText(s.color) : "#fff",
+                editable: !READ_ONLY && s.writable !== false,
+              },
+            });
+        }
       });
-      if (alive) {
-        setItems([...new Map(next.map((i) => [i.input.id, i])).values()]);
-        setUndated(noDate);
-        setTruncated(partial);
-        setError(
-          [
-            ...failures,
-            ...(snap.invalid
-              ? [
-                  `${snap.invalid} event schedules could not be read. Their pages are preserved.`,
-                ]
-              : []),
-          ].join(" "),
-        );
-      }
+      if (!alive) return;
+      setSourceErrors(failures);
+      setError(snap.invalid ? `${snap.invalid} event schedules could not be read. Their pages are preserved.` : "");
+      // Leave the grid alone when a refresh brought nothing new.
+      const signature = JSON.stringify([snap, next, partial]);
+      if (signature === shownSignature.current) return;
+      shownSignature.current = signature;
+      setSnapshot(snap);
+      setItems([...new Map(next.map((i) => [i.input.id, i])).values()]);
+      setTruncated(partial);
     };
     void load()
       .catch((e) => alive && setError(toAppError(e).message))
@@ -668,9 +628,45 @@ export function CalendarBlock({
     config.timezone,
     config.autoColor,
     version,
+    live,
     dataEpoch,
     limit,
   ]);
+  // Records without a date are read only while their list is open, and a change of month does not reread them.
+  const unscheduledKey = JSON.stringify([workspaceId, databaseSources, version, live, dataEpoch, limit]);
+  const unscheduledOpen = timedView ? drawerOpen : recordsOpen;
+  const unscheduledFresh = !databaseSources.length || unscheduled?.key === unscheduledKey;
+  useEffect(() => {
+    if (!workspaceId || !unscheduledOpen || unscheduledFresh) return;
+    let alive = true;
+    const sources = databaseSources;
+    void Promise.allSettled(sources.map((s) => queryDateRows(s, workspaceId, null, limit))).then((results) => {
+      if (!alive) return;
+      const found: DisplayItem[] = [];
+      const failures: SourceErrors = {};
+      let partial = false;
+      results.forEach((result, at) => {
+        const s = sources[at];
+        if (result.status === "rejected") {
+          failures[sourceKey(s)] = toAppError(result.reason).message;
+          return;
+        }
+        partial ||= result.value.partial;
+        for (const row of result.value.rows)
+          found.push({
+            source: s,
+            row,
+            value: row.values[s.propertyId!],
+            input: { id: `db:${row.id}:${s.propertyId}`, title: row.title },
+          });
+      });
+      setUnscheduled({ key: unscheduledKey, items: found, partial, errors: failures });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [workspaceId, unscheduledOpen, unscheduledFresh, unscheduledKey, limit]);
+  const undated = databaseSources.length ? (unscheduled?.items ?? []) : [];
   const visible = useMemo(
     () =>
       items.filter(
@@ -803,7 +799,7 @@ export function CalendarBlock({
   );
   const businessHours = useMemo(
     () => ({
-      daysOfWeek: [1, 2, 3, 4, 5],
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
       startTime: config.workStart,
       endTime: config.workEnd,
     }),
@@ -824,13 +820,12 @@ export function CalendarBlock({
   );
   useEffect(() => {
     if (!timedView) return;
-    scrollToNow();
-  }, [timedView, scrollToNow]);
+    const id = requestAnimationFrame(() => scrollToNow());
+    return () => cancelAnimationFrame(id);
+  }, [displayView, timedView, scrollToNow]);
   useEffect(() => {
-    dayCellsRef.current.forEach((date, el) =>
-      el.toggleAttribute("data-selected", date === day),
-    );
-  }, [day]);
+    applySelectedDom(day);
+  }, [day, applySelectedDom]);
   const add = (start = day, end?: string, allDay = true) => {
     const calendarId =
       config.sources.find(
@@ -843,7 +838,7 @@ export function CalendarBlock({
       start,
       end,
       allDay,
-      parentPageId: useWorkspace.getState().selectedPageId,
+      parentPageId: hostPageId(),
       onSaved: (savedCalendarId, savedCalendarTitle) => {
         if (
           READ_ONLY ||
@@ -852,7 +847,6 @@ export function CalendarBlock({
           )
         )
           return;
-        hasConfiguredSources.current = true;
         update({
           sources: [
             ...config.sources,
@@ -867,6 +861,31 @@ export function CalendarBlock({
       },
     });
   };
+  const connect = (source: CalendarSource) => {
+    const { sources, update } = latest.current;
+    if (sources.length >= 32) {
+      setError("This calendar supports up to 32 sources. Remove one before adding another.");
+      return;
+    }
+    if (sources.some((x) => sourceKey(x) === sourceKey(source))) return;
+    update({ sources: [...sources, { ...source, color: source.color ?? COLORS[sources.length % COLORS.length] }] });
+  };
+  const collections = snapshot?.collections ?? [];
+  const managed = config.sources.filter((s) => s.kind === "calendar" && collections.some((p) => p.id === s.pageId));
+  const openMenu = (x: number, y: number) =>
+    void calendarMenu({
+      calendars: managed,
+      editable,
+      host: hostPageId(),
+      rename: setRenaming,
+      drop: (source) => {
+        const { sources, update } = latest.current;
+        update({ sources: sources.filter((s) => sourceKey(s) !== sourceKey(source)) });
+      },
+      restore: connect,
+    })
+      .then((items) => setMenu({ x, y, items: READ_ONLY ? items : [{ label: "Add to dashboard…", onSelect: () => useAddToDashboard.getState().open({ make: () => calendarWidget(managed.length === 1 ? managed[0].pageId : null), label: managed.length === 1 ? (managed[0].label ?? "This calendar") : "A list of what is coming up in your calendars" }) }, ...items] }))
+      .catch((e) => setError(toAppError(e).message));
   const move = async (info: EventDropInfo | EventResizeDoneInfo) => {
     const item = items.find((i) => i.input.id === info.event.id);
     if (!item || READ_ONLY) {
@@ -956,7 +975,27 @@ export function CalendarBlock({
     catch (e) { setError(toAppError(e).message); }
     finally { schedulingRef.current = false; setScheduling(false); }
   };
+  const errors: SourceErrors = { ...(unscheduledFresh ? unscheduled?.errors : undefined), ...sourceErrors };
   const drawerItems = undated.filter((i) => !hidden.has(sourceKey(i.source)) && (!query.trim() || `${i.row!.title} ${i.source.label ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())));
+  if (!snapshot && loading) {
+    return <CalendarSkeleton height={config.height} />;
+  }
+  if (!hasSources) {
+    return (
+      <div className="calendar-block" ref={root}>
+        {editable && !READ_ONLY ? (
+          <CalendarPicker collections={collections} timezone={config.timezone} hostPageId={hostPageId} add={connect} />
+        ) : (
+          <p className="dbv-none">No calendar chosen.</p>
+        )}
+        {error && (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="calendar-block" ref={root}>
       <header className="calendar-block-head">
@@ -968,7 +1007,18 @@ export function CalendarBlock({
           aria-label="Calendar view"
           value={displayView}
           disabled={READ_ONLY}
-          onChange={(e) => update({ view: e.target.value as CalendarView })}
+          onChange={(e) => {
+            const nextView = e.target.value as CalendarView;
+            const nextDay = currentCalendarDay(config.timezone);
+            previousView.current = nextView;
+            setDay(nextDay);
+            const api = ref.current?.getApi();
+            api?.changeView(nextView, nextDay);
+            update({ view: nextView });
+            if (nextView === "timeGridDay" || nextView === "timeGridWeek") {
+              requestAnimationFrame(() => scrollToNow(api));
+            }
+          }}
         >
           {Object.entries(CALENDAR_VIEWS).map(([id, title]) => (
             <option key={id} value={id}>
@@ -977,7 +1027,7 @@ export function CalendarBlock({
           ))}
         </select>
         <span />
-        {timedView && <button type="button" className="btn" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>Unscheduled Tasks ({drawerItems.length})</button>}
+        {timedView && <button type="button" className="btn" aria-expanded={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>Unscheduled Tasks{unscheduledFresh && ` (${drawerItems.length})`}</button>}
         <button
           type="button"
           className="btn"
@@ -1002,13 +1052,32 @@ export function CalendarBlock({
             <Icon name="open" />
           </button>
         )}
+        {managed.length > 0 && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-haspopup="menu"
+            aria-label="Calendar options"
+            title="Options"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              openMenu(r.left, r.bottom + 2);
+            }}
+          >
+            <Icon name="more" />
+          </button>
+        )}
       </header>
       {sourceOpen && (
         <Sources
           config={config}
-          collections={snapshot?.collections ?? []}
+          collections={collections}
           update={update}
           onError={setError}
+          add={connect}
+          hostPageId={hostPageId}
+          errors={errors}
+          retry={reload}
         />
       )}
       <div className="calendar-filter-bar">
@@ -1048,7 +1117,7 @@ export function CalendarBlock({
                   className="calendar-legend-dot"
                   style={{ background: s.color }}
                 />
-                {s.label || "Source"}
+                {sourceLabel(s, collections)}
               </button>
             ))}
           </div>
@@ -1062,6 +1131,12 @@ export function CalendarBlock({
           </button>
         </p>
       )}
+      {!sourceOpen &&
+        config.sources
+          .filter((s) => errors[sourceKey(s)])
+          .map((s) => (
+            <SourceError key={sourceKey(s)} name={sourceLabel(s, collections)} message={errors[sourceKey(s)]} retry={reload} />
+          ))}
       {truncated && (
         <p className="set-hint" role="status">
           This view is showing a limited set of items. Narrow the sources or
@@ -1078,23 +1153,10 @@ export function CalendarBlock({
           )}
         </p>
       )}
-      {!config.sources.length && (
-        <div className="calendar-empty">
-          <Icon name="calendar" size={28} />
-          <h3>Bring your plans into view</h3>
-          <p>Create a calendar for events, or connect dates from a database.</p>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setSourceOpen(true)}
-          >
-            Choose sources
-          </button>
-        </div>
-      )}
       <div className={`calendar-planner${drawerOpen && timedView ? " with-drawer" : ""}`}>
       <div
         className="calendar-surface"
+        data-view={displayView}
         aria-busy={loading}
         onClick={(e) => {
           if (!(e.target instanceof Element)) return;
@@ -1113,7 +1175,7 @@ export function CalendarBlock({
           const date = e.target
             .closest<HTMLElement>('[role="cell"][data-date]')
             ?.getAttribute("data-date");
-          if (date) setDay(date.slice(0, 10));
+          if (date) selectDay(date.slice(0, 10));
         }}
         onDoubleClick={(e) => {
           if (
@@ -1163,10 +1225,15 @@ export function CalendarBlock({
           scrollTime={config.workStart}
           selectMinDistance={5}
           nowIndicator
-          dayMaxEvents={2}
+          dayMaxEvents={displayView === "multiMonthYear" ? 0 : true}
+          moreLinkClass="calendar-more-link"
+          moreLinkContent={(arg) =>
+            displayView === "multiMonthYear" ? arg.numericText : arg.text
+          }
+          multiMonthMaxColumns={expanded ? 3 : narrow ? 1 : 2}
           businessHours={businessHours}
           select={(info) => add(info.startStr, info.endStr, info.allDay)}
-          dateClick={(info) => setDay(info.dateStr.slice(0, 10))}
+          dateClick={(info) => selectDay(info.dateStr.slice(0, 10))}
           eventDidMount={({ el, event, timeText }) => {
             el.dataset.calEvent = event.id;
             const tooltip = timeText ? `${timeText} · ${event.title}` : event.title;
@@ -1203,14 +1270,15 @@ export function CalendarBlock({
           eventResize={(info) => void move(info)}
         />
       </div>
-      {drawerOpen && timedView && <aside className="calendar-task-drawer" aria-label="Unscheduled Tasks" aria-busy={scheduling || loading}>
+      {drawerOpen && timedView && <aside className="calendar-task-drawer" aria-label="Unscheduled Tasks" aria-busy={scheduling || !unscheduledFresh}>
         <header><h3>Unscheduled Tasks</h3><button type="button" className="icon-btn" aria-label="Close Unscheduled Tasks" onClick={() => setDrawerOpen(false)}><Icon name="close" size={14} /></button></header>
         <p className="set-hint">Drag a task onto a time slot to set its date in the source table.</p>
         <label>Time block length<select value={blockMinutes} onChange={(e) => setBlockMinutes(Number(e.target.value))}>
           {[15, 30, 45, 60, 90, 120].map((n) => <option key={n} value={n}>{n} minutes</option>)}
         </select></label>
         {scheduling && <p role="status">Scheduling task…</p>}
-        {!drawerItems.length && <p className="set-hint">{loading ? "Loading tasks…" : "No unscheduled tasks in the visible sources."}</p>}
+        {!drawerItems.length && <p className="set-hint">{unscheduledFresh ? "No unscheduled tasks in the visible sources." : "Loading tasks…"}</p>}
+        {unscheduled?.partial && <p className="set-hint">Only the first tasks of a long list are shown.</p>}
         {!config.sources.some((s) => s.kind === "database") && <button type="button" className="btn" onClick={() => setSourceOpen(true)}>Connect a project table</button>}
         <ul>{drawerItems.slice(0, drawerLimit).map((i) => <li key={i.input.id}>
           <button type="button" className="calendar-task" disabled={READ_ONLY || scheduling || i.source.writable === false}
@@ -1521,9 +1589,10 @@ export function CalendarBlock({
           </div>
         </section>
       )}
-      {!timedView && undated.length > 0 && (
-        <details className="calendar-unscheduled">
-          <summary>Unscheduled database records ({undated.length})</summary>
+      {!timedView && databaseSources.length > 0 && (
+        <details className="calendar-unscheduled" onToggle={(e) => setRecordsOpen(e.currentTarget.open)}>
+          <summary>Unscheduled database records{unscheduledFresh && ` (${undated.length})`}</summary>
+          {!undated.length && <p className="set-hint">{unscheduledFresh ? "Every record has a date." : "Loading records…"}</p>}
           <ul>
             {undated.slice(0, 100).map((i) => (
               <li key={i.input.id}>
@@ -1731,12 +1800,32 @@ export function CalendarBlock({
             <CalendarBlock
               raw={raw}
               update={update}
+              editable={editable}
+              hostPageId={hostPageId}
               initialDate={ref.current?.getApi().getDate().toISOString()}
               expanded
             />
           )}
         </dialog>
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      <PromptDialog
+        open={!!renaming}
+        title="Rename calendar"
+        initialValue={renaming?.title ?? ""}
+        onCancel={() => setRenaming(null)}
+        onSubmit={(value) => {
+          const id = renaming!.id;
+          setRenaming(null);
+          void ipc
+            .pageUpdate({ id, title: value })
+            .then(async () => {
+              await useWorkspace.getState().reloadTree();
+              calendarChanged();
+            })
+            .catch((e) => setError(toAppError(e).message));
+        }}
+      />
     </div>
   );
 }
