@@ -115,19 +115,22 @@ pub fn base64_decode(raw: &str) -> AppResult<Vec<u8>> {
 // Approved local asset folders
 // ---------------------------------------------------------------------------------------------
 
+/// The folders the user added in Settings, without the mirror folders.
+pub fn user_roots(conn: &Connection) -> Vec<String> {
+    conn.query_row(
+        "SELECT value FROM app_setting WHERE key = ?1",
+        [APP_SETTING_ASSET_ROOTS],
+        |r| r.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+    .unwrap_or_default()
+}
+
 pub fn approved_roots(conn: &Connection) -> Vec<String> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_setting WHERE key = ?1",
-            [APP_SETTING_ASSET_ROOTS],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let mut out: Vec<String> = raw
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
-        .unwrap_or_default();
+    let mut out = user_roots(conn);
 
     // Also include enabled plain-text mirror folders.
     if let Ok(mut stmt) = conn.prepare("SELECT value FROM app_setting WHERE key LIKE 'mirror.%'") {
@@ -148,33 +151,40 @@ pub fn approved_roots(conn: &Connection) -> Vec<String> {
     out
 }
 
-pub fn set_approved_roots(conn: &Connection, roots: &[String]) -> AppResult<Vec<String>> {
-    if roots.len() > 50 {
-        return bad("at most 50 approved asset folders");
-    }
-    let mut clean = Vec::new();
-    for r in roots {
-        let trimmed = r.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let canon = std::fs::canonicalize(trimmed)
-            .map_err(|_| AppError::Validation(format!("Folder not found: {trimmed}")))?;
-        if !canon.is_dir() {
-            return bad(format!("Not a directory: {trimmed}"));
-        }
-        let s = canon.to_string_lossy().into_owned();
-        if !clean.contains(&s) {
-            clean.push(s);
-        }
-    }
-    let json = serde_json::to_string(&clean).map_err(|e| AppError::Internal(e.to_string()))?;
+fn save_roots(conn: &Connection, roots: &[String]) -> AppResult<()> {
+    let json = serde_json::to_string(roots).map_err(|e| AppError::Internal(e.to_string()))?;
     conn.execute(
         "INSERT INTO app_setting (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![APP_SETTING_ASSET_ROOTS, json],
     )?;
-    Ok(clean)
+    Ok(())
+}
+
+pub fn add_approved_root(conn: &Connection, path: &str) -> AppResult<Vec<String>> {
+    let canon = std::fs::canonicalize(path)
+        .map_err(|_| AppError::Validation(format!("Folder not found: {path}")))?;
+    if !canon.is_dir() {
+        return bad(format!("Not a directory: {path}"));
+    }
+    let folder = canon.to_string_lossy().into_owned();
+    let mut roots = user_roots(conn);
+    if !roots.contains(&folder) {
+        if roots.len() >= 50 {
+            return bad("at most 50 approved asset folders");
+        }
+        roots.push(folder);
+        save_roots(conn, &roots)?;
+    }
+    Ok(roots)
+}
+
+/// Matches the stored text, so a folder that was since moved or deleted can still be removed.
+pub fn remove_approved_root(conn: &Connection, path: &str) -> AppResult<Vec<String>> {
+    let mut roots = user_roots(conn);
+    roots.retain(|r| r != path);
+    save_roots(conn, &roots)?;
+    Ok(roots)
 }
 
 pub(super) fn validate_approved_local_file(
@@ -1621,7 +1631,9 @@ mod tests {
         .is_err());
 
         // Adding the folder to approved_roots allows it.
-        set_approved_roots(&conn, &[outside.path().to_string_lossy().into_owned()]).unwrap();
+        let folder = outside.path().to_string_lossy().into_owned();
+        let added = add_approved_root(&conn, &folder).unwrap();
+        assert_eq!(add_approved_root(&conn, &folder).unwrap(), added);
         let (att2, _) = attach_asset(
             &mut conn,
             dir.path(),

@@ -12,6 +12,9 @@ const ipc = vi.hoisted(() => ({
   reaWorkflowStatus: vi.fn(),
   agentsSaveSettings: vi.fn(),
   agentSessionList: vi.fn(),
+  agentAssetRootsGet: vi.fn(),
+  agentAssetRootAdd: vi.fn(),
+  agentAssetRootRemove: vi.fn(),
   agentSessionRevoke: vi.fn(),
   agentSessionRevokeAll: vi.fn(),
 }));
@@ -101,6 +104,7 @@ beforeEach(() => {
   });
   ipc.reaWorkflowStatus.mockResolvedValue({ bundledVersion: "1.0.0", installedVersion: null, installed: false, current: false, path: "", backups: [] });
   ipc.agentSessionList.mockResolvedValue([]);
+  ipc.agentAssetRootsGet.mockResolvedValue([]);
   ipc.agentSessionRevoke.mockResolvedValue(true);
   ipc.agentSessionRevokeAll.mockResolvedValue(0);
 });
@@ -122,4 +126,23 @@ it("renders unified Connect apps and Agents list without nested level-3 sub-tabs
   expect(host.querySelector(".agx-subtabs")).toBeNull();
   expect(host.textContent).toContain("Claude Code role");
   expect(host.textContent).toContain("Codex role");
+});
+
+it("adds and removes approved asset folders", async () => {
+  const stored = "\\\\?\\X:\\shots";
+  ipc.agentAssetRootAdd.mockResolvedValue([stored]);
+  ipc.agentAssetRootRemove.mockResolvedValue([]);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(<AgentsSettings active />));
+  const section = () => host.querySelector(".agx-asset-folders")!;
+  const button = (name: string) => [...section().querySelectorAll("button")].find((b) => b.textContent === name)!;
+
+  expect(section().textContent).toContain("No folders added yet.");
+  await act(async () => button("Add folder…").click());
+  expect(section().querySelector("code")!.textContent).toBe("X:\\shots");
+  await act(async () => button("Remove").click());
+  expect(ipc.agentAssetRootRemove).toHaveBeenCalledWith(stored);
+  expect(section().textContent).toContain("No folders added yet.");
 });

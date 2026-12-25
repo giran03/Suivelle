@@ -63,7 +63,8 @@ pub const COMMANDS: &[Command] = &[
 2. memory_write(scope=\"[Project]\") for each new decision or fact, with the why; use supersedes when it replaces a memory.\n\
 3. If architecture or conventions changed, update the affected \"[Project] project\" subpage (page_read, then page_update with base_hash).\n\
 4. task_complete for tasks finished here; task_create for work left open.\n\
-5. Finish with one short list: memories, pages and tasks touched.",
+5. If you added or edited canvas cards, call canvas_collab(action=\"auto_fit\") on each board or canvas view you changed.\n\
+6. Finish with one short list: memories, pages and tasks touched.",
     },
 ];
 
@@ -84,12 +85,31 @@ Skip this section for questions that don't need project context. Run it before t
 ## 3. Session links & interactive canvases\n\n\
 - **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. Keep that grant open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end the session or the grant expires.\n\
 - **Proactive interactive canvases:** when a task benefits from visual layout, galleries/moodboards, diagrams, comparing options/images, multiple structured answers, or iterative review, call `canvas_collab(action=\"guide\")` (or pass `topic=\"layout\"|\"style\"|\"gallery\"|\"files\"|\"draw\"|\"edges\"|\"scenarios\"|\"collab\"`) before building a non-trivial board, create/populate in batched calls, share its `suivelle://page/<id>` link, and call `canvas_collab(action=\"wait\")`.\n\
+- **Auto-fit before finishing:** before you wrap up or end a turn after adding or editing canvas cards, call `canvas_collab(action=\"auto_fit\")` on each board or canvas view you changed, so no card is left clipped or overlapping.\n\
 - **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.";
 
 /// Earlier built-in protocols, newest first, so Vault health can tell an "Agent protocol" page
 /// nobody edited from one written by hand. Add the outgoing text here whenever `PROTOCOL`
 /// changes.
 pub const PAST_PROTOCOLS: &[&str] = &[
+    // 0.2.1 (pre-auto-fit reminder)
+    "# Suivelle MCP Protocol\n\n\
+## 1. Session start (in a code repository only)\n\n\
+Skip this section for questions that don't need project context. Run it before the first task that does.\n\n\
+1. **Resolve [Project]:** package manifest name (package.json, Cargo.toml, pyproject.toml, …) → git remote repo name → folder name.\n\
+2. **Hub found** (whoami lists \"[Project] project\" under Project pages): context_pack(project=\"[Project]\", query=\"<task topic>\", budget_tokens=2000) before reading repo files. It holds the hub, its subpages and the matching memories in scope [Project]; call memory_recall(scope=\"[Project]\") only for a fact the pack did not cover. Pass known_hash from an earlier pack to skip an unchanged hub. (Knowing [Project] before the first call, whoami(project=\"[Project]\", topic=\"<task topic>\") does both at once.)\n\
+3. **Hub not found:** if proposal_status shows a pending proposal creating it, say it awaits review and continue. Otherwise ask the user once whether to set up [Project]; if yes, follow /suivelle_setup (command(name=\"setup\")).\n\n\
+## 2. During the session\n\n\
+- **Record:** new lasting facts or decisions via memory_write(scope=\"[Project]\").\n\
+- **Correct:** to change a memory, write a new one with supersedes; never duplicate.\n\
+- **Sync pages:** when architecture or conventions change, page_read the subpage, then page_update with base_hash.\n\
+- **Isolation:** scope every query and write to [Project].\n\
+- **Pending changes:** when a change waits for review and the task depends on it, call proposal_wait(proposal_id); if the wait runs out, finish what you can and stop: a \"Continue: …\" task brings the decision to your next session.\n\
+- **End:** before the user leaves, offer /suivelle_wrap-up when decisions were made.\n\n\
+## 3. Session links & interactive canvases\n\n\
+- **Shared session links:** when the user pastes a `suivelle://session/…` link, call `session_open(link)` first. Keep that grant open across turns while collaborating or awaiting answers/review; only call `session_close` when the user explicitly asks to end the session or the grant expires.\n\
+- **Proactive interactive canvases:** when a task benefits from visual layout, galleries/moodboards, diagrams, comparing options/images, multiple structured answers, or iterative review, call `canvas_collab(action=\"guide\")` (or pass `topic=\"layout\"|\"style\"|\"gallery\"|\"files\"|\"draw\"|\"edges\"|\"scenarios\"|\"collab\"`) before building a non-trivial board, create/populate in batched calls, share its `suivelle://page/<id>` link, and call `canvas_collab(action=\"wait\")`.\n\
+- **Interactive page collaboration:** on a shared or active page, use `page_collab` to patch sections, attach files, ask structured questions, and wait for user input without overwriting user prose.",
     // 0.2.1 (pre-canvas-guide-v2)
     "# Suivelle MCP Protocol\n\n\
 ## 1. Session start (in a code repository only)\n\n\

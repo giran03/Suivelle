@@ -120,6 +120,25 @@ describe("saves that overlap or fail", () => {
     expect(flushed).toBe(true);
   });
 
+  it("keeps newer text when a closed editor's retry is still pending", async () => {
+    vi.mocked(ipc.blockApplyBatch).mockRejectedValueOnce(new Error("busy"));
+    await act(async () => { type(1, "Old "); root.render(<Sync key={1} editor={editors[1]} />); });
+    await act(async () => { editors[1].commands.setTextSelection(1); editors[1].commands.insertContent("New "); await vi.advanceTimersByTimeAsync(501); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(6100); });
+    expect(rows[0].dataJson).toContain("New Alpha");
+    expect(editors[1].getText()).toContain("New Alpha");
+  });
+
+  it("opens a page only after a closed editor's retry has landed", async () => {
+    vi.mocked(ipc.blockApplyBatch).mockRejectedValueOnce(new Error("busy"));
+    await act(async () => { type(1, "Kept "); root.render(null); });
+    await act(async () => { root.render(<Sync key="reopened" editor={editors[1]} />); });
+    expect(syncs.get(editors[1])!.ready).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(syncs.get(editors[1])!.ready).toBe(true);
+    expect(editors[1].getText()).toContain("Kept Alpha");
+  });
+
   it("says so when the edits of a closed page cannot be saved", async () => {
     const report = vi.spyOn(useWorkspace.getState(), "setError").mockImplementation(() => {});
     vi.mocked(ipc.blockApplyBatch).mockRejectedValue(new Error("disk full"));

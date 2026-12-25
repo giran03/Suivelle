@@ -198,8 +198,9 @@ function Recents() {
       </h2>
       <Collapse open={open}>
         <Tree name="recent" label="Recent files" className="tree recent-list" keys={pages.map((p) => p.id)}>
+          {/* No "selected" class: the sliding highlight follows the first one, and this list sits above the page tree. */}
           {pages.map((p, i) => (
-            <TreeItem key={p.id} itemKey={p.id} label={label(p)} level={1} index={i} count={pages.length} selected={view === "page" && selectedPageId === p.id} picked={pickedIds.includes(p.id)} className={`node plain${view === "page" && selectedPageId === p.id ? " selected" : ""}${pickedIds.includes(p.id) ? " picked" : ""}`} style={{ paddingLeft: 6 }}>
+            <TreeItem key={p.id} itemKey={p.id} label={label(p)} level={1} index={i} count={pages.length} selected={view === "page" && selectedPageId === p.id} picked={pickedIds.includes(p.id)} className={`node plain${pickedIds.includes(p.id) ? " picked" : ""}`} style={{ paddingLeft: 6 }}>
               <span className="icon-spacer" />
               <button className="title" tabIndex={-1} aria-hidden="true" onClick={(e) => clickPage(e, p.id)} onAuxClick={(e) => openFromAuxClick(e, p.id)}>
                 <PageGlyph page={p} />

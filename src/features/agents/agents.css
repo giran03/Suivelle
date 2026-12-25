@@ -294,3 +294,7 @@
   .agx-share-popover,
   .agx-share-hint { animation: none; }
 }
+
+.agx-folder-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.agx-folder-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.agx-folder-list code { min-width: 0; overflow-wrap: anywhere; font-size: 0.8125rem; }

@@ -448,7 +448,7 @@ pub const TOOLS: &[Tool] = &[
         name: "canvas_collab",
         group: None,
         writes: false,
-        description: "Canvas collab (workspace/session). Call action=guide for layout/style/gallery/files.",
+        description: "Canvas collab (workspace/session). Call action=guide for layout/style/gallery/files. Run action=auto_fit on boards you changed before you finish.",
         schema: || {
             let mut p = Map::new();
             let props: Vec<(&str, Value)> = vec![

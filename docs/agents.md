@@ -244,7 +244,7 @@ How memory recall and context packs behave:
   `task_list`, `task_create`, `todos`, `todo_promote`, `card_collab`.
   - `card_collab` (`action`: `note | question | feedback | decision | attach | request | wait | get | read_asset`):
     adds notes or structured questions with quick-reply options to Kanban cards, attaches media up to
-    15 MB (via `base64` or `local_path` inside `agent.asset_roots` / enabled mirror folders),
+    15 MB (via `base64` or `local_path` inside a folder approved in Settings > Agents, or an enabled mirror folder),
     requests review and waits (non-blocking 500ms poll up to 600s, queuing a `"Continue: …"` task
     if the session ends before a decision arrives), and reads back feedback or stored assets up to
     4 MB (`read_asset`, e.g. user sketches and image redlines).

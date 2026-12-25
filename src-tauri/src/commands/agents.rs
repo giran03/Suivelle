@@ -763,21 +763,39 @@ pub async fn card_thread_promote_memory(
 pub async fn agent_asset_roots_get(app: tauri::AppHandle) -> AppResult<Vec<String>> {
     blocking("agent_asset_roots_get", move || {
         run(&app, "agent_asset_roots_get", |c| {
-            Ok(agents::card_review::approved_roots(c))
+            Ok(agents::card_review::user_roots(c))
         })
     })
     .await
 }
 
+/// Asks for a folder, so approved paths only ever come from the user's own pick.
 #[tauri::command]
-pub async fn agent_asset_roots_set(
-    app: tauri::AppHandle,
-    roots: Vec<String>,
-) -> AppResult<Vec<String>> {
-    blocking("agent_asset_roots_set", move || {
+pub async fn agent_asset_root_add(app: tauri::AppHandle) -> AppResult<Option<Vec<String>>> {
+    worker::dialog("agent_asset_root_add", move || {
+        use tauri_plugin_dialog::DialogExt;
         writable(&app)?;
-        run(&app, "agent_asset_roots_set", |c| {
-            agents::card_review::set_approved_roots(c, &roots)
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let path = super::path_of(folder)?.to_string_lossy().into_owned();
+        run(&app, "agent_asset_root_add", |c| {
+            agents::card_review::add_approved_root(c, &path)
+        })
+        .map(Some)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn agent_asset_root_remove(
+    app: tauri::AppHandle,
+    path: String,
+) -> AppResult<Vec<String>> {
+    blocking("agent_asset_root_remove", move || {
+        writable(&app)?;
+        run(&app, "agent_asset_root_remove", |c| {
+            agents::card_review::remove_approved_root(c, &path)
         })
     })
     .await

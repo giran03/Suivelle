@@ -415,7 +415,8 @@ export const ipc = {
   cardThreadPromoteMemory: (pageId: string, itemId: string, kind: "Feedback" | "Preference" | "Decision" | "Fact") =>
     call<string>("card_thread_promote_memory", { pageId, itemId, kind }),
   agentAssetRootsGet: () => call<string[]>("agent_asset_roots_get"),
-  agentAssetRootsSet: (roots: string[]) => call<string[]>("agent_asset_roots_set", { roots }),
+  agentAssetRootAdd: () => call<string[] | null>("agent_asset_root_add"),
+  agentAssetRootRemove: (path: string) => call<string[]>("agent_asset_root_remove", { path }),
   agentSessionCreate: (input: import("../features/agents/types").CreateSessionGrantInput) =>
     call<import("../features/agents/types").CreateSessionGrantResult>("agent_session_create", { input }),
   agentSessionList: (targetId?: string | null) =>

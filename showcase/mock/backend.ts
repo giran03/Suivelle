@@ -749,6 +749,8 @@ function dispatch(cmd: string, a: any): unknown {
         items: [],
       };
     case "agent_asset_roots_get": return [];
+    case "agent_asset_root_add": return null;
+    case "agent_asset_root_remove": return [];
     default:
       console.warn("[showcase mock] unhandled command:", cmd, a);
       return null;

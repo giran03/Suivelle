@@ -1,5 +1,5 @@
 {
   "version": "0.2.2",
-  "date": "2026-12-24",
-  "notes": "Unreleased."
+  "date": "2026-12-25",
+  "notes": "## New\n\n- **Approve folders for agent attachments:** Settings > Agents now has a list of approved asset folders. Agents can attach files from these folders by path, without copying them elsewhere first.\n\n## Fixes\n\n- **Agents tidy canvases before finishing:** Agents are now told to auto-fit the canvases they changed before they wrap up, so cards are not left clipped or overlapping.\n- **The sidebar highlight stays off Recent:** Selecting a page no longer moves the highlight onto its entry in the Recent list.\n- **A delayed save no longer overwrites newer text:** If a save failed as you left a page and you opened it again right away, the retry could replace what you typed next. The page now waits for that save before it opens."
 }

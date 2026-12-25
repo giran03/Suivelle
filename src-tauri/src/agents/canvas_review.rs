@@ -4269,11 +4269,7 @@ mod tests {
         let video_path = media_dir.join("clip.mp4");
         std::fs::write(&video_path, b"fake-mp4-stream-bytes").unwrap();
 
-        super::super::card_review::set_approved_roots(
-            &conn,
-            &[media_dir.to_string_lossy().into_owned()],
-        )
-        .unwrap();
+        super::super::card_review::add_approved_root(&conn, &media_dir.to_string_lossy()).unwrap();
 
         let board = create_board_in_parent(&conn, &ws_id, None, "Video Board").unwrap();
         let mut add = blank_args("add_items");

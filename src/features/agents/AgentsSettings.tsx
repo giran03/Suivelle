@@ -4,6 +4,7 @@ import { READ_ONLY } from "../../lib/access";
 import { useWorkspace } from "../../stores/workspace";
 import { ConfirmButton } from "../settings/SettingsSection";
 import { radioKeys } from "../settings/radioKeys";
+import { AssetFolders } from "./AssetFolders";
 import { AgentUsageView, formatAgentUsageLine } from "./AgentUsageView";
 import { ConnectApps } from "./ConnectApps";
 import { ReaWorkflowSettings } from "./ReaWorkflowSettings";
@@ -545,6 +546,7 @@ export function AgentsSettings({ active, requestedTab, onOpenData }: { active: b
               <div className="set-control"><button type="button" className="btn" onClick={() => { void import("../settings/store").then((m) => m.useSettingsDialog.getState().requestClose(() => useAgentsWizard.getState().show())); }}>Run setup wizard</button></div>
             </div>
           )}
+          <AssetFolders active={active} />
           <ActiveSessionLinksCard active={active} />
           <h4>Project files</h4>
           <AgentsMdExport />

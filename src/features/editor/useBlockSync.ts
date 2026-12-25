@@ -18,6 +18,16 @@ function applyChanges(rows: Map<string, BlockRow>, { upserts, deleteIds }: Block
   for (const id of deleteIds) rows.delete(id);
 }
 
+/** One save queue per page, shared by all its editors, so an older save never lands after a newer one. */
+const queues = new Map<string, Promise<void>>();
+const queued = (pageId: string) => queues.get(pageId) ?? Promise.resolve();
+function enqueue(pageId: string, save: () => Promise<void>): Promise<void> {
+  const result = queued(pageId).then(save);
+  const tail = result.catch(() => {}).then(() => { if (queues.get(pageId) === tail) queues.delete(pageId); });
+  queues.set(pageId, tail);
+  return result;
+}
+
 /**
  * Loads a page's blocks into the editor and autosaves edits.
  *
@@ -38,7 +48,6 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
   const failure = useRef<string | null>(null);
   const loaded = useRef(false);
   const timer = useRef<number | undefined>(undefined);
-  const chain = useRef<Promise<void>>(Promise.resolve());
   const [state, setState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -67,7 +76,7 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
       const detail = (event as CustomEvent<{ pageId: string; source: Editor }>).detail;
       if (detail.pageId !== pageId || detail.source === editor) return;
       pendingPeer.current = true;
-      void chain.current.then(() => { if (alive) return refreshPeer(); });
+      void queued(pageId).then(() => { if (alive) return refreshPeer(); });
     };
     window.addEventListener("suivelle:page-blocks-saved", peerSaved);
     return () => { alive = false; window.removeEventListener("suivelle:page-blocks-saved", peerSaved); };
@@ -83,7 +92,7 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
 
   const flush = useCallback((): Promise<void> => {
     window.clearTimeout(timer.current);
-    if (READ_ONLY || !editor || editor.isDestroyed || !loaded.current || !dirty.current) return chain.current;
+    if (READ_ONLY || !editor || editor.isDestroyed || !loaded.current || !dirty.current) return queued(pageId);
     // Convert now, while the editor is certainly alive; send in order behind any save in flight.
     let stored: Map<string, BlockRow> = saved.current;
     if (inFlight.current.length) {
@@ -101,11 +110,11 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
         setSaveError(null);
         if (pendingPeer.current) void refreshPeer();
       }
-      return chain.current;
+      return queued(pageId);
     }
     inFlight.current.push(batch);
     const settle = () => { inFlight.current = inFlight.current.filter((b) => b !== batch); };
-    chain.current = chain.current.then(async () => {
+    return enqueue(pageId, async () => {
       setState("saving");
       for (let attempt = 1; ; attempt++) {
         try {
@@ -140,7 +149,6 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
       window.dispatchEvent(new CustomEvent("suivelle:page-blocks-saved", { detail: { pageId, source: editor } }));
       if (pendingPeer.current) await refreshPeer();
     });
-    return chain.current;
   }, [editor, pageId, refreshPeer]);
 
   // Schedule edits write through a backend transaction. Reload their page after flushing,
@@ -177,6 +185,8 @@ export function useBlockSync(editor: Editor | null, pageId: string) {
     editor.setEditable(false);
     (async () => {
       try {
+        // A closed editor may still be retrying its last edit; reading before it lands would miss it.
+        await queued(pageId);
         const blocks = await ipc.blockList(pageId);
         if (cancelled || editor.isDestroyed) return;
         const rows = blocks.map(rowFromBlock);

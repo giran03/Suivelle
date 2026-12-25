@@ -730,6 +730,7 @@ Use real `connect` edges for card relationships (they follow dragged cards autom
   - *When to use pins:* localized critique, spot-specific feedback, review comments, or targeted questions tied to a region of an image, PDF, paper, or card—keeps the board uncluttered and tracks open/resolved status in the Review rail. Use a sticky `note` card for visible standalone content/summaries, a `question` card for blocking or multi-option choices, and `draw` callouts when visual arrows/highlights help (pair a `draw` callout with a pin to explain the note).\n\
 - Questions: `question` (`body`, `options`, `multi_select`, `blocking`, `allow_attachment`).\n\
 - Review & wait: `request_review(summary)` → `wait(wait_for=\"any\"|\"questions\"|\"review\"|\"user_activity\")` (wakes on answers, threads, review decisions, and user sketches/edits).\n\
+- **Before you wrap up or end a turn:** if you added or edited cards, call `auto_fit` on each board or view you changed (the wand button in the app), so no card is left clipped or overlapping.\n\
 - Lifecycle: `rename_board(name)`, `archive_item(item_id)`, `list_archived`, `restore_item(item_id)` — nothing is hard-deleted.";
 
     match t.as_str() {
